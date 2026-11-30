@@ -1,0 +1,20 @@
+apiVersion: v2
+name: k8s-access-platform
+description: |
+  Multi-user Kubernetes access platform: portal, gateway, per-cluster kubeconfigs,
+  local groups and optional OIDC SSO. State lives in PostgreSQL; adding a cluster,
+  user, group or grant is a database change, not a Helm upgrade.
+type: application
+version: 0.1.0
+appVersion: "0.1.0"
+keywords:
+  - kubernetes
+  - access
+  - kubeconfig
+  - oidc
+  - wstunnel
+dependencies:
+  - name: postgresql
+    version: 16.7.27
+    repository: https://charts.bitnami.com/bitnami
+    condition: postgresql.enabled

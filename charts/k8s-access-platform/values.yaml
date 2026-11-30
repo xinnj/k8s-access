@@ -1,0 +1,148 @@
+# Default values for k8s-access-platform.
+
+image:
+  repository: docker.io/xinnj/k8s-access
+  tag: "0.1.0"
+  pullPolicy: IfNotPresent
+
+imagePullSecrets: []
+nameOverride: ""
+fullnameOverride: ""
+
+# -- The path prefix used by the portal, API, auth and gateway. Must start with "/" and
+# must not end with "/". The Ingress and every container read this same value.
+basePath: /k8s-access
+
+# -- REQUIRED. The externally visible origin, including scheme and host, without the base
+# path. Kubeconfigs point at <publicURL><basePath>/c/<cluster>, and OIDC redirects are
+# built from it.
+publicURL: ""
+
+sessionTTL: 12h
+cookieSecure: true
+loginRateLimit: 5
+loginRateWindow: 15m
+
+# -- Automatic audit retention. The portal deletes audit events older than this many days
+# at startup and then once every 24 hours. 0 disables automatic pruning, so existing rows
+# are never deleted unless this is set.
+auditRetentionDays: 0
+
+# -- Database settings. existingSecret and the portal/gateway keys are used only when
+# postgresql.enabled is false; sslMode becomes PGSSLMODE for the bundled PostgreSQL.
+# The portal and gateway use separate database credentials in production. The Secret
+# must contain both keys below. Use the same key if one role is acceptable for now, but the
+# intended split is portal=read/write, gateway=read + last-used/health writes.
+database:
+  existingSecret: ""
+  portalKey: url
+  gatewayKey: url
+  sslMode: disable
+
+# -- Bundled PostgreSQL. Disable it and set database.existingSecret to use a managed database.
+postgresql:
+  enabled: true
+  architecture: standalone
+  auth:
+    username: k8saccess
+    database: k8s_access
+    # -- Generated and preserved by the Bitnami chart when empty. Passed to the
+    # workloads as PGPASSWORD; any character is safe.
+    password: ""
+  service:
+    ports:
+      postgresql: 5432
+
+# -- REQUIRED. Secret containing the 32-byte base64 AES-GCM key. It protects cluster
+# credentials, tunnel secrets and kubeconfig token ciphertext.
+encryptionKey:
+  existingSecret: ""
+  key: encryption-key
+
+# -- Helm always creates a default admin account. The portal creates/ensures the row when
+# no enabled local admin exists. Retrieve the generated password from the Secret; change it
+# at first local login. The account is dormant while OIDC is enabled.
+defaultAdmin:
+  # -- Reuse an existing Secret with keys `email` and `password`. When empty, this chart
+  # generates and preserves the Secret.
+  existingSecret: ""
+  email: admin@k8s-access.local
+  # -- Pin the generated password. An explicit value always wins over the preserved Secret.
+  password: ""
+
+portal:
+  replicas: 1
+  resources:
+    requests:
+      cpu: 25m
+      memory: 64Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi
+
+gateway:
+  replicas: 2
+  podAntiAffinity: true
+  resources:
+    requests:
+      cpu: 25m
+      memory: 64Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi
+
+# -- OIDC is optional. When enabled, the portal redirects unauthenticated browser requests
+# straight to the IdP; local password login is disabled and there is no break-glass path.
+oidc:
+  enabled: false
+  issuerURL: ""
+  clientID: ""
+  adminRole: k8s-access_admin
+  scopes: "openid email profile"
+  postLogoutRedirectURL: ""
+  clientSecret:
+    existingSecret: ""
+    key: client-secret
+  ca:
+    # -- Optional Secret with a PEM CA for a private IdP. Mounted read-only; OIDC_CA_FILE is
+    # set only when this is configured.
+    existingSecret: ""
+    key: ca.crt
+
+kubeconfigCA:
+  # -- Optional platform CA (PEM) embedded into downloaded kubeconfigs.
+  existingSecret: ""
+  key: ca.crt
+
+tunnel:
+  wstunnelPath: /usr/local/bin/wstunnel
+  # -- Optional override for the wstunnel destination; normally leave empty.
+  transportDest: ""
+
+ingress:
+  enabled: true
+  className: nginx
+  # -- REQUIRED when the Ingress is enabled.
+  host: ""
+  pathType: Prefix
+  annotations: {}
+  forceSSLRedirect: false
+  proxyReadTimeout: 3600
+  proxySendTimeout: 3600
+  proxyBodySize: "0"
+  tls:
+    enabled: false
+    secretName: ""
+
+podDisruptionBudget:
+  gateway:
+    enabled: true
+    minAvailable: 1
+
+podAnnotations: {}
+podLabels: {}
+nodeSelector: {}
+tolerations: []
+affinity: {}
+priorityClassName: ""
+terminationGracePeriodSeconds: 30

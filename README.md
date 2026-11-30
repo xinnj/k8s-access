@@ -1,4 +1,8 @@
-# k8s-tunnel
+# k8s-access
+
+`k8s-access` is a multi-user access platform built on the `k8s-tunnel` transport. The platform
+design is in `.claude/docs/specs/2026-11-26-k8s-access-platform-design.md`; this README covers the
+platform chart, web UI, transport server chart and the per-developer client.
 
 Reach a Kubernetes API server with `kubectl` and `helm` over an **existing, shared port 443** —
 without touching the load balancer.
@@ -27,11 +31,11 @@ kubectl → 127.0.0.1:6443 → wstunnel client ──wss://host/<PREFIX>──> 
 ## Layout
 
 ```
-charts/k8s-tunnel-server/   Helm chart — the server side; one per BACKEND cluster
-charts/k8s-tunnel-client/   Helm chart — tunnel clients on a FRONT cluster, one NodePort per backend
+charts/k8s-tunnel-server/   Helm chart — the tunnel server; one per BACKEND cluster
 scripts/                    Client-side tooling
 tests/                      Test suites: helm template + yq assertions, POSIX sh unit tests
-docs/specs/, docs/plans/    Design specs and implementation plans
+web/                        React/TypeScript/Vite portal UI
+.claude/docs/specs/         Design specs (including the k8s-access platform)
 ```
 
 ## Server side
@@ -100,66 +104,66 @@ and the CA from the cluster's `kube-root-ca.crt`. Inside the tunnel kubectl does
 handshake with the real API server, so **verification is genuine** — no
 `insecure-skip-tls-verify`.
 
-## Running the client as a service on a front cluster
+## Platform deployment
 
-`connect.sh` is per-developer. To run the client **once**, on a cluster your users are already on,
-`charts/k8s-tunnel-client` holds one outbound tunnel per backend cluster and republishes each on a
-NodePort of *that* cluster.
-
-```
-consumer → <front-node-ip>:<nodePort> → front-cluster pod → wss://host/<PREFIX> → LB → nginx → wstunnel → kube-apiserver
-                                         (one wstunnel client per backend)
-```
-
-One Deployment, one replica, and a POSIX-sh supervisor spawning one `wstunnel client` per backend;
-plus one `Service type: NodePort` carrying a port per backend. It runs the **same image** as the
-server, so there is nothing to build and the client/server protocol cannot drift.
-
-NodePort, not Ingress, and that is forced: the tunnel carries raw TCP, so kubectl's TLS handshake
-terminates at the *backend* API server. An L7 hop would re-originate it and break `exec`,
-`port-forward` and `logs -f`.
+The multi-user platform chart is `charts/k8s-access-platform`. It deploys the portal and
+gateway, embeds PostgreSQL state, and uses optional OIDC SSO. It creates no CRDs and no
+per-cluster Kubernetes objects.
 
 ```bash
-helm install k8s-tunnel-client charts/k8s-tunnel-client \
-  -n k8s-tunnel-client --create-namespace \
-  -f my-backends.yaml
+helm upgrade --install k8s-access charts/k8s-access-platform \
+  -n k8s-access --create-namespace \
+  --set publicURL=https://platform.example.com \
+  --set ingress.host=platform.example.com \
+  --set encryptionKey.existingSecret=k8s-access-encryption
 ```
 
-`backends` in `values.yaml` is the source of truth — one entry per backend, rendered into both the
-ConfigMap and the Service. **`nodePort` is pinned per backend, never auto-allocated**: an allocated
-port is sticky for the Service's lifetime but not reproducible, so a reinstall would hand out a
-different port and silently invalidate every kubeconfig already in circulation.
+The Bitnami PostgreSQL subchart is bundled and enabled by default. For a managed
+database, add `--set postgresql.enabled=false --set database.existingSecret=...`.
+See `charts/k8s-access-platform/README.md` for the external database Secret, OIDC
+values and the default-admin retrieval command. The image is
+`docker.io/xinnj/k8s-access`.
 
-Each entry's `host`, `prefix`, `user` and `password` are the BACKEND's, and come from that chart's
-install output. Copy them in rather than inventing them — a mismatch is refused at the websocket
-handshake, and the only diagnostic is in the server's logs.
+The opt-in `deploy.sh` follows the remote Docker-host pattern: it runs the local test
+suites, rsyncs the source, builds and pushes the image there, restarts both Deployments
+and waits for rollout. It reads configuration from `.env.local` and is not run by CI or
+by the default tests.
 
-Then, from a machine holding the BACKEND's kubeconfig and able to reach the front cluster:
+## Operations
+
+- [Operator runbook](docs/operator-runbook.md): install, OIDC, cluster bootstrap,
+  credential rotation, cleanup, backup and troubleshooting.
+- [Acceptance matrix](docs/acceptance.md): the real-ingress, gateway, authorization and
+  recovery checks for a pilot or cutover.
+
+The Clusters page also generates rotate and cleanup scripts. Rotation replaces both
+backend ServiceAccounts and invalidates the old tokens; cleanup removes the platform
+ServiceAccounts, profile ClusterRoles and every binding managed by the reconciler.
+
+## Web UI
+
+The portal SPA lives in `web/` and is embedded into the portal binary.
 
 ```bash
-BACKEND=test FRONT_NODE_IP=<any-front-node-ip> ./scripts/front-kubeconfig.sh
+cd web
+npm ci
+npm run build      # writes internal/portal/static
+npm run test:e2e   # Playwright UI flows with API interception
 ```
 
-That writes `<context>-svc-tunnel.config` — deliberately **not** `<context>-tunnel`, which is what
-`connect.sh` writes for its loopback tunnel. Same context, different server: sharing a name would
-put two files declaring one cluster name with different servers in `~/.kube`, and `kubectl` has no
-`rename-cluster`, so it cannot be corrected afterwards.
-
-> ⚠️ **These NodePorts are not authenticated.** A `wstunnel` client is a dumb relay — it terminates
-> nothing and verifies nothing. The backend's prefix and password authenticate *this pod to the
-> backend*; they are **not** a control on inbound users here. Anyone who can reach a NodePort has
-> raw TCP to that backend's API server, stopped only by that cluster's own Kubernetes credentials.
-> Confine the Service to a trusted network.
+The built assets are committed so `go test ./...` and `go build ./...` work without
+Node. Rebuild after changing `web/src/`.
 
 ## Tests
 
 ```bash
 tests/run.sh        # needs helm, yq v4 and htpasswd; no cluster and no credentials
+tests/go.sh         # Go tests, loads .env.local when present
+cd web && npm ci && npm run build && npm run test:e2e
 ```
 
-The supervisor suite runs under **both** `dash` and `sh`, because dash is the `/bin/sh` the
-container actually uses and macOS `/bin/sh` is bash in sh-mode — it would happily accept bashisms
-the image rejects. Missing tools are a hard failure, never a skip.
+The suites cover the server chart, the kubeconfig scripts and repository reference hygiene.
+Missing tools are a hard failure, never a skip.
 
 `yq` is the only new dependency. Try `brew install yq` first. If brew has no bottle on your
 platform it falls back to building from source plus a Go upgrade; take the release binary instead:

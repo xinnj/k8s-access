@@ -1,0 +1,170 @@
+package portal
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"net/http"
+	"sync"
+	"time"
+
+	"github.com/coreos/go-oidc/v3/oidc"
+	"github.com/xinnj/k8s-access/internal/auth"
+	"github.com/xinnj/k8s-access/internal/secret"
+	"github.com/xinnj/k8s-access/internal/store"
+	"github.com/xinnj/k8s-access/internal/transport"
+)
+
+// Server is the portal HTTP application.
+type Server struct {
+	db      *store.DB
+	cfg     Config
+	hasher  *auth.PasswordHasher
+	limiter *auth.LoginLimiter
+	mux     *http.ServeMux
+	now     func() time.Time
+
+	oidcMu       sync.Mutex
+	oidcProvider *oidc.Provider
+	oidcVerifier *oidc.IDTokenVerifier
+
+	cipher    *secret.Cipher
+	endpoints transport.EndpointProvider
+	cleaner   ClusterCleaner
+	bootstrap BootstrapService
+	logger    *slog.Logger
+}
+
+// New constructs the portal server. The caller is responsible for migrations and for
+// calling BootstrapDefaultAdmin before serving.
+func New(db *store.DB, cfg Config) *Server {
+	return NewWithDependencies(db, cfg, Dependencies{})
+}
+
+// NewWithDependencies constructs the portal with optional cluster services.
+func NewWithDependencies(db *store.DB, cfg Config, deps Dependencies) *Server {
+	s := &Server{
+		db:        db,
+		cfg:       cfg,
+		hasher:    auth.NewPasswordHasher(cfg.PasswordParams),
+		limiter:   auth.NewLoginLimiter(cfg.LoginRateLimit, cfg.LoginRateWindow),
+		mux:       http.NewServeMux(),
+		now:       time.Now,
+		cipher:    deps.Cipher,
+		endpoints: deps.Endpoints,
+		cleaner:   deps.Cleaner,
+		bootstrap: deps.Bootstrap,
+		logger:    slog.Default(),
+	}
+	if s.bootstrap == nil && deps.Endpoints != nil {
+		s.bootstrap = &clusterBootstrapService{endpoints: deps.Endpoints}
+	}
+	s.routes()
+	return s
+}
+
+// Handler returns the HTTP handler.
+func (s *Server) Handler() http.Handler {
+	return s.mux
+}
+
+// BootstrapDefaultAdmin ensures there is an enabled local admin. It does nothing when
+// an enabled admin already exists, so a restart does not reset a changed password.
+func (s *Server) BootstrapDefaultAdmin(ctx context.Context) error {
+	if s.cfg.DefaultAdminEmail == "" || s.cfg.DefaultAdminPassword == "" {
+		return errors.New("default admin email and password are required")
+	}
+
+	users, err := s.db.ListUsers(ctx)
+	if err != nil {
+		return err
+	}
+	for _, user := range users {
+		if user.Enabled && user.IsAdmin {
+			return nil
+		}
+	}
+
+	hash, err := s.hasher.Hash(s.cfg.DefaultAdminPassword)
+	if err != nil {
+		return err
+	}
+
+	existing, err := s.db.GetUserByEmail(ctx, s.cfg.DefaultAdminEmail)
+	switch {
+	case err == nil:
+		if !existing.Enabled {
+			if err := s.db.SetUserEnabled(ctx, existing.ID, true); err != nil {
+				return err
+			}
+		}
+		if !existing.IsAdmin {
+			if err := s.db.SetUserAdmin(ctx, existing.ID, true); err != nil {
+				return err
+			}
+		}
+		return s.db.SetUserPasswordHash(ctx, existing.ID, &hash, true)
+	case errors.Is(err, store.ErrNotFound):
+		_, err := s.db.CreateUser(ctx, store.CreateUserParams{
+			Email:              s.cfg.DefaultAdminEmail,
+			DisplayName:        "Administrator",
+			PasswordHash:       &hash,
+			IsAdmin:            true,
+			MustChangePassword: true,
+		})
+		return err
+	default:
+		return err
+	}
+}
+
+func (s *Server) routes() {
+	base := s.cfg.BasePath
+
+	s.mux.HandleFunc("GET "+base+"/", s.handleSPA)
+	s.mux.HandleFunc("GET "+base+"/login", s.handleLoginPage)
+	s.mux.HandleFunc("POST "+base+"/auth/login", s.handleLogin)
+	s.mux.HandleFunc("GET "+base+"/auth/oidc/start", s.handleOIDCStart)
+	s.mux.HandleFunc("GET "+base+"/auth/callback", s.handleOIDCCallback)
+	s.mux.Handle("POST "+base+"/auth/logout", s.requireAuth(s.handleLogout))
+	s.mux.HandleFunc("GET "+base+"/auth/logout", s.handleBrowserLogout)
+	s.mux.Handle("GET "+base+"/api/v1/me", s.requireAuth(s.handleMe))
+	s.mux.Handle("POST "+base+"/api/v1/me/password", s.requireAuth(s.handleChangePassword))
+
+	s.mux.Handle("GET "+base+"/api/v1/admin/users", s.requireAdmin(s.handleListUsers))
+	s.mux.Handle("GET "+base+"/api/v1/admin/users/{id}/profile", s.requireAdmin(s.handleUserProfile))
+	s.mux.Handle("POST "+base+"/api/v1/admin/users", s.requireAdmin(s.handleCreateUser))
+	s.mux.Handle("PATCH "+base+"/api/v1/admin/users/{id}", s.requireAdmin(s.handlePatchUser))
+	s.mux.Handle("POST "+base+"/api/v1/admin/users/{id}/password", s.requireAdmin(s.handleResetUserPassword))
+
+	s.mux.Handle("GET "+base+"/api/v1/admin/clusters", s.requireAdmin(s.handleListClusters))
+	s.mux.Handle("POST "+base+"/api/v1/admin/clusters", s.requireAdmin(s.handleCreateCluster))
+	s.mux.Handle("GET "+base+"/api/v1/admin/clusters/{id}", s.requireAdmin(s.handleGetCluster))
+	s.mux.Handle("DELETE "+base+"/api/v1/admin/clusters/{id}", s.requireAdmin(s.handleDeleteCluster))
+	s.mux.Handle("POST "+base+"/api/v1/admin/clusters/{id}/disable", s.requireAdmin(s.handleDisableCluster))
+	s.mux.Handle("POST "+base+"/api/v1/admin/clusters/{id}/enable", s.requireAdmin(s.handleEnableCluster))
+	s.mux.Handle("PATCH "+base+"/api/v1/admin/clusters/{id}/connection", s.requireAdmin(s.handleUpdateClusterConnection))
+	s.mux.Handle("GET "+base+"/api/v1/admin/clusters/{id}/bootstrap-script", s.requireAdmin(s.handleBootstrapScript))
+	s.mux.Handle("POST "+base+"/api/v1/admin/clusters/{id}/bootstrap-result", s.requireAdmin(s.handleBootstrapResult))
+	s.mux.Handle("GET "+base+"/api/v1/admin/clusters/{id}/rotate-script", s.requireAdmin(s.handleRotateScript))
+	s.mux.Handle("GET "+base+"/api/v1/admin/clusters/{id}/cleanup-script", s.requireAdmin(s.handleCleanupScript))
+
+	s.mux.Handle("GET "+base+"/api/v1/admin/policies", s.requireAdmin(s.handleListPolicies))
+	s.mux.Handle("POST "+base+"/api/v1/admin/policies", s.requireAdmin(s.handlePutPolicy))
+	s.mux.Handle("DELETE "+base+"/api/v1/admin/policies/{id}", s.requireAdmin(s.handleDeletePolicy))
+
+	s.mux.Handle("GET "+base+"/api/v1/me/access", s.requireAuth(s.handleAccess))
+	s.mux.Handle("POST "+base+"/api/v1/me/kubeconfigs", s.requireAuth(s.handleCreateKubeconfig))
+	s.mux.Handle("GET "+base+"/api/v1/me/kubeconfigs/{id}/download", s.requireAuth(s.handleDownloadKubeconfig))
+	s.mux.Handle("DELETE "+base+"/api/v1/me/kubeconfigs/{id}", s.requireAuth(s.handleDeleteKubeconfig))
+
+	s.mux.Handle("GET "+base+"/api/v1/admin/audit", s.requireAdmin(s.handleListAudit))
+	s.mux.Handle("DELETE "+base+"/api/v1/admin/audit", s.requireAdmin(s.handlePruneAudit))
+
+	s.mux.Handle("GET "+base+"/api/v1/admin/groups", s.requireAdmin(s.handleListGroups))
+	s.mux.Handle("POST "+base+"/api/v1/admin/groups", s.requireAdmin(s.handleCreateGroup))
+	s.mux.Handle("DELETE "+base+"/api/v1/admin/groups/{id}", s.requireAdmin(s.handleDeleteGroup))
+	s.mux.Handle("GET "+base+"/api/v1/admin/groups/{id}/members", s.requireAdmin(s.handleListGroupMembers))
+	s.mux.Handle("POST "+base+"/api/v1/admin/groups/{id}/members", s.requireAdmin(s.handleAddGroupMember))
+	s.mux.Handle("DELETE "+base+"/api/v1/admin/groups/{id}/members/{userID}", s.requireAdmin(s.handleRemoveGroupMember))
+}

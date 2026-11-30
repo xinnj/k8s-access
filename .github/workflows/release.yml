@@ -9,6 +9,33 @@ permissions:
   contents: write
 
 jobs:
+  image:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKER_USERNAME }}
+          password: ${{ secrets.DOCKER_PASSWORD }}
+      - uses: docker/metadata-action@v5
+        id: meta
+        with:
+          images: docker.io/xinnj/k8s-access
+          # The release tag names the image: v1.2.3 publishes 1.2.3 and latest.
+          tags: |
+            type=semver,pattern={{version}},value=${{ github.event.release.tag_name }}
+            type=raw,value=latest
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ./Dockerfile
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
   charts:
     runs-on: ubuntu-24.04
     steps:
@@ -42,7 +69,7 @@ jobs:
           printf 'VERSION=%s\n' "$version" >> "$GITHUB_ENV"
 
       # Deliberately no --app-version. appVersion is the wstunnel version the two ends have to
-      # share (see charts/k8s-tunnel-client/Chart.yaml), not this repo's release version, and
+      # share (see charts/k8s-tunnel-server/Chart.yaml), not this repo's release version, and
       # restamping it with the tag would break the websocket handshake.
       #
       # --version is the tag, and the tag wins: a release tagged 1.0.0 from a Chart.yaml that

@@ -1,0 +1,182 @@
+{{- include "k8s-access-platform.validate" . -}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "k8s-access-platform.portalName" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "k8s-access-platform.labels" . | nindent 4 }}
+    app.kubernetes.io/component: portal
+spec:
+  replicas: {{ .Values.portal.replicas }}
+  selector:
+    matchLabels:
+      {{- include "k8s-access-platform.selectorLabels" (dict "root" . "component" "portal") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "k8s-access-platform.selectorLabels" (dict "root" . "component" "portal") | nindent 8 }}
+        {{- with .Values.podLabels }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      annotations:
+        checksum/default-admin: {{ printf "%s:%s" .Values.defaultAdmin.email .Values.defaultAdmin.password | sha256sum }}
+        {{- with .Values.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+    spec:
+      automountServiceAccountToken: false
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      {{- with .Values.priorityClassName }}
+      priorityClassName: {{ . }}
+      {{- end }}
+      terminationGracePeriodSeconds: {{ .Values.terminationGracePeriodSeconds }}
+      containers:
+        - name: portal
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command: ["/usr/local/bin/k8s-access"]
+          args: ["serve"]
+          ports:
+            - name: http
+              containerPort: 8080
+              protocol: TCP
+          env:
+            - name: ADDR
+              value: ":8080"
+            - name: BASE_PATH
+              value: {{ .Values.basePath | quote }}
+            - name: PUBLIC_URL
+              value: {{ include "k8s-access-platform.publicURL" . | quote }}
+            {{- include "k8s-access-platform.databaseEnv" (dict "root" . "key" .Values.database.portalKey) | nindent 12 }}
+            - name: K8S_ACCESS_ENCRYPTION_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ required "encryptionKey.existingSecret is required" .Values.encryptionKey.existingSecret }}
+                  key: {{ .Values.encryptionKey.key }}
+            - name: DEFAULT_ADMIN_EMAIL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "k8s-access-platform.defaultAdminSecretName" . }}
+                  key: email
+            - name: DEFAULT_ADMIN_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "k8s-access-platform.defaultAdminSecretName" . }}
+                  key: password
+            - name: SESSION_TTL
+              value: {{ .Values.sessionTTL | quote }}
+            - name: COOKIE_SECURE
+              value: {{ .Values.cookieSecure | quote }}
+            - name: LOGIN_RATE_LIMIT
+              value: {{ .Values.loginRateLimit | quote }}
+            - name: LOGIN_RATE_WINDOW
+              value: {{ .Values.loginRateWindow | quote }}
+            - name: AUDIT_RETENTION_DAYS
+              value: {{ .Values.auditRetentionDays | quote }}
+            - name: WSTUNNEL_PATH
+              value: {{ .Values.tunnel.wstunnelPath | quote }}
+            {{- if .Values.tunnel.transportDest }}
+            - name: TRANSPORT_DEST
+              value: {{ .Values.tunnel.transportDest | quote }}
+            {{- end }}
+            {{- if .Values.kubeconfigCA.existingSecret }}
+            - name: KUBECONFIG_CA_FILE
+              value: /etc/k8s-access/kubeconfig-ca/ca.crt
+            {{- end }}
+            {{- if .Values.oidc.enabled }}
+            - name: OIDC_ENABLED
+              value: "true"
+            - name: OIDC_ISSUER_URL
+              value: {{ .Values.oidc.issuerURL | quote }}
+            - name: OIDC_CLIENT_ID
+              value: {{ .Values.oidc.clientID | quote }}
+            - name: OIDC_CLIENT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.oidc.clientSecret.existingSecret }}
+                  key: {{ .Values.oidc.clientSecret.key }}
+            - name: OIDC_ADMIN_ROLE
+              value: {{ .Values.oidc.adminRole | quote }}
+            - name: OIDC_SCOPES
+              value: {{ .Values.oidc.scopes | quote }}
+            {{- if .Values.oidc.postLogoutRedirectURL }}
+            - name: OIDC_POST_LOGOUT_REDIRECT_URL
+              value: {{ .Values.oidc.postLogoutRedirectURL | quote }}
+            {{- end }}
+            {{- if .Values.oidc.ca.existingSecret }}
+            - name: OIDC_CA_FILE
+              value: /etc/k8s-access/oidc-ca/ca.crt
+            {{- end }}
+            {{- end }}
+          readinessProbe:
+            tcpSocket:
+              port: 8080
+            initialDelaySeconds: 3
+            periodSeconds: 10
+          livenessProbe:
+            tcpSocket:
+              port: 8080
+            initialDelaySeconds: 15
+            periodSeconds: 20
+          resources:
+            {{- toYaml .Values.portal.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+            {{- if .Values.kubeconfigCA.existingSecret }}
+            - name: kubeconfig-ca
+              mountPath: /etc/k8s-access/kubeconfig-ca
+              readOnly: true
+            {{- end }}
+            {{- if and .Values.oidc.enabled .Values.oidc.ca.existingSecret }}
+            - name: oidc-ca
+              mountPath: /etc/k8s-access/oidc-ca
+              readOnly: true
+            {{- end }}
+      volumes:
+        - name: tmp
+          emptyDir: {}
+        {{- if .Values.kubeconfigCA.existingSecret }}
+        - name: kubeconfig-ca
+          secret:
+            secretName: {{ .Values.kubeconfigCA.existingSecret }}
+            items:
+              - key: {{ .Values.kubeconfigCA.key }}
+                path: ca.crt
+        {{- end }}
+        {{- if and .Values.oidc.enabled .Values.oidc.ca.existingSecret }}
+        - name: oidc-ca
+          secret:
+            secretName: {{ .Values.oidc.ca.existingSecret }}
+            items:
+              - key: {{ .Values.oidc.ca.key }}
+                path: ca.crt
+        {{- end }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}

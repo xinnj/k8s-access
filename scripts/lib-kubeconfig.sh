@@ -2,12 +2,10 @@
 # Shared kubeconfig construction for the tunnel tooling.
 #
 # Sourced by:
-#   connect.sh          -- tunnel is a local process on 127.0.0.1:<port>
-#   front-kubeconfig.sh -- tunnel is a NodePort on a front cluster
+#   connect.sh -- tunnel is a local process on 127.0.0.1:<port>
 #
-# The two flows differ ONLY in the server URL and the name suffix. Everything else is shared,
-# deliberately: the distinct-name rule, the CA fetch, the exec-plugin rejection and the atomic
-# publish are exactly the parts that must not be allowed to drift into two copies.
+# The distinct-name rule, the CA fetch, the exec-plugin rejection and the atomic publish live
+# here rather than in each caller, so those rules cannot drift into copies.
 #
 # Requires: SOURCE_KUBECONFIG (a kubeconfig for the BACKEND cluster), kubectl on PATH.
 # Reads:    KUBECONFIG_OUT (optional; defaults to ~/.kube/<name>.yaml)
@@ -17,8 +15,8 @@
 # write_tunneled_kubeconfig <server-url> <name-suffix>
 #
 # <name-suffix> is appended to the source context name to form the kubeconfig's cluster, context
-# and file name, e.g. "-tunnel" or "-svc-tunnel". It must start with "-". The suffix is how the
-# two flows stay distinguishable in a shared folder; see the note below.
+# and file name, e.g. "-tunnel". It must start with "-". The suffix is how callers stay
+# distinguishable in a shared folder; see the note below.
 #
 # Echoes the path written to stdout. All human-readable output goes to stderr, so a caller's
 # stdout stays clean.
@@ -38,16 +36,12 @@ write_tunneled_kubeconfig() {
   src_user="$(kubectl --kubeconfig "$SOURCE_KUBECONFIG" config view \
               -o jsonpath="{.contexts[?(@.name=='${src_ctx}')].context.user}")"
 
-  # Distinct names BY CONSTRUCTION, and the suffix is what keeps the two flows apart.
+  # Distinct names BY CONSTRUCTION; the caller supplies the suffix (connect.sh uses <ctx>-tunnel).
   #
   # Kubeconfigs overwhelmingly name their cluster "cluster.local", and ~/.kube accumulates one
   # file per environment -- two of them declaring the same cluster name with different servers is
   # a collision. kubectl has no `rename-cluster` subcommand, so this cannot be corrected
   # afterwards; it has to be built right the first time.
-  #
-  # The suffix matters for a second reason: connect.sh writes <ctx>-tunnel while
-  # front-kubeconfig.sh writes <ctx>-svc-tunnel. Same context, different servers. If they shared
-  # a name, the two would collide in exactly the way described above.
   name="${src_ctx}${name_suffix}"
 
   kc="${KUBECONFIG_OUT:-$HOME/.kube/${name}.yaml}"

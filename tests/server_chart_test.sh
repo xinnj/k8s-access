@@ -68,16 +68,43 @@ render_generated() { # [extra args...]
   helm template "$RELEASE" "$CHART" -n "$NS" $(image_args) --set "ingress.host=$HOST" "$@"
 }
 
-# NOTES and the manifest must come from ONE render. `helm template` does not render NOTES at all,
-# and a second `helm install --dry-run` would be a different render with a different generated
-# prefix -- so comparing the two would be comparing unrelated values.
-install_dry_run() { # [extra args...]
+# NOTES and the manifest must come from ONE render. `helm template` does not print NOTES, and
+# `helm install --dry-run` cannot stand in for it here: Helm 3 calls IsReachable() even with
+# --dry-run=client, so it needs a live cluster -- exactly what these tests must not require. So we
+# render a throwaway copy of the chart whose one extra template emits NOTES.txt through `tpl` into
+# a probe ConfigMap. Both outputs then come from the same `helm template` execution, so a generated
+# prefix in the manifest cannot disagree with what NOTES printed.
+render_with_notes() { # <manifest-out> <notes-out> [extra args...]
+  _m=$1
+  _n=$2
+  shift 2
+  _d=$(new_tmp)
+  cp -R "$CHART" "$_d/chart"
+  cp "$CHART/templates/NOTES.txt" "$_d/chart/NOTES.txt"
+  cat >"$_d/chart/templates/zz-notes-probe.yaml" <<'PROBE'
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: notes-probe
+data:
+  notes: |
+{{ tpl (.Files.Get "NOTES.txt") . | indent 4 }}
+PROBE
   # shellcheck disable=SC2046
-  helm install "$RELEASE" "$CHART" -n "$NS" --dry-run $(image_args) "$@" 2>&1
+  if ! helm template "$RELEASE" "$_d/chart" -n "$NS" $(image_args) "$@" \
+       >"$_d/rendered.yaml" 2>"$_d/err"; then
+    {
+      printf 'helm template failed:\n'
+      cat "$_d/err"
+    } >"$_m"
+    : >"$_n"
+    return 1
+  fi
+  yq 'select(.kind != "ConfigMap" or .metadata.name != "notes-probe")' \
+    "$_d/rendered.yaml" >"$_m"
+  yq 'select(.kind == "ConfigMap" and .metadata.name == "notes-probe") | .data.notes' \
+    "$_d/rendered.yaml" >"$_n"
 }
-
-manifest_of() { sed -n '/^MANIFEST:/,/^NOTES:/{/^MANIFEST:/d;/^NOTES:/d;p;}' "$1"; }
-notes_of() { sed -n '/^NOTES:/,$p' "$1"; }
 
 prefix_of() { # <manifest file>
   yq "select(.kind==\"Secret\" and .metadata.name==\"$RELEASE-auth\") | .stringData.prefix" "$1" | tr -d '"'
@@ -110,15 +137,16 @@ scenario_generated_mode() {
   case_start "generated mode: computed once, and the objects agree"
   d=$(new_tmp)
 
-  install_dry_run --set "ingress.host=$HOST" >"$d/run1.txt"
-  manifest_of "$d/run1.txt" >"$d/m1.yaml"
-  notes_of "$d/run1.txt" >"$d/n1.txt"
+  if ! render_with_notes "$d/m1.yaml" "$d/n1.txt" --set "ingress.host=$HOST"; then
+    fail "the chart renders in generated mode" "$(head -3 "$d/m1.yaml")"
+    return
+  fi
 
   # Bail out loudly if the render failed. Without this, every extraction below yields an empty
   # string and the agreement assertions "pass" by comparing nothing to nothing.
   if ! yq 'select(.kind=="Secret") | .kind' "$d/m1.yaml" >/dev/null 2>&1 ||
      [ -z "$(yq 'select(.kind=="Secret") | .kind' "$d/m1.yaml" 2>/dev/null)" ]; then
-    fail "the chart renders in generated mode" "$(head -3 "$d/run1.txt")"
+    fail "the chart renders in generated mode" "$(head -3 "$d/m1.yaml")"
     return
   fi
   pass "the chart renders in generated mode"
@@ -248,8 +276,11 @@ scenario_ingress_disabled() {
 scenario_notes() {
   case_start "the install output is the four fields, and nothing else"
   d=$(new_tmp)
-  install_dry_run $(explicit_args) >"$d/run.txt"
-  notes_of "$d/run.txt" >"$d/notes.txt"
+  # shellcheck disable=SC2046
+  if ! render_with_notes "$d/manifest.yaml" "$d/notes.txt" $(explicit_args); then
+    fail "the chart renders with explicit values" "$(head -3 "$d/manifest.yaml")"
+    return
+  fi
 
   assert_file_matches "host" "$d/notes.txt" "host: +$HOST"
   assert_file_matches "prefix" "$d/notes.txt" "prefix: +kubectl .*jsonpath='\{\.data\.prefix\}'"

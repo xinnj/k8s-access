@@ -1,0 +1,522 @@
+#!/bin/sh
+set -eu
+
+CLUSTER='alpha'
+SCRIPT_SHA256='678e16587b531b00c35f930c2b9f6b71db4146500a7832fbb3950dccd3462b45'
+
+echo "Applying k8s-access bootstrap for ${CLUSTER}..." >&2
+
+kubectl apply -f - >&2 <<'K8S_ACCESS_MANIFEST'
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: k8s-access-provisioner
+  namespace: kube-system
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: k8s-access-impersonator
+  namespace: kube-system
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  annotations:
+    kubernetes.io/service-account.name: k8s-access-provisioner
+  name: k8s-access-provisioner-token
+  namespace: kube-system
+type: kubernetes.io/service-account-token
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  annotations:
+    kubernetes.io/service-account.name: k8s-access-impersonator
+  name: k8s-access-impersonator-token
+  namespace: kube-system
+type: kubernetes.io/service-account-token
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  annotations:
+    k8s-access.io/rules-hash: 3f4f49db6edaab72b2c4e3ac8c14298c27f762af197f3afaaba5c43ee9bc4b06
+  name: k8s-access:baseline
+rules:
+- apiGroups:
+  - ""
+  resources:
+  - namespaces
+  verbs:
+  - get
+  - list
+- apiGroups:
+  - authorization.k8s.io
+  resources:
+  - selfsubjectaccessreviews
+  verbs:
+  - create
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  annotations:
+    k8s-access.io/rules-hash: 7852b3764aef44ecb597c625282a37c99698cc66a5b798bb5c91fce054581365
+  name: k8s-access:cluster-admin
+rules:
+- apiGroups:
+  - '*'
+  resources:
+  - '*'
+  verbs:
+  - '*'
+- nonResourceURLs:
+  - '*'
+  verbs:
+  - '*'
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  annotations:
+    k8s-access.io/rules-hash: 906d964ba2c1f71d6ccca0351f05a5422b40660bef89d611eb2ae601b9b948ce
+  name: k8s-access:execute
+rules:
+- apiGroups:
+  - ""
+  resources:
+  - pods
+  - pods/log
+  - services
+  - endpoints
+  - configmaps
+  - events
+  - namespaces
+  - persistentvolumeclaims
+  - replicationcontrollers
+  - serviceaccounts
+  verbs:
+  - get
+  - list
+  - watch
+- apiGroups:
+  - apps
+  resources:
+  - deployments
+  - statefulsets
+  - daemonsets
+  - replicasets
+  verbs:
+  - get
+  - list
+  - watch
+- apiGroups:
+  - batch
+  resources:
+  - jobs
+  - cronjobs
+  verbs:
+  - get
+  - list
+  - watch
+- apiGroups:
+  - networking.k8s.io
+  resources:
+  - ingresses
+  - networkpolicies
+  verbs:
+  - get
+  - list
+  - watch
+- apiGroups:
+  - discovery.k8s.io
+  resources:
+  - endpointslices
+  verbs:
+  - get
+  - list
+  - watch
+- apiGroups:
+  - autoscaling
+  resources:
+  - horizontalpodautoscalers
+  verbs:
+  - get
+  - list
+  - watch
+- apiGroups:
+  - policy
+  resources:
+  - poddisruptionbudgets
+  verbs:
+  - get
+  - list
+  - watch
+- apiGroups:
+  - ""
+  resources:
+  - pods/exec
+  - pods/attach
+  - pods/portforward
+  verbs:
+  - create
+  - get
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  annotations:
+    k8s-access.io/rules-hash: 9e35290f486ec6785bf72b5581272f7bbf168b8304fa70f0a00ac14ee8bd14bd
+  name: k8s-access:read
+rules:
+- apiGroups:
+  - ""
+  resources:
+  - pods
+  - pods/log
+  - services
+  - endpoints
+  - configmaps
+  - events
+  - namespaces
+  - persistentvolumeclaims
+  - replicationcontrollers
+  - serviceaccounts
+  verbs:
+  - get
+  - list
+  - watch
+- apiGroups:
+  - apps
+  resources:
+  - deployments
+  - statefulsets
+  - daemonsets
+  - replicasets
+  verbs:
+  - get
+  - list
+  - watch
+- apiGroups:
+  - batch
+  resources:
+  - jobs
+  - cronjobs
+  verbs:
+  - get
+  - list
+  - watch
+- apiGroups:
+  - networking.k8s.io
+  resources:
+  - ingresses
+  - networkpolicies
+  verbs:
+  - get
+  - list
+  - watch
+- apiGroups:
+  - discovery.k8s.io
+  resources:
+  - endpointslices
+  verbs:
+  - get
+  - list
+  - watch
+- apiGroups:
+  - autoscaling
+  resources:
+  - horizontalpodautoscalers
+  verbs:
+  - get
+  - list
+  - watch
+- apiGroups:
+  - policy
+  resources:
+  - poddisruptionbudgets
+  verbs:
+  - get
+  - list
+  - watch
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  annotations:
+    k8s-access.io/rules-hash: 24d89b9c13beb345055b44904f2954e2a59d29cfa77532231ea578128233abf2
+  name: k8s-access:write
+rules:
+- apiGroups:
+  - ""
+  resources:
+  - pods
+  - pods/log
+  - services
+  - endpoints
+  - configmaps
+  - events
+  - namespaces
+  - persistentvolumeclaims
+  - replicationcontrollers
+  - serviceaccounts
+  verbs:
+  - get
+  - list
+  - watch
+- apiGroups:
+  - apps
+  resources:
+  - deployments
+  - statefulsets
+  - daemonsets
+  - replicasets
+  verbs:
+  - get
+  - list
+  - watch
+- apiGroups:
+  - batch
+  resources:
+  - jobs
+  - cronjobs
+  verbs:
+  - get
+  - list
+  - watch
+- apiGroups:
+  - networking.k8s.io
+  resources:
+  - ingresses
+  - networkpolicies
+  verbs:
+  - get
+  - list
+  - watch
+- apiGroups:
+  - discovery.k8s.io
+  resources:
+  - endpointslices
+  verbs:
+  - get
+  - list
+  - watch
+- apiGroups:
+  - autoscaling
+  resources:
+  - horizontalpodautoscalers
+  verbs:
+  - get
+  - list
+  - watch
+- apiGroups:
+  - policy
+  resources:
+  - poddisruptionbudgets
+  verbs:
+  - get
+  - list
+  - watch
+- apiGroups:
+  - ""
+  resources:
+  - secrets
+  verbs:
+  - get
+  - list
+  - watch
+- apiGroups:
+  - ""
+  resources:
+  - pods
+  - services
+  - endpoints
+  - configmaps
+  - events
+  - persistentvolumeclaims
+  - replicationcontrollers
+  - serviceaccounts
+  - secrets
+  verbs:
+  - create
+  - update
+  - patch
+  - delete
+  - deletecollection
+- apiGroups:
+  - apps
+  resources:
+  - deployments
+  - statefulsets
+  - daemonsets
+  - replicasets
+  verbs:
+  - create
+  - update
+  - patch
+  - delete
+  - deletecollection
+- apiGroups:
+  - batch
+  resources:
+  - jobs
+  - cronjobs
+  verbs:
+  - create
+  - update
+  - patch
+  - delete
+  - deletecollection
+- apiGroups:
+  - networking.k8s.io
+  resources:
+  - ingresses
+  - networkpolicies
+  verbs:
+  - create
+  - update
+  - patch
+  - delete
+  - deletecollection
+- apiGroups:
+  - autoscaling
+  resources:
+  - horizontalpodautoscalers
+  verbs:
+  - create
+  - update
+  - patch
+  - delete
+  - deletecollection
+- apiGroups:
+  - policy
+  resources:
+  - poddisruptionbudgets
+  verbs:
+  - create
+  - update
+  - patch
+  - delete
+  - deletecollection
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: k8s-access:provisioner
+rules:
+- apiGroups:
+  - ""
+  resources:
+  - namespaces
+  verbs:
+  - get
+  - list
+  - watch
+- apiGroups:
+  - rbac.authorization.k8s.io
+  resources:
+  - rolebindings
+  - clusterrolebindings
+  verbs:
+  - get
+  - list
+  - watch
+  - create
+  - update
+  - patch
+  - delete
+- apiGroups:
+  - rbac.authorization.k8s.io
+  resourceNames:
+  - k8s-access:read
+  - k8s-access:write
+  - k8s-access:execute
+  - k8s-access:baseline
+  - k8s-access:cluster-admin
+  resources:
+  - clusterroles
+  verbs:
+  - get
+- apiGroups:
+  - rbac.authorization.k8s.io
+  resourceNames:
+  - k8s-access:read
+  - k8s-access:write
+  - k8s-access:execute
+  - k8s-access:baseline
+  - k8s-access:cluster-admin
+  resources:
+  - clusterroles
+  verbs:
+  - bind
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: k8s-access:impersonator
+rules:
+- apiGroups:
+  - ""
+  resources:
+  - users
+  - groups
+  - serviceaccounts
+  verbs:
+  - impersonate
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: k8s-access-provisioner
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: k8s-access:provisioner
+subjects:
+- kind: ServiceAccount
+  name: k8s-access-provisioner
+  namespace: kube-system
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: k8s-access-impersonator
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: k8s-access:impersonator
+subjects:
+- kind: ServiceAccount
+  name: k8s-access-impersonator
+  namespace: kube-system
+K8S_ACCESS_MANIFEST
+
+i=0
+while [ "$i" -lt 60 ]; do
+  PROVISIONER_TOKEN=$(kubectl -n kube-system get secret k8s-access-provisioner-token -o jsonpath='{.data.token}' 2>/dev/null || true)
+  IMPERSONATOR_TOKEN=$(kubectl -n kube-system get secret k8s-access-impersonator-token -o jsonpath='{.data.token}' 2>/dev/null || true)
+  if [ -n "${PROVISIONER_TOKEN}" ] && [ -n "${IMPERSONATOR_TOKEN}" ]; then
+    break
+  fi
+  i=$((i + 1))
+  sleep 2
+done
+
+if [ -z "${PROVISIONER_TOKEN}" ] || [ -z "${IMPERSONATOR_TOKEN}" ]; then
+  echo "ERROR: service account token Secrets were not populated" >&2
+  exit 1
+fi
+
+CA_PEM=$(kubectl -n kube-system get configmap kube-root-ca.crt -o jsonpath='{.data.ca\.crt}')
+if [ -z "${CA_PEM}" ]; then
+  echo "ERROR: kube-root-ca.crt is empty" >&2
+  exit 1
+fi
+
+CA_B64=$(printf '%s' "${CA_PEM}" | base64 | tr -d '\n')
+RESULT_TEXT=$(printf '%s\n%s\n%s\n%s\n%s\n' "${CLUSTER}" "${CA_B64}" "${PROVISIONER_TOKEN}" "${IMPERSONATOR_TOKEN}" "${SCRIPT_SHA256}")
+RESULT_B64=$(printf '%s' "${RESULT_TEXT}" | base64 | tr -d '\n')
+
+echo -e "\n##### Copy the entire line below and paste it into the k8s-access Bootstrap dialog:" >&2
+printf 'K8S_ACCESS_RESULT_BEGIN:%s:K8S_ACCESS_RESULT_END\n' "${RESULT_B64}"

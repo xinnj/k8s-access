@@ -1,0 +1,355 @@
+import { useEffect, useState } from 'react';
+import {
+  Alert,
+  Button,
+  Card,
+  Empty,
+  Form,
+  Input,
+  Modal,
+  Popconfirm,
+  Select,
+  Space,
+  Table,
+  Tag,
+  message,
+} from 'antd';
+import { PlusOutlined } from '@ant-design/icons';
+import type { ColumnsType } from 'antd/es/table';
+import PageHeader from '../components/PageHeader';
+import ProfileTag from '../components/ProfileTag';
+import { ApiError, api, type Cluster, type Group, type Policy } from '../api';
+
+interface PoliciesPageProps {
+  onSessionExpired: () => void;
+}
+
+function initialClusterFilter(): string {
+  const hash = window.location.hash.replace(/^#/, '');
+  const queryStart = hash.indexOf('?');
+  if (queryStart < 0) return 'all';
+  return new URLSearchParams(hash.slice(queryStart + 1)).get('cluster') || 'all';
+}
+
+export default function PoliciesPage({ onSessionExpired }: PoliciesPageProps) {
+  const [policies, setPolicies] = useState<Policy[]>([]);
+  const [groups, setGroups] = useState<Group[]>([]);
+  const [clusters, setClusters] = useState<Cluster[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [editing, setEditing] = useState<Policy | null>(null);
+  const [creating, setCreating] = useState(false);
+  const [clusterFilter, setClusterFilter] = useState(initialClusterFilter);
+  const [form] = Form.useForm();
+  const profile = Form.useWatch('profile', form);
+
+  const handleError = (err: unknown) => {
+    if (err instanceof ApiError && err.status === 401) {
+      onSessionExpired();
+      return;
+    }
+    message.error(err instanceof Error ? err.message : 'request failed');
+  };
+
+  const load = async () => {
+    setLoading(true);
+    try {
+      const [policyResponse, groupResponse, clusterResponse] = await Promise.all([
+        api<{ policies: Policy[] }>('/api/v1/admin/policies'),
+        api<{ groups: Group[] }>('/api/v1/admin/groups'),
+        api<{ clusters: Cluster[] }>('/api/v1/admin/clusters'),
+      ]);
+      setPolicies(policyResponse.policies);
+      setGroups(groupResponse.groups);
+      setClusters(clusterResponse.clusters);
+    } catch (err) {
+      handleError(err);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    void load();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const openCreate = () => {
+    form.resetFields();
+    form.setFieldsValue({ profile: 'read', namespaces: '' });
+    setCreating(true);
+  };
+
+  const openEdit = (policy: Policy) => {
+    form.setFieldsValue({
+      group_id: policy.group_id,
+      cluster_id: policy.cluster_id,
+      profile: policy.profile,
+      namespaces: policy.namespaces.join(', '),
+    });
+    setEditing(policy);
+  };
+
+  const submit = async () => {
+    const values = await form.validateFields();
+    const namespaces =
+      values.profile === 'cluster-admin'
+        ? ['*']
+        : String(values.namespaces || '')
+            .split(',')
+            .map((value) => value.trim())
+            .filter(Boolean);
+    if (values.profile !== 'cluster-admin' && namespaces.length === 0) {
+      message.error('Enter at least one namespace.');
+      return;
+    }
+    try {
+      await api<Policy>('/api/v1/admin/policies', {
+        method: 'POST',
+        body: JSON.stringify({
+          group_id: values.group_id,
+          cluster_id: values.cluster_id,
+          profile: values.profile,
+          namespaces,
+        }),
+      });
+      message.success('Grant saved.');
+      setCreating(false);
+      setEditing(null);
+      form.resetFields();
+      await load();
+    } catch (err) {
+      handleError(err);
+    }
+  };
+
+  const columns: ColumnsType<Policy> = [
+    { title: 'Group', dataIndex: 'group_name', render: (value: string) => <Tag>{value}</Tag> },
+    {
+      title: 'Profile',
+      dataIndex: 'profile',
+      render: (value: string) => <ProfileTag profile={value} />,
+    },
+    {
+      title: 'Namespaces',
+      dataIndex: 'namespaces',
+      render: (values: string[]) => (
+        <Space size={4} wrap>
+          {values.map((value) => (
+            <Tag key={value} color={value === '*' ? 'red' : undefined}>
+              {value === '*' ? 'cluster-scoped' : value}
+            </Tag>
+          ))}
+        </Space>
+      ),
+    },
+    {
+      title: 'Created',
+      dataIndex: 'created_at',
+      render: (value: string) => new Date(value).toLocaleDateString(),
+    },
+    {
+      title: '',
+      key: 'actions',
+      align: 'right',
+      render: (_: unknown, policy) => (
+        <Space size={4}>
+          <Button size="small" onClick={() => openEdit(policy)}>
+            Edit
+          </Button>
+          <Popconfirm
+            title="Delete grant"
+            description="The backend binding is removed on the next reconcile."
+            okText="Delete"
+            okButtonProps={{ danger: true }}
+            onConfirm={async () => {
+              try {
+                await api<void>(`/api/v1/admin/policies/${policy.id}`, { method: 'DELETE' });
+                message.success('Grant deleted.');
+                await load();
+              } catch (err) {
+                handleError(err);
+              }
+            }}
+          >
+            <Button size="small" danger>
+              Delete
+            </Button>
+          </Popconfirm>
+        </Space>
+      ),
+    },
+  ];
+
+  const profileOrder: Record<string, number> = {
+    read: 0,
+    write: 1,
+    execute: 2,
+    'cluster-admin': 3,
+  };
+  const clusterGroups = [...clusters]
+    .sort((left, right) => left.name.localeCompare(right.name))
+    .map((cluster) => ({
+      cluster,
+      policies: policies
+        .filter((policy) => policy.cluster_id === cluster.id)
+        .sort(
+          (left, right) =>
+            left.group_name.localeCompare(right.group_name) ||
+            (profileOrder[left.profile] ?? 99) - (profileOrder[right.profile] ?? 99),
+        ),
+    }));
+  const visibleGroups =
+    clusterFilter === 'all'
+      ? clusterGroups
+      : clusterGroups.filter((group) => group.cluster.id === clusterFilter);
+
+  return (
+    <>
+      <PageHeader
+        kicker="Administration"
+        title="Policies"
+        subtitle="One grant per group, cluster and profile. Namespace-scoped grants use RoleBindings; cluster-admin is cluster-scoped."
+        extra={
+          <Space wrap>
+            <Select
+              aria-label="Filter by cluster"
+              value={clusterFilter}
+              onChange={setClusterFilter}
+              style={{ width: 220 }}
+              options={[
+                { value: 'all', label: 'All clusters' },
+                ...clusters.map((cluster) => ({ value: cluster.id, label: cluster.name })),
+              ]}
+            />
+            <Button type="primary" icon={<PlusOutlined />} onClick={openCreate}>
+              New grant
+            </Button>
+          </Space>
+        }
+      />
+      <Alert
+        className="page-alert"
+        type="info"
+        showIcon
+        message="Profiles include lower levels"
+        description="write and execute include read. cluster-admin is cluster-scoped, bypasses namespaces and needs extra care."
+      />
+      {visibleGroups.length === 0 ? (
+        <Card>
+          <Empty description={clusters.length === 0 ? 'No clusters yet' : 'No matching clusters'} />
+        </Card>
+      ) : (
+        <div className="cluster-stack">
+          {visibleGroups.map(({ cluster, policies: clusterPolicies }) => (
+            <Card
+              key={cluster.id}
+              className="cluster-card"
+              title={
+                <div className="cluster-title">
+                  <span className="strong">{cluster.name}</span>
+                  <Tag color={cluster.access_mode === 'tunnel' ? 'cyan' : 'blue'}>
+                    {cluster.access_mode}
+                  </Tag>
+                  <Tag
+                    color={
+                      cluster.disabled
+                        ? 'default'
+                        : cluster.validation_state === 'Ready'
+                          ? 'green'
+                          : cluster.validation_state === 'Degraded'
+                            ? 'red'
+                            : 'gold'
+                    }
+                  >
+                    {cluster.disabled ? 'Disabled' : cluster.validation_state}
+                  </Tag>
+                  <span className="muted small">
+                    {clusterPolicies.length} {clusterPolicies.length === 1 ? 'grant' : 'grants'}
+                  </span>
+                </div>
+              }
+            >
+              <Table
+                rowKey="id"
+                size="small"
+                loading={loading}
+                columns={columns}
+                dataSource={clusterPolicies}
+                pagination={false}
+                scroll={{ x: true }}
+                locale={{ emptyText: 'No grants yet' }}
+              />
+            </Card>
+          ))}
+        </div>
+      )}
+
+      <Modal
+        title={editing ? 'Edit grant' : 'New grant'}
+        open={creating || Boolean(editing)}
+        onCancel={() => {
+          setCreating(false);
+          setEditing(null);
+        }}
+        onOk={() => void submit()}
+        okText="Save grant"
+        destroyOnClose
+      >
+        {profile === 'cluster-admin' ? (
+          <Alert
+            className="modal-alert"
+            type="warning"
+            showIcon
+            message="cluster-admin danger zone"
+            description="This grants Secrets and RBAC changes across the cluster."
+          />
+        ) : null}
+        <Form form={form} layout="vertical" requiredMark={false}>
+          <Form.Item
+            label="Group"
+            name="group_id"
+            rules={[{ required: true, message: 'Select a group' }]}
+          >
+            <Select
+              disabled={Boolean(editing)}
+              options={groups.map((group) => ({ value: group.id, label: group.name }))}
+            />
+          </Form.Item>
+          <Form.Item
+            label="Cluster"
+            name="cluster_id"
+            rules={[{ required: true, message: 'Select a cluster' }]}
+          >
+            <Select
+              disabled={Boolean(editing)}
+              options={clusters.map((cluster) => ({ value: cluster.id, label: cluster.name }))}
+            />
+          </Form.Item>
+          <Form.Item
+            label="Profile"
+            name="profile"
+            rules={[{ required: true, message: 'Select a profile' }]}
+          >
+            <Select
+              disabled={Boolean(editing)}
+              options={['read', 'write', 'execute', 'cluster-admin'].map((value) => ({
+                value,
+                label: value,
+              }))}
+            />
+          </Form.Item>
+          {profile !== 'cluster-admin' ? (
+            <Form.Item
+              label="Namespaces"
+              name="namespaces"
+              rules={[{ required: true, message: 'Enter at least one namespace' }]}
+              extra="Comma-separated. Use * for all namespaces."
+            >
+              <Input placeholder="payment, checkout" />
+            </Form.Item>
+          ) : null}
+        </Form>
+      </Modal>
+    </>
+  );
+}

@@ -1,0 +1,27 @@
+k8s-access is installed.
+
+Portal / kubeconfigs:
+  {{ include "k8s-access-platform.publicURL" . }}{{ .Values.basePath }}/
+
+{{- if .Values.ingress.enabled }}
+Ingress host:
+  {{ .Values.ingress.host }}{{ .Values.basePath }}
+{{- end }}
+
+Default administrator:
+  Email Secret key:  {{ include "k8s-access-platform.defaultAdminSecretName" . }} / email
+  Password Secret:   {{ include "k8s-access-platform.defaultAdminSecretName" . }} / password
+
+  kubectl -n {{ .Release.Namespace }} get secret {{ include "k8s-access-platform.defaultAdminSecretName" . }} \
+    -o jsonpath='{.data.password}' | base64 -d; echo
+
+{{- if .Values.oidc.enabled }}
+OIDC is enabled. Sign in through the configured identity provider. Local password login is
+disabled, the default admin is dormant, and there is no break-glass login path.
+{{- else }}
+Local authentication is enabled. Sign in with the default administrator and change its
+password at first login.
+{{- end }}
+
+The gateway runs {{ .Values.gateway.replicas }} replica(s). Adding a cluster, user, group or
+grant is done in the portal and stored in PostgreSQL; it does not require a Helm upgrade.

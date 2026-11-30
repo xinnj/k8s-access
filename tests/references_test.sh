@@ -20,7 +20,7 @@ ROOT=$(cd "$HERE/.." && pwd)
 . "$HERE/lib.sh"
 
 # Paths this repo has deliberately removed. They must not be here, and nothing may reference them.
-REMOVED="scripts/get-credentials.sh"
+REMOVED="scripts/get-credentials.sh scripts/front-kubeconfig.sh"
 
 # The file that names the above on purpose. Scanning it would report the checker itself.
 SELF="tests/references_test.sh"
@@ -32,7 +32,9 @@ SELF="tests/references_test.sh"
 # nothing to do with this repo -- matches mid-path and gets reported as a missing file. With it,
 # `scripts/x.sh`, `./scripts/x.sh` and `$(pwd)/scripts/x.sh` are all still found.
 scan() {
-  find "$ROOT" -type d \( -name .git -o -name .idea \) -prune -o -type f -print |
+  find "$ROOT" -type d \
+    \( -name .git -o -name .idea -o -name node_modules -o -name test-results -o -name playwright-report \) \
+    -prune -o -type f -print |
     while IFS= read -r f; do
       [ "$f" = "$ROOT/$SELF" ] && continue
       grep -oIE '(^|[^A-Za-z0-9._/-])(\./)?scripts/[A-Za-z0-9._-]+\.sh' "$f" 2>/dev/null |

@@ -16,10 +16,9 @@
 # output prints them. Nothing on this machine can read them for you: reaching that cluster is the
 # whole point of the tunnel, so this machine has no kubeconfig for it yet.
 #
-# This is the per-developer tunnel: it listens on LOOPBACK and runs in the foreground. For the
-# shared service that republishes each backend on a NodePort of a front cluster, see
-# charts/k8s-tunnel-client and scripts/front-kubeconfig.sh. The two write differently-named
-# kubeconfigs on purpose -- see the suffix note in scripts/lib-kubeconfig.sh.
+# This is the per-developer tunnel: it listens on LOOPBACK and runs in the foreground. The
+# k8s-access platform issues its own kubeconfigs; this script remains for operators who need
+# the raw tunnel. It writes <context>-tunnel -- see the suffix note in scripts/lib-kubeconfig.sh.
 set -euo pipefail
 
 # Keep these messages free of $(...) -- bash expands `word` inside ${VAR:?word}, so a command

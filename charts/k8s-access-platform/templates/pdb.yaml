@@ -1,0 +1,15 @@
+{{- if .Values.podDisruptionBudget.gateway.enabled }}
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ include "k8s-access-platform.gatewayName" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "k8s-access-platform.labels" . | nindent 4 }}
+    app.kubernetes.io/component: gateway
+spec:
+  minAvailable: {{ .Values.podDisruptionBudget.gateway.minAvailable }}
+  selector:
+    matchLabels:
+      {{- include "k8s-access-platform.selectorLabels" (dict "root" . "component" "gateway") | nindent 6 }}
+{{- end }}

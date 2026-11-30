@@ -1,11 +1,5 @@
 #!/bin/sh
-# Test entry point for the k8s-tunnel charts.
-#
-# Runs the supervisor unit tests under BOTH dash and sh, then the chart rendering tests.
-#
-# dash comes first on purpose: it is the /bin/sh the container actually uses. macOS /bin/sh is
-# bash 3.2 in sh-mode and accepts bashisms that fail in the image, so passing under sh proves
-# very little on its own.
+# Test entry point for the k8s-tunnel-server chart and the remaining scripts.
 
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -45,20 +39,12 @@ run_suite() { # label shell script [args...]
   fi
 }
 
-for s in dash sh; do
-  if command -v "$s" >/dev/null 2>&1; then
-    run_suite "supervisor[$s]" "$s" "$HERE/supervisor_test.sh" "$s"
-  else
-    printf '\n>>> skipping supervisor[%s]: not installed\n' "$s"
-  fi
-done
-
 if [ -f "$HERE/server_chart_test.sh" ]; then
   run_suite "server-chart" /bin/sh "$HERE/server_chart_test.sh"
 fi
 
-if [ -f "$HERE/chart_test.sh" ]; then
-  run_suite "chart" /bin/sh "$HERE/chart_test.sh"
+if [ -f "$HERE/platform_chart_test.sh" ]; then
+  run_suite "platform-chart" /bin/sh "$HERE/platform_chart_test.sh"
 fi
 
 if [ -f "$HERE/kubeconfig_test.sh" ]; then
