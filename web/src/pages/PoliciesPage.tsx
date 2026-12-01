@@ -37,7 +37,7 @@ export default function PoliciesPage({ onSessionExpired }: PoliciesPageProps) {
   const [clusters, setClusters] = useState<Cluster[]>([]);
   const [loading, setLoading] = useState(true);
   const [editing, setEditing] = useState<Policy | null>(null);
-  const [creating, setCreating] = useState(false);
+  const [targetClusterId, setTargetClusterId] = useState<string | null>(null);
   const [clusterFilter, setClusterFilter] = useState(initialClusterFilter);
   const [form] = Form.useForm();
   const profile = Form.useWatch('profile', form);
@@ -73,20 +73,21 @@ export default function PoliciesPage({ onSessionExpired }: PoliciesPageProps) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const openCreate = () => {
+  const openCreate = (clusterId: string) => {
     form.resetFields();
     form.setFieldsValue({ profile: 'read', namespaces: '' });
-    setCreating(true);
+    setEditing(null);
+    setTargetClusterId(clusterId);
   };
 
   const openEdit = (policy: Policy) => {
     form.setFieldsValue({
       group_id: policy.group_id,
-      cluster_id: policy.cluster_id,
       profile: policy.profile,
       namespaces: policy.namespaces.join(', '),
     });
     setEditing(policy);
+    setTargetClusterId(policy.cluster_id);
   };
 
   const submit = async () => {
@@ -107,13 +108,13 @@ export default function PoliciesPage({ onSessionExpired }: PoliciesPageProps) {
         method: 'POST',
         body: JSON.stringify({
           group_id: values.group_id,
-          cluster_id: values.cluster_id,
+          cluster_id: targetClusterId,
           profile: values.profile,
           namespaces,
         }),
       });
       message.success('Grant saved.');
-      setCreating(false);
+      setTargetClusterId(null);
       setEditing(null);
       form.resetFields();
       await load();
@@ -202,6 +203,7 @@ export default function PoliciesPage({ onSessionExpired }: PoliciesPageProps) {
     clusterFilter === 'all'
       ? clusterGroups
       : clusterGroups.filter((group) => group.cluster.id === clusterFilter);
+  const targetCluster = clusters.find((cluster) => cluster.id === targetClusterId);
 
   return (
     <>
@@ -210,21 +212,16 @@ export default function PoliciesPage({ onSessionExpired }: PoliciesPageProps) {
         title="Policies"
         subtitle="One grant per group, cluster and profile. Namespace-scoped grants use RoleBindings; cluster-admin is cluster-scoped."
         extra={
-          <Space wrap>
-            <Select
-              aria-label="Filter by cluster"
-              value={clusterFilter}
-              onChange={setClusterFilter}
-              style={{ width: 220 }}
-              options={[
-                { value: 'all', label: 'All clusters' },
-                ...clusters.map((cluster) => ({ value: cluster.id, label: cluster.name })),
-              ]}
-            />
-            <Button type="primary" icon={<PlusOutlined />} onClick={openCreate}>
-              New grant
-            </Button>
-          </Space>
+          <Select
+            aria-label="Filter by cluster"
+            value={clusterFilter}
+            onChange={setClusterFilter}
+            style={{ width: 220 }}
+            options={[
+              { value: 'all', label: 'All clusters' },
+              ...clusters.map((cluster) => ({ value: cluster.id, label: cluster.name })),
+            ]}
+          />
         }
       />
       <Alert
@@ -244,6 +241,16 @@ export default function PoliciesPage({ onSessionExpired }: PoliciesPageProps) {
             <Card
               key={cluster.id}
               className="cluster-card"
+              extra={
+                <Button
+                  type="primary"
+                  size="small"
+                  icon={<PlusOutlined />}
+                  onClick={() => openCreate(cluster.id)}
+                >
+                  New grant
+                </Button>
+              }
               title={
                 <div className="cluster-title">
                   <span className="strong">{cluster.name}</span>
@@ -285,10 +292,10 @@ export default function PoliciesPage({ onSessionExpired }: PoliciesPageProps) {
       )}
 
       <Modal
-        title={editing ? 'Edit grant' : 'New grant'}
-        open={creating || Boolean(editing)}
+        title={`${editing ? 'Edit' : 'New'} grant${targetCluster ? ` · ${targetCluster.name}` : ''}`}
+        open={targetClusterId !== null}
         onCancel={() => {
-          setCreating(false);
+          setTargetClusterId(null);
           setEditing(null);
         }}
         onOk={() => void submit()}
@@ -313,16 +320,6 @@ export default function PoliciesPage({ onSessionExpired }: PoliciesPageProps) {
             <Select
               disabled={Boolean(editing)}
               options={groups.map((group) => ({ value: group.id, label: group.name }))}
-            />
-          </Form.Item>
-          <Form.Item
-            label="Cluster"
-            name="cluster_id"
-            rules={[{ required: true, message: 'Select a cluster' }]}
-          >
-            <Select
-              disabled={Boolean(editing)}
-              options={clusters.map((cluster) => ({ value: cluster.id, label: cluster.name }))}
             />
           </Form.Item>
           <Form.Item

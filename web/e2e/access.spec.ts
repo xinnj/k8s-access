@@ -845,6 +845,19 @@ test('groups policies by cluster and shows clusters without grants', async ({ pa
   await expect(prodCard.getByText('default')).toBeVisible();
   await expect(stagingCard.getByText('No grants yet')).toBeVisible();
 
+  await expect(
+    page.locator('.page-actions').getByRole('button', { name: 'New grant' }),
+  ).toHaveCount(0);
+  await expect(prodCard.getByRole('button', { name: 'New grant' })).toBeVisible();
+  await expect(stagingCard.getByRole('button', { name: 'New grant' })).toBeVisible();
+
+  await prodCard.getByRole('button', { name: 'Edit' }).click();
+  const editDialog = page.getByRole('dialog');
+  await expect(editDialog.locator('.ant-modal-title')).toHaveText('Edit grant · prod-eu');
+  await expect(editDialog.getByLabel('Cluster')).toHaveCount(0);
+  await editDialog.getByRole('button', { name: 'Cancel' }).click();
+  await expect(editDialog).toBeHidden();
+
   const filter = page
     .locator('.ant-select')
     .filter({ has: page.getByRole('combobox', { name: 'Filter by cluster' }) });
@@ -857,6 +870,147 @@ test('groups policies by cluster and shows clusters without grants', async ({ pa
   await page.locator('.ant-select-dropdown').getByText('All clusters', { exact: true }).click();
   await expect(prodCard).toBeVisible();
   await expect(stagingCard).toBeVisible();
+});
+
+test('creates and edits a grant from its cluster card without a cluster field', async ({ page }) => {
+  const posted: Array<{
+    group_id: string;
+    cluster_id: string;
+    profile: string;
+    namespaces: string[];
+  }> = [];
+  let policies: Array<Record<string, unknown>> = [];
+
+  await page.route('**/k8s-access/api/v1/me', async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        user: admin,
+        groups: ['platform-admins'],
+        auth_method: 'local',
+      }),
+    });
+  });
+  await page.route('**/k8s-access/api/v1/admin/groups', async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ groups: [{ id: 'group-1', name: 'platform-admins' }] }),
+    });
+  });
+  await page.route('**/k8s-access/api/v1/admin/clusters', async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        clusters: [
+          {
+            id: 'cluster-1',
+            name: 'prod-eu',
+            access_mode: 'direct',
+            disabled: false,
+            validation_state: 'Ready',
+            rbac_state: 'Applied',
+            rbac_message: '',
+            has_tunnel_prefix: false,
+            has_tunnel_password: false,
+            has_tunnel_ca: false,
+            has_direct_ca: true,
+          },
+          {
+            id: 'cluster-2',
+            name: 'staging',
+            access_mode: 'tunnel',
+            disabled: false,
+            validation_state: 'Pending',
+            rbac_state: 'Pending',
+            rbac_message: '',
+            has_tunnel_prefix: true,
+            has_tunnel_password: true,
+            has_tunnel_ca: false,
+            has_direct_ca: false,
+          },
+        ],
+      }),
+    });
+  });
+  await page.route('**/k8s-access/api/v1/admin/policies', async (route) => {
+    if (route.request().method() === 'POST') {
+      const body = route.request().postDataJSON() as {
+        group_id: string;
+        cluster_id: string;
+        profile: string;
+        namespaces: string[];
+      };
+      posted.push(body);
+      const record = {
+        id: 'policy-new',
+        group_id: body.group_id,
+        group_name: 'platform-admins',
+        cluster_id: body.cluster_id,
+        cluster_name: 'prod-eu',
+        profile: body.profile,
+        namespaces: body.namespaces,
+        created_at: '2026-12-02T00:00:00Z',
+        updated_at: '2026-12-02T00:00:00Z',
+      };
+      policies = [record];
+      await route.fulfill({
+        status: 201,
+        contentType: 'application/json',
+        body: JSON.stringify(record),
+      });
+      return;
+    }
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ policies }),
+    });
+  });
+
+  await page.goto('/#/admin/policies');
+  const prodCard = page.locator('.cluster-card', { hasText: 'prod-eu' });
+  const stagingCard = page.locator('.cluster-card', { hasText: 'staging' });
+
+  // An empty card still offers the button, and it targets that card's cluster.
+  await stagingCard.getByRole('button', { name: 'New grant' }).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.locator('.ant-modal-title')).toHaveText('New grant · staging');
+  await expect(dialog.getByLabel('Cluster')).toHaveCount(0);
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+  await expect(dialog).toBeHidden();
+
+  // After cancelling staging, prod-eu's button must target prod-eu.
+  await prodCard.getByRole('button', { name: 'New grant' }).click();
+  await expect(dialog.locator('.ant-modal-title')).toHaveText('New grant · prod-eu');
+  await dialog.getByRole('combobox', { name: 'Group' }).click();
+  await page.locator('.ant-select-dropdown').getByText('platform-admins', { exact: true }).click();
+  await dialog.getByLabel('Namespaces').fill('default');
+  await dialog.getByRole('button', { name: 'Save grant' }).click();
+
+  await expect.poll(() => posted).toEqual([
+    { group_id: 'group-1', cluster_id: 'cluster-1', profile: 'read', namespaces: ['default'] },
+  ]);
+  await expect(prodCard.getByText('default')).toBeVisible();
+
+  // Editing keeps the same cluster and shows no Cluster field.
+  await prodCard.getByRole('button', { name: 'Edit' }).click();
+  await expect(dialog.locator('.ant-modal-title')).toHaveText('Edit grant · prod-eu');
+  await expect(dialog.getByLabel('Cluster')).toHaveCount(0);
+  await dialog.getByLabel('Namespaces').fill('default, payments');
+  await dialog.getByRole('button', { name: 'Save grant' }).click();
+
+  await expect.poll(() => posted).toEqual([
+    { group_id: 'group-1', cluster_id: 'cluster-1', profile: 'read', namespaces: ['default'] },
+    {
+      group_id: 'group-1',
+      cluster_id: 'cluster-1',
+      profile: 'read',
+      namespaces: ['default', 'payments'],
+    },
+  ]);
 });
 
 test('shows grant counts and links to the pre-filtered policies page', async ({ page }) => {
