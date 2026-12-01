@@ -210,33 +210,31 @@ func (r *Reconciler) apply(ctx context.Context, backend Backend, desired map[str
 		existing[objectKey(object)] = object
 	}
 
-	keys := sortedKeys(desired)
-	for _, key := range keys {
+	var errs []error
+	for _, key := range sortedKeys(desired) {
 		want := desired[key]
 		current, ok := existing[key]
 		if ok && objectMatches(current, want) {
 			continue
 		}
 		if err := r.put(ctx, backend, want, ok); err != nil {
-			return fmt.Errorf("apply %s %s/%s: %w", want.Kind, want.Namespace, want.Name, err)
+			if !ok && want.Kind == "RoleBinding" && errors.Is(err, ErrNotFound) {
+				err = fmt.Errorf("namespace %q does not exist", want.Namespace)
+			}
+			errs = append(errs, fmt.Errorf("apply %s %s/%s: %w", want.Kind, want.Namespace, want.Name, err))
 		}
 	}
 
-	existingKeys := make([]string, 0, len(existing))
-	for key := range existing {
-		existingKeys = append(existingKeys, key)
-	}
-	sort.Strings(existingKeys)
-	for _, key := range existingKeys {
+	for _, key := range sortedKeys(existing) {
 		object := existing[key]
 		if _, ok := desired[key]; ok {
 			continue
 		}
 		if err := backend.Delete(ctx, object); err != nil {
-			return fmt.Errorf("delete stale %s %s/%s: %w", object.Kind, object.Namespace, object.Name, err)
+			errs = append(errs, fmt.Errorf("delete stale %s %s/%s: %w", object.Kind, object.Namespace, object.Name, err))
 		}
 	}
-	return nil
+	return errors.Join(errs...)
 }
 
 func (r *Reconciler) put(ctx context.Context, backend Backend, want Object, exists bool) error {

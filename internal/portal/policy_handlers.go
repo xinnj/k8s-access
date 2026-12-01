@@ -2,7 +2,9 @@ package portal
 
 import (
 	"errors"
+	"fmt"
 	"net/http"
+	"regexp"
 	"strings"
 	"time"
 
@@ -98,6 +100,12 @@ func (s *Server) handlePutPolicy(w http.ResponseWriter, r *http.Request) {
 	if profile == store.ProfileClusterAdmin {
 		namespaces = []string{"*"}
 	}
+	for _, namespace := range namespaces {
+		if err := validateNamespace(namespace); err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+	}
 	if len(namespaces) == 0 {
 		writeError(w, http.StatusBadRequest, "at least one namespace is required")
 		return
@@ -139,6 +147,19 @@ func (s *Server) handleDeletePolicy(w http.ResponseWriter, r *http.Request) {
 	}
 	s.audit(r.Context(), "policy.delete", "policy", id.String(), nil)
 	w.WriteHeader(http.StatusNoContent)
+}
+
+var namespaceNamePattern = regexp.MustCompile(`^[a-z0-9]([-a-z0-9]*[a-z0-9])?$`)
+
+func validateNamespace(value string) error {
+	value = strings.TrimSpace(value)
+	if value == "*" {
+		return nil
+	}
+	if len(value) > 63 || !namespaceNamePattern.MatchString(value) {
+		return fmt.Errorf("invalid namespace %q: use lowercase letters, digits and \"-\" (max 63 characters)", value)
+	}
+	return nil
 }
 
 func cleanNamespaces(values []string) []string {

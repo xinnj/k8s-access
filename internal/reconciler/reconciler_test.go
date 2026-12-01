@@ -20,11 +20,13 @@ const managedBy = "app.kubernetes.io/managed-by"
 type fakeBackend struct {
 	mu sync.Mutex
 
-	objects     map[string]reconciler.Object
-	unlabelled  map[string]reconciler.Object
-	verifyErr   error
-	listErr     error
-	conflictOne bool
+	objects              map[string]reconciler.Object
+	unlabelled           map[string]reconciler.Object
+	verifyErr            error
+	listErr              error
+	conflictOne          bool
+	createErrByNamespace map[string]error
+	updateErrByNamespace map[string]error
 
 	verifyCalls int
 	creates     []reconciler.Object
@@ -34,8 +36,10 @@ type fakeBackend struct {
 
 func newFakeBackend() *fakeBackend {
 	return &fakeBackend{
-		objects:    make(map[string]reconciler.Object),
-		unlabelled: make(map[string]reconciler.Object),
+		objects:              make(map[string]reconciler.Object),
+		unlabelled:           make(map[string]reconciler.Object),
+		createErrByNamespace: make(map[string]error),
+		updateErrByNamespace: make(map[string]error),
 	}
 }
 
@@ -80,6 +84,9 @@ func (f *fakeBackend) Create(ctx context.Context, object reconciler.Object) erro
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.creates = append(f.creates, object)
+	if err := f.createErrByNamespace[object.Namespace]; err != nil {
+		return err
+	}
 	if f.conflictOne {
 		f.conflictOne = false
 		f.objects[fakeKey(object.Kind, object.Namespace, object.Name)] = object
@@ -93,6 +100,9 @@ func (f *fakeBackend) Update(ctx context.Context, object reconciler.Object) erro
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.updates = append(f.updates, object)
+	if err := f.updateErrByNamespace[object.Namespace]; err != nil {
+		return err
+	}
 	f.objects[fakeKey(object.Kind, object.Namespace, object.Name)] = object
 	return nil
 }
@@ -388,5 +398,71 @@ func TestCleanupClusterDeletesManagedObjects(t *testing.T) {
 	}
 	if _, ok := f.backend.objects[fakeKey("RoleBinding", "keep", "manual")]; !ok {
 		t.Fatal("cleanup deleted an unlabelled object")
+	}
+}
+
+func TestCreateNotFoundDoesNotBlockOtherBindings(t *testing.T) {
+	f := newFixture(t)
+	f.addPolicy(t, "good-team", store.ProfileRead, "payment")
+	f.addPolicy(t, "bad-team", store.ProfileExecute, "missing")
+	f.backend.createErrByNamespace = map[string]error{"missing": reconciler.ErrNotFound}
+
+	err := f.rec.ReconcileCluster(context.Background(), f.cluster.ID)
+	if err == nil {
+		t.Fatal("ReconcileCluster succeeded despite a missing namespace")
+	}
+	if len(f.backend.creates) != 2 {
+		t.Fatalf("creates = %d, want 2: %+v", len(f.backend.creates), f.backend.creates)
+	}
+
+	found := false
+	for _, object := range f.backend.objects {
+		if object.Kind == "RoleBinding" && object.Namespace == "payment" &&
+			object.Labels["k8s-access.io/profile"] == "read" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("valid binding was not created after the failing one")
+	}
+
+	updated, err := f.db.GetCluster(context.Background(), f.cluster.ID)
+	if err != nil {
+		t.Fatalf("GetCluster: %v", err)
+	}
+	if updated.RBACState != store.RBACDegraded {
+		t.Fatalf("RBAC state = %q, want Degraded", updated.RBACState)
+	}
+	if !strings.Contains(updated.RBACMessage, `namespace "missing" does not exist`) {
+		t.Fatalf("RBAC message = %q, want the missing namespace name", updated.RBACMessage)
+	}
+}
+
+func TestUpdateNotFoundIsNotReportedAsMissingNamespace(t *testing.T) {
+	f := newFixture(t)
+	f.addPolicy(t, "payment-team", store.ProfileRead, "payment")
+	if err := f.rec.ReconcileCluster(context.Background(), f.cluster.ID); err != nil {
+		t.Fatalf("seed reconcile: %v", err)
+	}
+	for key, object := range f.backend.objects {
+		object.Subjects = nil
+		f.backend.objects[key] = object
+	}
+	f.backend.updates = nil
+	f.backend.updateErrByNamespace = map[string]error{"payment": reconciler.ErrNotFound}
+
+	err := f.rec.ReconcileCluster(context.Background(), f.cluster.ID)
+	if err == nil {
+		t.Fatal("ReconcileCluster succeeded despite an update error")
+	}
+	updated, err := f.db.GetCluster(context.Background(), f.cluster.ID)
+	if err != nil {
+		t.Fatalf("GetCluster: %v", err)
+	}
+	if !strings.Contains(updated.RBACMessage, "object not found") {
+		t.Fatalf("RBAC message = %q, want object not found", updated.RBACMessage)
+	}
+	if strings.Contains(updated.RBACMessage, "does not exist") {
+		t.Fatalf("update 404 was mislabeled as a missing namespace: %q", updated.RBACMessage)
 	}
 }

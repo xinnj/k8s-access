@@ -11,6 +11,7 @@ import {
   Space,
   Table,
   Tag,
+  Tooltip,
   message,
 } from 'antd';
 import { PlusOutlined } from '@ant-design/icons';
@@ -284,11 +285,29 @@ export default function ClustersPage({ onSessionExpired }: ClustersPageProps) {
     {
       title: 'RBAC',
       dataIndex: 'rbac_state',
-      render: (value: string) => (
-        <Tag color={value === 'Applied' ? 'green' : value === 'Degraded' ? 'red' : 'gold'}>
-          {value}
-        </Tag>
-      ),
+      render: (value: string, cluster: Cluster) => {
+        const tag = (
+          <Tag color={value === 'Applied' ? 'green' : value === 'Degraded' ? 'red' : 'gold'}>
+            {value}
+          </Tag>
+        );
+        if (value !== 'Degraded' || !cluster.rbac_message) {
+          return tag;
+        }
+        const synced = cluster.rbac_synced_at
+          ? ` (last synced ${new Date(cluster.rbac_synced_at).toLocaleString()})`
+          : '';
+        return (
+          <div className="cell-stack">
+            {tag}
+            <Tooltip
+              title={<span style={{ whiteSpace: 'pre-wrap' }}>{`${cluster.rbac_message}${synced}`}</span>}
+            >
+              <span className="rbac-message">{cluster.rbac_message}</span>
+            </Tooltip>
+          </div>
+        );
+      },
     },
     {
       title: 'Status',

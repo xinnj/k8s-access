@@ -240,7 +240,7 @@ export default function PoliciesPage({ onSessionExpired }: PoliciesPageProps) {
           {visibleGroups.map(({ cluster, policies: clusterPolicies }) => (
             <Card
               key={cluster.id}
-              className="cluster-card"
+              className="cluster-card policies-card"
               extra={
                 <Button
                   type="primary"

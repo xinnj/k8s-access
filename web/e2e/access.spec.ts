@@ -249,6 +249,10 @@ test('labels grant columns and explains profiles on My access', async ({ page })
   await expect(page.getByRole('heading', { name: 'My access' })).toBeVisible();
 
   const grants = page.locator('.cluster-grants');
+  const card = page.locator('.cluster-card').first();
+  await expect(card).toHaveCSS('border-top-color', 'rgb(213, 222, 232)');
+  await expect(card).toHaveCSS('box-shadow', /rgba\(15, 23, 42, 0\.06\) 0px 1px 3px/);
+  await expect(grants).toHaveCSS('background-color', 'rgb(238, 242, 247)');
   await expect(grants.getByText('Profile', { exact: true })).toBeVisible();
   await expect(grants.getByText('Namespaces', { exact: true })).toBeVisible();
   await expect(grants.getByText('Group', { exact: true })).toBeVisible();
@@ -844,6 +848,12 @@ test('groups policies by cluster and shows clusters without grants', async ({ pa
   await expect(prodCard.getByText('platform-admins')).toBeVisible();
   await expect(prodCard.getByText('default')).toBeVisible();
   await expect(stagingCard.getByText('No grants yet')).toBeVisible();
+
+  await expect(prodCard).toHaveCSS('border-top-color', 'rgb(213, 222, 232)');
+  await expect(prodCard.locator('.ant-table-thead th').first()).toHaveCSS(
+    'background-color',
+    'rgb(238, 242, 247)',
+  );
 
   await expect(
     page.locator('.page-actions').getByRole('button', { name: 'New grant' }),
@@ -1653,4 +1663,88 @@ test('marks SSO-linked accounts and pre-creates users without a password', async
   await expect.poll(() => createdBody).toBeTruthy();
   expect(createdBody).toMatchObject({ email: 'new@example.com' });
   expect(createdBody).not.toHaveProperty('password');
+});
+
+test('shows the RBAC failure reason on degraded clusters', async ({ page }) => {
+  const reason = [
+    'apply RoleBinding AI/k8s-access-b2a2780f4e-execute: namespace "AI" does not exist',
+    'apply RoleBinding AI/k8s-access-b2a2780f4e-read: namespace "AI" does not exist',
+  ].join('\n');
+  let clustersURL = '';
+
+  await page.route('**/k8s-access/api/v1/me', async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        user: admin,
+        groups: ['platform-admins'],
+        auth_method: 'local',
+      }),
+    });
+  });
+  await page.route('**/k8s-access/api/v1/admin/clusters', async (route) => {
+    clustersURL = route.request().url();
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        clusters: [
+          {
+            id: 'cluster-degraded',
+            name: 'baize-prod',
+            access_mode: 'direct',
+            disabled: false,
+            validation_state: 'Ready',
+            rbac_state: 'Degraded',
+            rbac_message: reason,
+            rbac_synced_at: '2026-12-02T03:00:00Z',
+            has_tunnel_prefix: false,
+            has_tunnel_password: false,
+            has_tunnel_ca: false,
+            has_direct_ca: true,
+          },
+          {
+            id: 'cluster-empty',
+            name: 'next-qa',
+            access_mode: 'direct',
+            disabled: false,
+            validation_state: 'Ready',
+            rbac_state: 'Degraded',
+            rbac_message: '',
+            has_tunnel_prefix: false,
+            has_tunnel_password: false,
+            has_tunnel_ca: false,
+            has_direct_ca: true,
+          },
+        ],
+      }),
+    });
+  });
+  await page.route('**/k8s-access/api/v1/admin/policies', async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ policies: [] }),
+    });
+  });
+
+  await page.goto('/#/admin/clusters');
+  await expect(page.getByRole('heading', { name: 'Clusters', exact: true })).toBeVisible();
+
+  const message = page.locator('.rbac-message');
+  await expect(message).toHaveCount(1);
+  await expect(message).toContainText('namespace "AI" does not exist');
+  await expect(message).toHaveCSS('white-space', 'pre-wrap');
+
+  const emptyRow = page.locator('tr', { hasText: 'next-qa' });
+  await expect(emptyRow.getByText('Degraded', { exact: true })).toBeVisible();
+
+  expect(clustersURL).toBe('http://127.0.0.1:4173/k8s-access/api/v1/admin/clusters');
+
+  await message.hover();
+  const tooltip = page.getByRole('tooltip');
+  await expect(tooltip).toContainText('namespace "AI" does not exist');
+  await expect(tooltip).toContainText('last synced');
+  await expect(tooltip.locator('span')).toHaveCSS('white-space', 'pre-wrap');
 });

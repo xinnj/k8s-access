@@ -272,6 +272,15 @@ body {
   overflow: hidden;
 }
 
+.cluster-card.ant-card {
+  border-color: #d5dee8;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.06);
+}
+
+.cluster-card.policies-card .ant-table-thead > tr > th {
+  background: #eef2f7;
+}
+
 .cluster-card .ant-card-head {
   min-height: 58px;
   padding: 12px 18px;
@@ -305,7 +314,7 @@ body {
 .cluster-grants {
   padding: 13px 18px 15px;
   border-bottom: 1px solid #e2e8f0;
-  background: #f8fafc;
+  background: #eef2f7;
 }
 
 .cluster-label {
@@ -426,6 +435,16 @@ body {
   display: flex;
   flex-direction: column;
   gap: 2px;
+}
+
+.rbac-message {
+  display: block;
+  max-width: 280px;
+  color: #b91c1c;
+  font-size: 11px;
+  line-height: 1.4;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 .cluster-description {

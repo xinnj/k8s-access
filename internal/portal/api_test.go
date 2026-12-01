@@ -224,6 +224,62 @@ func TestPolicyAPI(t *testing.T) {
 	_ = deleteResp.Body.Close()
 }
 
+func TestPolicyAPIRejectsInvalidNamespaces(t *testing.T) {
+	ts := newAPITestServer(t, nil)
+	login := loginAdmin(t, ts.testServer)
+	ctx := context.Background()
+
+	group, err := ts.db.CreateGroup(ctx, "payment-team")
+	if err != nil {
+		t.Fatalf("CreateGroup: %v", err)
+	}
+	cluster, err := ts.db.CreateCluster(ctx, store.CreateClusterParams{
+		Name: "policy-api", AccessMode: store.AccessModeDirect,
+	})
+	if err != nil {
+		t.Fatalf("CreateCluster: %v", err)
+	}
+
+	for _, namespaces := range [][]string{
+		{"AI"},
+		{"payment", "AI"},
+		{"a.b"},
+	} {
+		response := ts.doJSON(t, http.MethodPost, "/api/v1/admin/policies", map[string]any{
+			"group_id":   group.ID.String(),
+			"cluster_id": cluster.ID.String(),
+			"profile":    "read",
+			"namespaces": namespaces,
+		}, login.CSRFToken)
+		if response.StatusCode != http.StatusBadRequest {
+			t.Fatalf("namespaces %v: status = %d, want 400", namespaces, response.StatusCode)
+		}
+		var body map[string]string
+		decodeJSON(t, response, &body)
+		if !strings.Contains(body["error"], "invalid namespace") {
+			t.Fatalf("namespaces %v: error = %q", namespaces, body["error"])
+		}
+	}
+
+	list := ts.doJSON(t, http.MethodGet, "/api/v1/admin/policies", nil, "")
+	var policies policiesResponse
+	decodeJSON(t, list, &policies)
+	if len(policies.Policies) != 0 {
+		t.Fatalf("stored %d policies after invalid saves", len(policies.Policies))
+	}
+
+	wildcard := ts.doJSON(t, http.MethodPost, "/api/v1/admin/policies", map[string]any{
+		"group_id":   group.ID.String(),
+		"cluster_id": cluster.ID.String(),
+		"profile":    "read",
+		"namespaces": []string{"*"},
+	}, login.CSRFToken)
+	if wildcard.StatusCode != http.StatusOK {
+		t.Fatalf("wildcard status = %d, want 200", wildcard.StatusCode)
+	}
+	_ = wildcard.Body.Close()
+}
+
 func TestKubeconfigAPI(t *testing.T) {
 	ts := newAPITestServer(t, nil)
 	login := loginAdmin(t, ts.testServer)
