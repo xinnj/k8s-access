@@ -14,19 +14,20 @@ import (
 // Kubeconfig is one user kubeconfig. The token is bound to one cluster. TokenHash is
 // used by the gateway; TokenEnc is only selected by portal-facing queries.
 type Kubeconfig struct {
-	ID                uuid.UUID
-	UserID            uuid.UUID
-	ClusterID         uuid.UUID
-	ClusterName       string
-	AccessMode        AccessMode
-	ValidationState   ValidationState
-	ClusterDisabled   bool
-	TokenHash         string
-	TokenEnc          string
-	Label             string
-	CreatedAt         time.Time
-	ExpiresAt         *time.Time
-	LastUsedAt        *time.Time
+	ID                 uuid.UUID
+	UserID             uuid.UUID
+	ClusterID          uuid.UUID
+	ClusterName        string
+	ClusterDescription string
+	AccessMode         AccessMode
+	ValidationState    ValidationState
+	ClusterDisabled    bool
+	TokenHash          string
+	TokenEnc           string
+	Label              string
+	CreatedAt          time.Time
+	ExpiresAt          *time.Time
+	LastUsedAt         *time.Time
 }
 
 // CreateKubeconfigParams describes a new kubeconfig.
@@ -43,6 +44,7 @@ type CreateKubeconfigParams struct {
 type UserClusterGrant struct {
 	ClusterID       uuid.UUID
 	ClusterName     string
+	Description     string
 	AccessMode      AccessMode
 	ValidationState ValidationState
 	ClusterDisabled bool
@@ -117,8 +119,9 @@ func (db *DB) GetKubeconfigForUser(ctx context.Context, id, userID uuid.UUID) (*
 // ListKubeconfigsForUser returns the user's kubeconfig metadata, newest first.
 func (db *DB) ListKubeconfigsForUser(ctx context.Context, userID uuid.UUID) ([]Kubeconfig, error) {
 	rows, err := db.Pool.Query(ctx, `
-		SELECT k.id, k.user_id, k.cluster_id, c.name, c.access_mode, c.validation_state,
-		       c.disabled, k.token_hash, k.label, k.created_at, k.expires_at, k.last_used_at
+		SELECT k.id, k.user_id, k.cluster_id, c.name, c.description, c.access_mode,
+		       c.validation_state, c.disabled, k.token_hash, k.label, k.created_at,
+		       k.expires_at, k.last_used_at
 		FROM kubeconfigs k
 		JOIN clusters c ON c.id = k.cluster_id
 		WHERE k.user_id = $1
@@ -185,7 +188,7 @@ func (db *DB) UserHasClusterAccess(ctx context.Context, userID, clusterID uuid.U
 // ListUserClusterGrants returns the user's grants with cluster and group names.
 func (db *DB) ListUserClusterGrants(ctx context.Context, userID uuid.UUID) ([]UserClusterGrant, error) {
 	rows, err := db.Pool.Query(ctx, `
-		SELECT c.id, c.name, c.access_mode, c.validation_state, c.disabled,
+		SELECT c.id, c.name, c.description, c.access_mode, c.validation_state, c.disabled,
 		       g.name, p.profile, p.namespaces
 		FROM policies p
 		JOIN groups g ON g.id = p.group_id
@@ -208,7 +211,7 @@ func (db *DB) ListUserClusterGrants(ctx context.Context, userID uuid.UUID) ([]Us
 			namespaces []byte
 		)
 		if err := rows.Scan(
-			&grant.ClusterID, &grant.ClusterName, &accessMode, &validation,
+			&grant.ClusterID, &grant.ClusterName, &grant.Description, &accessMode, &validation,
 			&grant.ClusterDisabled, &grant.GroupName, &profile, &namespaces,
 		); err != nil {
 			return nil, fmt.Errorf("scan user cluster grant: %w", err)
@@ -258,8 +261,9 @@ func scanKubeconfigJoined(row rowScanner) (*Kubeconfig, error) {
 	)
 	if err := row.Scan(
 		&config.ID, &config.UserID, &config.ClusterID, &config.ClusterName,
-		&accessMode, &validation, &config.ClusterDisabled, &config.TokenHash,
-		&config.Label, &config.CreatedAt, &config.ExpiresAt, &config.LastUsedAt,
+		&config.ClusterDescription, &accessMode, &validation, &config.ClusterDisabled,
+		&config.TokenHash, &config.Label, &config.CreatedAt, &config.ExpiresAt,
+		&config.LastUsedAt,
 	); err != nil {
 		return nil, err
 	}

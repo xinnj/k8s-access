@@ -2,17 +2,22 @@ package portal
 
 import (
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/xinnj/k8s-access/internal/bootstrap"
 	"github.com/xinnj/k8s-access/internal/store"
 )
 
+const maxClusterDescriptionRunes = 200
+
 type clusterResponse struct {
 	ID                string     `json:"id"`
 	Name              string     `json:"name"`
+	Description       string     `json:"description"`
 	AccessMode        string     `json:"access_mode"`
 	Disabled          bool       `json:"disabled"`
 	ValidationState   string     `json:"validation_state"`
@@ -35,6 +40,7 @@ type clustersResponse struct {
 
 type clusterRequest struct {
 	Name           string `json:"name"`
+	Description    string `json:"description"`
 	AccessMode     string `json:"access_mode"`
 	TunnelHost     string `json:"tunnel_host"`
 	TunnelPrefix   string `json:"tunnel_prefix"`
@@ -50,6 +56,7 @@ func clusterToResponse(cluster *store.Cluster) clusterResponse {
 	return clusterResponse{
 		ID:                cluster.ID.String(),
 		Name:              cluster.Name,
+		Description:       cluster.Description,
 		AccessMode:        string(cluster.AccessMode),
 		Disabled:          cluster.Disabled,
 		ValidationState:   string(cluster.ValidationState),
@@ -116,6 +123,11 @@ func (s *Server) handleCreateCluster(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) clusterParams(request clusterRequest) (store.CreateClusterParams, error) {
 	params := store.CreateClusterParams{Name: request.Name}
+	description, err := normalizeClusterDescription(request.Description)
+	if err != nil {
+		return params, err
+	}
+	params.Description = description
 	switch store.AccessMode(strings.ToLower(strings.TrimSpace(request.AccessMode))) {
 	case store.AccessModeTunnel:
 		params.AccessMode = store.AccessModeTunnel
@@ -186,6 +198,46 @@ func (s *Server) handleGetCluster(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, clusterToResponse(cluster))
+}
+
+func (s *Server) handleUpdateClusterDescription(w http.ResponseWriter, r *http.Request) {
+	id, ok := parseUUID(w, r, "id")
+	if !ok {
+		return
+	}
+	var request struct {
+		Description string `json:"description"`
+	}
+	if !readJSON(w, r, &request) {
+		return
+	}
+	description, err := normalizeClusterDescription(request.Description)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if err := s.db.UpdateClusterDescription(r.Context(), id, description); err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			writeError(w, http.StatusNotFound, "cluster not found")
+			return
+		}
+		writeError(w, http.StatusInternalServerError, "could not update cluster description")
+		return
+	}
+	s.audit(r.Context(), "cluster.description_update", "cluster", id.String(), map[string]any{
+		"description": description,
+	})
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// normalizeClusterDescription trims the description and enforces the rune
+// limit, so CJK text counts by character rather than by byte.
+func normalizeClusterDescription(description string) (string, error) {
+	description = strings.TrimSpace(description)
+	if utf8.RuneCountInString(description) > maxClusterDescriptionRunes {
+		return "", fmt.Errorf("description must be at most %d characters", maxClusterDescriptionRunes)
+	}
+	return description, nil
 }
 
 func (s *Server) handleDeleteCluster(w http.ResponseWriter, r *http.Request) {

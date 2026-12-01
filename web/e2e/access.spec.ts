@@ -298,6 +298,39 @@ test('keeps a long profile name inside its tag border', async ({ page }) => {
   expect(overflow).toBeLessThanOrEqual(0);
 });
 
+test('shows the cluster description on the access page', async ({ page }) => {
+  await page.route('**/k8s-access/api/v1/me', async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        user: admin,
+        groups: ['platform-admins'],
+        auth_method: 'local',
+      }),
+    });
+  });
+  await page.route('**/k8s-access/api/v1/me/access', async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        clusters: [{ ...cluster, description: '生产环境 EU 集群 — 由平台团队维护' }],
+        orphaned_clusters: [],
+      }),
+    });
+  });
+
+  await page.goto('/');
+  await expect(page.getByRole('heading', { name: 'My access' })).toBeVisible();
+  const headerDescription = page.locator('.ant-card-head .cluster-description');
+  await expect(headerDescription).toHaveText('生产环境 EU 集群 — 由平台团队维护');
+  const nameBox = await page.locator('.ant-card-head .cluster-name').first().boundingBox();
+  const descriptionBox = await headerDescription.first().boundingBox();
+  expect(descriptionBox!.x).toBeCloseTo(nameBox!.x, 0);
+  expect(descriptionBox!.y).toBeGreaterThan(nameBox!.y);
+});
+
 test('creates a kubeconfig with no label when the label is blank', async ({ page }) => {
   let createBody: Record<string, unknown> | undefined;
   let created = false;
@@ -444,6 +477,7 @@ test('loads rotate and cleanup scripts through the API', async ({ page }) => {
 
 test('adds a direct cluster with an API URL and no CA field', async ({ page }) => {
   let createBody: Record<string, unknown> | undefined;
+  let created = false;
 
   await page.route('**/k8s-access/api/v1/me', async (route) => {
     await route.fulfill({
@@ -459,12 +493,14 @@ test('adds a direct cluster with an API URL and no CA field', async ({ page }) =
   await page.route('**/k8s-access/api/v1/admin/clusters', async (route) => {
     if (route.request().method() === 'POST') {
       createBody = route.request().postDataJSON() as Record<string, unknown>;
+      created = true;
       await route.fulfill({
         status: 201,
         contentType: 'application/json',
         body: JSON.stringify({
           id: 'cluster-new',
           name: 'remote-eu',
+          description: '生产环境 EU 集群 — 由平台团队维护',
           access_mode: 'direct',
           direct_url: 'https://10.184.101.51:6443',
           validation_state: 'Pending',
@@ -478,7 +514,23 @@ test('adds a direct cluster with an API URL and no CA field', async ({ page }) =
     await route.fulfill({
       status: 200,
       contentType: 'application/json',
-      body: JSON.stringify({ clusters: [] }),
+      body: JSON.stringify({
+        clusters: created
+          ? [
+              {
+                id: 'cluster-new',
+                name: 'remote-eu',
+                description: '生产环境 EU 集群 — 由平台团队维护',
+                access_mode: 'direct',
+                direct_url: 'https://10.184.101.51:6443',
+                validation_state: 'Pending',
+                rbac_state: 'Pending',
+                disabled: false,
+                has_direct_ca: false,
+              },
+            ]
+          : [],
+      }),
     });
   });
   await page.route('**/k8s-access/api/v1/admin/policies', async (route) => {
@@ -493,6 +545,9 @@ test('adds a direct cluster with an API URL and no CA field', async ({ page }) =
   await page.getByRole('button', { name: 'Add cluster' }).click();
   const dialog = page.getByRole('dialog', { name: 'Add cluster' });
   await dialog.getByLabel('Cluster name').fill('remote-eu');
+  await dialog
+    .getByLabel('Description (optional)')
+    .fill('生产环境 EU 集群 — 由平台团队维护');
   await dialog.getByText('Direct', { exact: true }).click();
   await expect(dialog.getByRole('radio', { name: 'Direct' })).toBeChecked();
   await expect(dialog.getByLabel('API server URL')).toBeVisible();
@@ -513,8 +568,81 @@ test('adds a direct cluster with an API URL and no CA field', async ({ page }) =
     access_mode: 'direct',
     direct_url: 'https://10.184.101.51:6443',
     tls_server_name: 'kubernetes',
+    description: '生产环境 EU 集群 — 由平台团队维护',
   });
   expect(createBody).not.toHaveProperty('direct_ca_pem');
+  await expect(
+    page.locator('.cell-stack').getByText('生产环境 EU 集群 — 由平台团队维护'),
+  ).toBeVisible();
+});
+
+test('edits a cluster description from the admin list', async ({ page }) => {
+  let patchBody: Record<string, unknown> | undefined;
+  let patchURL = '';
+  let updated = false;
+
+  await page.route('**/k8s-access/api/v1/me', async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        user: admin,
+        groups: ['platform-admins'],
+        auth_method: 'local',
+      }),
+    });
+  });
+  await page.route('**/k8s-access/api/v1/admin/clusters/cluster-1', async (route) => {
+    if (route.request().method() === 'PATCH') {
+      patchURL = route.request().url();
+      patchBody = route.request().postDataJSON() as Record<string, unknown>;
+      updated = true;
+      await route.fulfill({ status: 204, body: '' });
+      return;
+    }
+    await route.fulfill({ status: 200, contentType: 'application/json', body: '{}' });
+  });
+  await page.route('**/k8s-access/api/v1/admin/clusters', async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        clusters: [
+          {
+            id: 'cluster-1',
+            name: 'prod-eu',
+            description: updated ? '新的描述' : '旧描述',
+            access_mode: 'direct',
+            direct_url: 'https://api.prod-eu.example:6443',
+            validation_state: 'Ready',
+            rbac_state: 'Applied',
+            disabled: false,
+            has_direct_ca: true,
+          },
+        ],
+      }),
+    });
+  });
+  await page.route('**/k8s-access/api/v1/admin/policies', async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ policies: [] }),
+    });
+  });
+
+  await page.goto('/#/admin/clusters');
+  await expect(page.getByText('旧描述')).toBeVisible();
+  await page.getByRole('button', { name: 'Edit description' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Edit description: prod-eu' });
+  await expect(dialog).toBeVisible();
+  await dialog.getByLabel('Description').fill('新的描述');
+  await dialog.getByRole('button', { name: 'Save description' }).click();
+
+  await expect.poll(() => patchBody).toBeTruthy();
+  expect(patchURL).toContain('/api/v1/admin/clusters/cluster-1');
+  expect(patchBody).toMatchObject({ description: '新的描述' });
+  await expect(page.getByText('新的描述')).toBeVisible();
 });
 
 test('edits a pending direct cluster connection', async ({ page }) => {

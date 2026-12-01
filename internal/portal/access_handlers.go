@@ -26,15 +26,16 @@ type kubeconfigMetadata struct {
 }
 
 type clusterAccessResponse struct {
-	ID              string                 `json:"id"`
-	Name            string                 `json:"name"`
-	AccessMode      string                 `json:"access_mode"`
-	ValidationState string                 `json:"validation_state"`
-	Disabled        bool                   `json:"disabled"`
-	HasAccess       bool                   `json:"has_access"`
-	CanCreate       bool                   `json:"can_create"`
-	Grants          []accessGrantResponse  `json:"grants"`
-	Kubeconfigs     []kubeconfigMetadata   `json:"kubeconfigs"`
+	ID              string                `json:"id"`
+	Name            string                `json:"name"`
+	Description     string                `json:"description"`
+	AccessMode      string                `json:"access_mode"`
+	ValidationState string                `json:"validation_state"`
+	Disabled        bool                  `json:"disabled"`
+	HasAccess       bool                  `json:"has_access"`
+	CanCreate       bool                  `json:"can_create"`
+	Grants          []accessGrantResponse `json:"grants"`
+	Kubeconfigs     []kubeconfigMetadata  `json:"kubeconfigs"`
 }
 
 type meAccessResponse struct {
@@ -84,6 +85,7 @@ func (s *Server) handleAccess(w http.ResponseWriter, r *http.Request) {
 			cluster = &clusterAccessResponse{
 				ID:              id,
 				Name:            grant.ClusterName,
+				Description:     grant.Description,
 				AccessMode:      string(grant.AccessMode),
 				ValidationState: string(grant.ValidationState),
 				Disabled:        grant.ClusterDisabled,
@@ -108,6 +110,7 @@ func (s *Server) handleAccess(w http.ResponseWriter, r *http.Request) {
 			cluster = &clusterAccessResponse{
 				ID:              id,
 				Name:            config.ClusterName,
+				Description:     config.ClusterDescription,
 				AccessMode:      string(config.AccessMode),
 				ValidationState: string(config.ValidationState),
 				Disabled:        config.ClusterDisabled,

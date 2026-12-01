@@ -140,6 +140,7 @@ func (s *Server) routes() {
 	s.mux.Handle("GET "+base+"/api/v1/admin/clusters", s.requireAdmin(s.handleListClusters))
 	s.mux.Handle("POST "+base+"/api/v1/admin/clusters", s.requireAdmin(s.handleCreateCluster))
 	s.mux.Handle("GET "+base+"/api/v1/admin/clusters/{id}", s.requireAdmin(s.handleGetCluster))
+	s.mux.Handle("PATCH "+base+"/api/v1/admin/clusters/{id}", s.requireAdmin(s.handleUpdateClusterDescription))
 	s.mux.Handle("DELETE "+base+"/api/v1/admin/clusters/{id}", s.requireAdmin(s.handleDeleteCluster))
 	s.mux.Handle("POST "+base+"/api/v1/admin/clusters/{id}/disable", s.requireAdmin(s.handleDisableCluster))
 	s.mux.Handle("POST "+base+"/api/v1/admin/clusters/{id}/enable", s.requireAdmin(s.handleEnableCluster))

@@ -283,9 +283,17 @@ body {
 
 .cluster-title {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 8px;
   flex-wrap: wrap;
+  white-space: normal;
+}
+
+.cluster-title-main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
 }
 
 .cluster-name {
@@ -418,6 +426,13 @@ body {
   display: flex;
   flex-direction: column;
   gap: 2px;
+}
+
+.cluster-description {
+  line-height: 1.4;
+  font-size: 12px;
+  font-weight: 400;
+  overflow-wrap: anywhere;
 }
 
 .centered-loading {

@@ -42,6 +42,7 @@ const (
 type Cluster struct {
 	ID                uuid.UUID
 	Name              string
+	Description       string
 	AccessMode        AccessMode
 	TunnelHost        *string
 	TunnelPrefixEnc   *string
@@ -63,6 +64,7 @@ type Cluster struct {
 // CreateClusterParams describes a new cluster registration.
 type CreateClusterParams struct {
 	Name              string
+	Description       string
 	AccessMode        AccessMode
 	TunnelHost        *string
 	TunnelPrefixEnc   *string
@@ -83,15 +85,15 @@ func (db *DB) CreateCluster(ctx context.Context, params CreateClusterParams) (*C
 
 	row := db.Pool.QueryRow(ctx, `
 		INSERT INTO clusters (
-			id, name, access_mode, tunnel_host, tunnel_prefix_enc, tunnel_user,
+			id, name, description, access_mode, tunnel_host, tunnel_prefix_enc, tunnel_user,
 			tunnel_password_enc, tunnel_ca_enc, direct_url, direct_ca_enc,
 			tls_server_name
 		)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
-		RETURNING id, name, access_mode, tunnel_host, tunnel_prefix_enc, tunnel_user,
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+		RETURNING id, name, description, access_mode, tunnel_host, tunnel_prefix_enc, tunnel_user,
 		          tunnel_password_enc, tunnel_ca_enc, direct_url, direct_ca_enc,
 		          tls_server_name, disabled, validation_state, rbac_state, rbac_message, rbac_synced_at, created_at, updated_at`,
-		uuid.New(), name, string(params.AccessMode), params.TunnelHost,
+		uuid.New(), name, params.Description, string(params.AccessMode), params.TunnelHost,
 		params.TunnelPrefixEnc, params.TunnelUser, params.TunnelPasswordEnc,
 		params.TunnelCAEnc, params.DirectURL, params.DirectCAEnc, params.TLSServerName)
 
@@ -110,18 +112,18 @@ func (db *DB) UpdateClusterConfig(ctx context.Context, id uuid.UUID, params Crea
 	}
 	row := db.Pool.QueryRow(ctx, `
 		UPDATE clusters SET
-			name = $2, access_mode = $3, tunnel_host = $4, tunnel_prefix_enc = $5,
-			tunnel_user = $6, tunnel_password_enc = $7, tunnel_ca_enc = $8,
-			direct_url = $9, direct_ca_enc = $10, tls_server_name = $11,
-			updated_at = now()
+			name = $2, description = $3, access_mode = $4, tunnel_host = $5,
+			tunnel_prefix_enc = $6, tunnel_user = $7, tunnel_password_enc = $8,
+			tunnel_ca_enc = $9, direct_url = $10, direct_ca_enc = $11,
+			tls_server_name = $12, updated_at = now()
 		WHERE id = $1
-		RETURNING id, name, access_mode, tunnel_host, tunnel_prefix_enc, tunnel_user,
+		RETURNING id, name, description, access_mode, tunnel_host, tunnel_prefix_enc, tunnel_user,
 		          tunnel_password_enc, tunnel_ca_enc, direct_url, direct_ca_enc,
 		          tls_server_name, disabled, validation_state, rbac_state, rbac_message,
 		          rbac_synced_at, created_at, updated_at`,
-		id, name, string(params.AccessMode), params.TunnelHost, params.TunnelPrefixEnc,
-		params.TunnelUser, params.TunnelPasswordEnc, params.TunnelCAEnc,
-		params.DirectURL, params.DirectCAEnc, params.TLSServerName)
+		id, name, params.Description, string(params.AccessMode), params.TunnelHost,
+		params.TunnelPrefixEnc, params.TunnelUser, params.TunnelPasswordEnc,
+		params.TunnelCAEnc, params.DirectURL, params.DirectCAEnc, params.TLSServerName)
 	cluster, err := scanCluster(row)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -135,7 +137,7 @@ func (db *DB) UpdateClusterConfig(ctx context.Context, id uuid.UUID, params Crea
 // GetCluster returns a cluster by ID or ErrNotFound.
 func (db *DB) GetCluster(ctx context.Context, id uuid.UUID) (*Cluster, error) {
 	row := db.Pool.QueryRow(ctx, `
-		SELECT id, name, access_mode, tunnel_host, tunnel_prefix_enc, tunnel_user,
+		SELECT id, name, description, access_mode, tunnel_host, tunnel_prefix_enc, tunnel_user,
 		       tunnel_password_enc, tunnel_ca_enc, direct_url, direct_ca_enc,
 		       tls_server_name, disabled, validation_state, rbac_state, rbac_message, rbac_synced_at, created_at, updated_at
 		FROM clusters
@@ -154,7 +156,7 @@ func (db *DB) GetCluster(ctx context.Context, id uuid.UUID) (*Cluster, error) {
 // GetClusterByName returns a cluster by case-insensitive name or ErrNotFound.
 func (db *DB) GetClusterByName(ctx context.Context, name string) (*Cluster, error) {
 	row := db.Pool.QueryRow(ctx, `
-		SELECT id, name, access_mode, tunnel_host, tunnel_prefix_enc, tunnel_user,
+		SELECT id, name, description, access_mode, tunnel_host, tunnel_prefix_enc, tunnel_user,
 		       tunnel_password_enc, tunnel_ca_enc, direct_url, direct_ca_enc,
 		       tls_server_name, disabled, validation_state, rbac_state, rbac_message, rbac_synced_at, created_at, updated_at
 		FROM clusters
@@ -173,7 +175,7 @@ func (db *DB) GetClusterByName(ctx context.Context, name string) (*Cluster, erro
 // ListClusters returns all clusters ordered by name.
 func (db *DB) ListClusters(ctx context.Context) ([]Cluster, error) {
 	rows, err := db.Pool.Query(ctx, `
-		SELECT id, name, access_mode, tunnel_host, tunnel_prefix_enc, tunnel_user,
+		SELECT id, name, description, access_mode, tunnel_host, tunnel_prefix_enc, tunnel_user,
 		       tunnel_password_enc, tunnel_ca_enc, direct_url, direct_ca_enc,
 		       tls_server_name, disabled, validation_state, rbac_state, rbac_message, rbac_synced_at, created_at, updated_at
 		FROM clusters
@@ -209,6 +211,20 @@ func (db *DB) UpdateClusterConnection(ctx context.Context, id uuid.UUID, directU
 		id, directURL, tlsServerName, string(ValidationReady))
 	if err != nil {
 		return fmt.Errorf("update cluster connection: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// UpdateClusterDescription changes only the human-readable description.
+func (db *DB) UpdateClusterDescription(ctx context.Context, id uuid.UUID, description string) error {
+	tag, err := db.Pool.Exec(ctx, `
+		UPDATE clusters SET description = $2, updated_at = now()
+		WHERE id = $1`, id, description)
+	if err != nil {
+		return fmt.Errorf("update cluster description: %w", err)
 	}
 	if tag.RowsAffected() == 0 {
 		return ErrNotFound
@@ -281,6 +297,7 @@ func scanCluster(row rowScanner) (*Cluster, error) {
 	err := row.Scan(
 		&cluster.ID,
 		&cluster.Name,
+		&cluster.Description,
 		&accessMode,
 		&cluster.TunnelHost,
 		&cluster.TunnelPrefixEnc,

@@ -332,7 +332,12 @@ function ClusterCard({ cluster, orphaned, onCreate, onDownload, onDelete }: Clus
       className={`cluster-card${orphaned ? ' cluster-orphan' : ''}`}
       title={
         <div className="cluster-title">
-          <span className="cluster-name">{cluster.name}</span>
+          <div className="cluster-title-main">
+            <span className="cluster-name">{cluster.name}</span>
+            {cluster.description ? (
+              <span className="cluster-description muted">{cluster.description}</span>
+            ) : null}
+          </div>
           <Tag color={cluster.access_mode === 'tunnel' ? 'cyan' : 'blue'}>
             {cluster.access_mode}
           </Tag>

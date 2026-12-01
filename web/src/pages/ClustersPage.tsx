@@ -48,8 +48,11 @@ export default function ClustersPage({ onSessionExpired }: ClustersPageProps) {
   const [submittingScript, setSubmittingScript] = useState(false);
   const [editingConnection, setEditingConnection] = useState<Cluster | null>(null);
   const [savingConnection, setSavingConnection] = useState(false);
+  const [editingDescription, setEditingDescription] = useState<Cluster | null>(null);
+  const [savingDescription, setSavingDescription] = useState(false);
   const [form] = Form.useForm();
   const [connectionForm] = Form.useForm();
+  const [descriptionForm] = Form.useForm();
   const accessMode = Form.useWatch('access_mode', form) || 'tunnel';
 
   const handleError = (err: unknown) => {
@@ -113,6 +116,7 @@ export default function ClustersPage({ onSessionExpired }: ClustersPageProps) {
         method: 'POST',
         body: JSON.stringify({
           name: values.name,
+          description: values.description || '',
           access_mode: values.access_mode,
           tunnel_host: values.tunnel_host || '',
           tunnel_prefix: values.tunnel_prefix || '',
@@ -138,6 +142,30 @@ export default function ClustersPage({ onSessionExpired }: ClustersPageProps) {
       direct_url: cluster.direct_url || '',
       tls_server_name: cluster.tls_server_name || '',
     });
+  };
+
+  const openEditDescription = (cluster: Cluster) => {
+    setEditingDescription(cluster);
+    descriptionForm.setFieldsValue({ description: cluster.description || '' });
+  };
+
+  const submitDescription = async () => {
+    if (!editingDescription) return;
+    const values = await descriptionForm.validateFields();
+    setSavingDescription(true);
+    try {
+      await api<void>(`/api/v1/admin/clusters/${editingDescription.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ description: values.description || '' }),
+      });
+      message.success('Description updated.');
+      setEditingDescription(null);
+      await load();
+    } catch (err) {
+      handleError(err);
+    } finally {
+      setSavingDescription(false);
+    }
   };
 
   const submitConnection = async () => {
@@ -228,6 +256,9 @@ export default function ClustersPage({ onSessionExpired }: ClustersPageProps) {
       render: (_: unknown, cluster) => (
         <div className="cell-stack">
           <span className="strong">{cluster.name}</span>
+          {cluster.description ? (
+            <span className="muted small">{cluster.description}</span>
+          ) : null}
           <span className="muted small">
             {cluster.access_mode === 'direct' ? cluster.direct_url : cluster.tunnel_host}
           </span>
@@ -299,6 +330,9 @@ export default function ClustersPage({ onSessionExpired }: ClustersPageProps) {
               Edit connection
             </Button>
           ) : null}
+          <Button size="small" onClick={() => openEditDescription(cluster)}>
+            Edit description
+          </Button>
           {cluster.validation_state === 'Ready' ? (
             <Button size="small" onClick={() => void openScript(cluster, 'rotate')}>
               Rotate
@@ -387,6 +421,17 @@ export default function ClustersPage({ onSessionExpired }: ClustersPageProps) {
             ]}
           >
             <Input placeholder="prod-eu" />
+          </Form.Item>
+          <Form.Item
+            label="Description (optional)"
+            name="description"
+            extra="Shown to administrators and to users with access to this cluster. Do not include secrets."
+          >
+            <Input
+              maxLength={200}
+              showCount
+              placeholder="Production EU cluster — owned by platform team"
+            />
           </Form.Item>
           <Form.Item label="Access mode" name="access_mode">
             <Radio.Group optionType="button">
@@ -494,6 +539,33 @@ export default function ClustersPage({ onSessionExpired }: ClustersPageProps) {
             extra="For kubeadm clusters, use kubernetes. Leave blank to verify the URL host. TLS verification is never skipped."
           >
             <Input placeholder="kubernetes" />
+          </Form.Item>
+        </Form>
+      </Modal>
+
+      <Modal
+        title={
+          editingDescription ? `Edit description: ${editingDescription.name}` : 'Edit description'
+        }
+        open={Boolean(editingDescription)}
+        onCancel={() => setEditingDescription(null)}
+        onOk={() => void submitDescription()}
+        okText="Save description"
+        confirmLoading={savingDescription}
+        width={480}
+        destroyOnClose
+      >
+        <Form form={descriptionForm} layout="vertical" requiredMark={false}>
+          <Form.Item
+            label="Description"
+            name="description"
+            extra="Shown to administrators and to users with access. Do not include secrets."
+          >
+            <Input
+              maxLength={200}
+              showCount
+              placeholder="Production EU cluster — owned by platform team"
+            />
           </Form.Item>
         </Form>
       </Modal>

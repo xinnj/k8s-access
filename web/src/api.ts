@@ -98,6 +98,7 @@ export interface KubeconfigMetadata {
 export interface ClusterAccess {
   id: string;
   name: string;
+  description?: string;
   access_mode: string;
   validation_state: string;
   disabled: boolean;
@@ -121,6 +122,7 @@ export interface KubeconfigResult {
 export interface Cluster {
   id: string;
   name: string;
+  description?: string;
   access_mode: string;
   disabled: boolean;
   validation_state: string;
