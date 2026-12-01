@@ -51,6 +51,40 @@ func TestPersistBootstrapResultStoresDirectCA(t *testing.T) {
 	}
 }
 
+func TestPersistBootstrapResultResetsRBACStatus(t *testing.T) {
+	db := testDB(t)
+	ctx := context.Background()
+
+	cluster, err := db.CreateCluster(ctx, store.CreateClusterParams{
+		Name:       "persist-rbac",
+		AccessMode: store.AccessModeDirect,
+		DirectURL:  strptr("https://api.example:6443"),
+	})
+	if err != nil {
+		t.Fatalf("CreateCluster: %v", err)
+	}
+	if err := db.SetClusterRBACStatus(ctx, cluster.ID, store.RBACDegraded, "old error"); err != nil {
+		t.Fatalf("SetClusterRBACStatus: %v", err)
+	}
+	if err := db.PersistBootstrapResult(ctx, cluster.ID, "prov-enc", "imp-enc", "ca-enc"); err != nil {
+		t.Fatalf("PersistBootstrapResult: %v", err)
+	}
+
+	updated, err := db.GetCluster(ctx, cluster.ID)
+	if err != nil {
+		t.Fatalf("GetCluster: %v", err)
+	}
+	if updated.RBACState != store.RBACPending {
+		t.Errorf("rbac state = %q, want Pending", updated.RBACState)
+	}
+	if updated.RBACMessage != "" {
+		t.Errorf("rbac message = %q, want empty", updated.RBACMessage)
+	}
+	if updated.RBACSyncedAt != nil {
+		t.Errorf("rbac synced at = %v, want nil", updated.RBACSyncedAt)
+	}
+}
+
 func TestPersistBootstrapResultLeavesTunnelDirectCAEmpty(t *testing.T) {
 	db := testDB(t)
 	ctx := context.Background()

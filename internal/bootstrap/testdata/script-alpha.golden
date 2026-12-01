@@ -2,7 +2,7 @@
 set -eu
 
 CLUSTER='alpha'
-SCRIPT_SHA256='678e16587b531b00c35f930c2b9f6b71db4146500a7832fbb3950dccd3462b45'
+SCRIPT_SHA256='6eeb8aa7a9fa11ae3ec3b47b21088f4d9bc3a9ddda6e380513b7fa09175e54ef'
 
 echo "Applying k8s-access bootstrap for ${CLUSTER}..." >&2
 
@@ -80,7 +80,7 @@ apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
   annotations:
-    k8s-access.io/rules-hash: 906d964ba2c1f71d6ccca0351f05a5422b40660bef89d611eb2ae601b9b948ce
+    k8s-access.io/rules-hash: bff73c6baa2de87c1c4f792e46dba23f37c7b13560c431ba394cec67d86cba5f
   name: k8s-access:execute
 rules:
 - apiGroups:
@@ -153,6 +153,12 @@ rules:
   - get
   - list
   - watch
+- apiGroups:
+  - ""
+  resources:
+  - secrets
+  verbs:
+  - list
 - apiGroups:
   - ""
   resources:

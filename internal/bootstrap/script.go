@@ -167,7 +167,7 @@ func GenerateCleanupScript(clusterName string) (string, error) {
 	if err := ValidateClusterName(clusterName); err != nil {
 		return "", err
 	}
-	roles := profileRoleNames()
+	roles := append(profileRoleNames(), legacyProfileRoleNames()...)
 	sort.Strings(roles)
 	roles = append(roles, ProvisionerRole, ImpersonatorRole)
 	return fmt.Sprintf(`#!/bin/sh

@@ -262,7 +262,7 @@ test('labels grant columns and explains profiles on My access', async ({ page })
   await expect(executeRow.getByText('test', { exact: true })).toBeVisible();
 
   await executeRow.getByText('execute', { exact: true }).hover();
-  await expect(page.locator('.ant-tooltip')).toContainText('exec, attach and port-forward');
+  await expect(page.locator('.ant-tooltip')).toContainText('Secret listing for helm ls');
 });
 
 test('keeps a long profile name inside its tag border', async ({ page }) => {
@@ -479,6 +479,44 @@ test('loads rotate and cleanup scripts through the API', async ({ page }) => {
   await expect(cleanupDialog.locator('pre')).toContainText('echo cleanup-script');
 });
 
+test('prefills connection defaults in the add-cluster form', async ({ page }) => {
+  await page.route('**/k8s-access/api/v1/me', async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        user: admin,
+        groups: ['platform-admins'],
+        auth_method: 'local',
+      }),
+    });
+  });
+  await page.route('**/k8s-access/api/v1/admin/clusters', async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ clusters: [] }),
+    });
+  });
+  await page.route('**/k8s-access/api/v1/admin/policies', async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ policies: [] }),
+    });
+  });
+
+  await page.goto('/#/admin/clusters');
+  await page.getByRole('button', { name: 'Add cluster' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Add cluster' });
+
+  await expect(dialog.getByRole('radio', { name: 'Tunnel' })).toBeChecked();
+  await expect(dialog.getByLabel('Tunnel user')).toHaveValue('tunnel');
+
+  await dialog.getByText('Direct', { exact: true }).click();
+  await expect(dialog.getByLabel('TLS server name (optional)')).toHaveValue('kubernetes');
+});
+
 test('adds a direct cluster with an API URL and no CA field', async ({ page }) => {
   let createBody: Record<string, unknown> | undefined;
   let created = false;
@@ -561,7 +599,7 @@ test('adds a direct cluster with an API URL and no CA field', async ({ page }) =
   const tlsServerName = dialog.getByLabel('TLS server name (optional)');
   await expect(tlsServerName).toBeVisible();
   await expect(tlsServerName).toHaveAttribute('placeholder', 'kubernetes');
-  await tlsServerName.fill('kubernetes');
+  await expect(tlsServerName).toHaveValue('kubernetes');
 
   await dialog.getByLabel('API server URL').fill('https://10.184.101.51:6443');
   await dialog.getByRole('button', { name: 'Add cluster' }).click();

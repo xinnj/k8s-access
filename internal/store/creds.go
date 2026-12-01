@@ -54,8 +54,11 @@ func (db *DB) PersistBootstrapResult(ctx context.Context, clusterID uuid.UUID, p
 		UPDATE clusters
 		SET direct_ca_enc = CASE WHEN access_mode = 'direct' THEN $2 ELSE direct_ca_enc END,
 		    validation_state = $3,
+		    rbac_state = $4,
+		    rbac_message = '',
+		    rbac_synced_at = NULL,
 		    updated_at = now()
-		WHERE id = $1`, clusterID, caEnc, string(ValidationReady))
+		WHERE id = $1`, clusterID, caEnc, string(ValidationReady), string(RBACPending))
 	if err != nil {
 		return fmt.Errorf("persist cluster bootstrap state: %w", err)
 	}

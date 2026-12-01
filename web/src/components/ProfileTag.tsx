@@ -10,7 +10,7 @@ const colors: Record<string, string> = {
 const descriptions: Record<string, string> = {
   read: 'Read: get, list and watch resources. Secrets are denied.',
   write: 'Write: read access plus create, update and delete resources, including Secrets.',
-  execute: 'Execute: read access plus exec, attach and port-forward.',
+  execute: 'Execute: read access plus exec, attach, port-forward, and Secret listing for helm ls. Cluster-wide grants can read all Secrets.',
   'cluster-admin': 'Cluster admin: full cluster-scoped access. Use with care.',
 };
 

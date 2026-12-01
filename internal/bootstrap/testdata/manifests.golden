@@ -71,7 +71,7 @@ apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
   annotations:
-    k8s-access.io/rules-hash: 906d964ba2c1f71d6ccca0351f05a5422b40660bef89d611eb2ae601b9b948ce
+    k8s-access.io/rules-hash: bff73c6baa2de87c1c4f792e46dba23f37c7b13560c431ba394cec67d86cba5f
   name: k8s-access:execute
 rules:
 - apiGroups:
@@ -144,6 +144,12 @@ rules:
   - get
   - list
   - watch
+- apiGroups:
+  - ""
+  resources:
+  - secrets
+  verbs:
+  - list
 - apiGroups:
   - ""
   resources:

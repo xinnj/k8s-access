@@ -258,6 +258,91 @@ func TestWildcardAndClusterAdminCreateClusterRoleBindings(t *testing.T) {
 	}
 }
 
+func TestWildcardExecuteUsesExecuteRole(t *testing.T) {
+	f := newFixture(t)
+	f.addPolicy(t, "wildcard-team", store.ProfileExecute, "*")
+
+	if err := f.rec.ReconcileCluster(context.Background(), f.cluster.ID); err != nil {
+		t.Fatalf("ReconcileCluster: %v", err)
+	}
+	if len(f.backend.creates) != 1 {
+		t.Fatalf("creates = %d, want 1", len(f.backend.creates))
+	}
+	object := f.backend.creates[0]
+	if object.Kind != "ClusterRoleBinding" {
+		t.Fatalf("kind = %q, want ClusterRoleBinding", object.Kind)
+	}
+	if got := object.RoleRef.Name; got != "k8s-access:execute" {
+		t.Errorf("roleRef = %q, want k8s-access:execute", got)
+	}
+}
+
+func TestNamespacedExecuteUsesNamespacedRole(t *testing.T) {
+	f := newFixture(t)
+	f.addPolicy(t, "dev-team", store.ProfileExecute, "dev")
+
+	if err := f.rec.ReconcileCluster(context.Background(), f.cluster.ID); err != nil {
+		t.Fatalf("ReconcileCluster: %v", err)
+	}
+	if len(f.backend.creates) != 1 {
+		t.Fatalf("creates = %d, want 1", len(f.backend.creates))
+	}
+	object := f.backend.creates[0]
+	if object.Kind != "RoleBinding" {
+		t.Fatalf("kind = %q, want RoleBinding", object.Kind)
+	}
+	if got := object.RoleRef.Name; got != "k8s-access:execute" {
+		t.Errorf("roleRef = %q, want k8s-access:execute", got)
+	}
+}
+
+func TestRoleRefChangeReplacesBinding(t *testing.T) {
+	f := newFixture(t)
+	f.addPolicy(t, "wildcard-team", store.ProfileExecute, "*")
+
+	if err := f.rec.ReconcileCluster(context.Background(), f.cluster.ID); err != nil {
+		t.Fatalf("first reconcile: %v", err)
+	}
+
+	// Simulate the cluster-wide execute binding created by the previous
+	// role-split release.
+	f.backend.mu.Lock()
+	var key string
+	for k, object := range f.backend.objects {
+		if object.Kind == "ClusterRoleBinding" && object.Labels["k8s-access.io/profile"] == "execute" {
+			key = k
+			old := object
+			old.RoleRef.Name = "k8s-access:execute-cluster"
+			f.backend.objects[k] = old
+		}
+	}
+	f.backend.creates = nil
+	f.backend.updates = nil
+	f.backend.deletes = nil
+	f.backend.mu.Unlock()
+	if key == "" {
+		t.Fatal("first reconcile did not create a cluster-wide execute binding")
+	}
+
+	if err := f.rec.ReconcileCluster(context.Background(), f.cluster.ID); err != nil {
+		t.Fatalf("second reconcile: %v", err)
+	}
+	f.backend.mu.Lock()
+	defer f.backend.mu.Unlock()
+	if len(f.backend.deletes) != 1 {
+		t.Fatalf("deletes = %d, want 1", len(f.backend.deletes))
+	}
+	if len(f.backend.creates) != 1 {
+		t.Fatalf("creates = %d, want 1", len(f.backend.creates))
+	}
+	if len(f.backend.updates) != 0 {
+		t.Fatalf("updates = %d, want 0", len(f.backend.updates))
+	}
+	if got := f.backend.creates[0].RoleRef.Name; got != "k8s-access:execute" {
+		t.Errorf("created roleRef = %q, want k8s-access:execute", got)
+	}
+}
+
 func TestConflictIsRetried(t *testing.T) {
 	f := newFixture(t)
 	f.addPolicy(t, "payment-team", store.ProfileRead, "payment")

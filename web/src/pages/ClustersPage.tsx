@@ -106,7 +106,11 @@ export default function ClustersPage({ onSessionExpired }: ClustersPageProps) {
 
   const openCreate = () => {
     form.resetFields();
-    form.setFieldsValue({ access_mode: 'tunnel' });
+    form.setFieldsValue({
+      access_mode: 'tunnel',
+      tunnel_user: 'tunnel',
+      tls_server_name: 'kubernetes',
+    });
     setCreating(true);
   };
 

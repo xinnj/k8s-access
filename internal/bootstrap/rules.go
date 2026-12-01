@@ -103,13 +103,19 @@ var writeRules = append(append([]PolicyRule{}, readRules...),
 	},
 )
 
-var executeRules = append(append([]PolicyRule{}, readRules...),
-	PolicyRule{
-		APIGroups: []string{""},
-		Resources: []string{"pods/exec", "pods/attach", "pods/portforward"},
-		Verbs:     []string{"create", "get"},
-	},
-)
+var execRule = PolicyRule{
+	APIGroups: []string{""},
+	Resources: []string{"pods/exec", "pods/attach", "pods/portforward"},
+	Verbs:     []string{"create", "get"},
+}
+
+var secretsListRule = PolicyRule{
+	APIGroups: []string{""},
+	Resources: []string{"secrets"},
+	Verbs:     []string{"list"},
+}
+
+var executeRules = append(append([]PolicyRule{}, readRules...), secretsListRule, execRule)
 
 var baselineRules = []PolicyRule{
 	{
@@ -203,4 +209,10 @@ func profileRoleNames() []string {
 		"k8s-access:baseline",
 		"k8s-access:cluster-admin",
 	}
+}
+
+// legacyProfileRoleNames are ClusterRoles created by earlier releases and no
+// longer part of the active profile set. Cleanup scripts must still remove them.
+func legacyProfileRoleNames() []string {
+	return []string{"k8s-access:execute-cluster"}
 }

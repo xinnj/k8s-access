@@ -217,6 +217,15 @@ func (r *Reconciler) apply(ctx context.Context, backend Backend, desired map[str
 		if ok && objectMatches(current, want) {
 			continue
 		}
+		// Kubernetes forbids changing a binding's roleRef, so the only way
+		// to switch an existing binding to another role is delete and recreate.
+		if ok && current.RoleRef != want.RoleRef {
+			if err := backend.Delete(ctx, current); err != nil {
+				errs = append(errs, fmt.Errorf("delete for roleRef change %s %s/%s: %w", current.Kind, current.Namespace, current.Name, err))
+				continue
+			}
+			ok = false
+		}
 		if err := r.put(ctx, backend, want, ok); err != nil {
 			if !ok && want.Kind == "RoleBinding" && errors.Is(err, ErrNotFound) {
 				err = fmt.Errorf("namespace %q does not exist", want.Namespace)

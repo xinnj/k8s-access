@@ -239,6 +239,7 @@ func TestGenerateCleanupScript(t *testing.T) {
 		"k8s-access:read",
 		"k8s-access:write",
 		"k8s-access:execute",
+		"k8s-access:execute-cluster",
 		"k8s-access:baseline",
 		"k8s-access:cluster-admin",
 		"k8s-access:provisioner",

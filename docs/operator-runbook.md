@@ -182,12 +182,22 @@ A grant binds a local group to a cluster, profile and namespace set. Profiles:
 |---|---|---|
 | `read` | namespace or `*` | no Secrets |
 | `write` | namespace or `*` | includes read and Secrets |
-| `execute` | namespace or `*` | includes read; exec/attach/port-forward |
+| `execute` | namespace or `*` | includes read; exec/attach/port-forward; `list` Secrets for `helm ls` |
 | `cluster-admin` | cluster only | danger zone; requires typed confirmation |
 
 `write` and `execute` include `read`; the portal creates one binding with the effective
 profile. Cluster-wide `*` grants for `write` and `execute`, and every `cluster-admin`
 grant, require explicit confirmation.
+
+`execute` can list Secrets, so `helm ls` works. A list returns full Secret objects, not
+only names; execute users can read Secret contents in every namespace covered by the grant.
+This matches the profile's existing `kubectl exec` capability. Latest-release reads such as
+`helm status` and `helm get <subcommand>` also use list and work; an explicit
+`--revision N` needs `get` and is denied.
+
+Warning: a cluster-wide `execute` grant (`*`) can list Secrets in every namespace,
+including the platform's provisioner and impersonator token Secrets in `kube-system`.
+Treat execute on `*` as cluster-admin-equivalent.
 
 Membership changes are immediate: the gateway resolves local groups on each request
 (cached and invalidated by Postgres notifications). A removed user receives `403` on
@@ -231,6 +241,11 @@ kubectl -n k8s-access rollout status deploy/k8s-access-gateway
 Migrations are additive and run before the portal serves traffic. A failed migration
 stops the portal; fix the database and restart. Rolling back the image does not reverse
 migrations, so take a backup before a major upgrade.
+
+Profile rules ship inside the bootstrap ClusterRoles. If a release changes them, re-run each
+cluster's Bootstrap script. The portal reports the cluster as `Degraded` and stops applying
+bindings until the new rules hashes validate. A Cleanup script also removes the legacy
+`k8s-access:execute-cluster` role left by the earlier role split.
 
 ## 7. Uninstall and decommission
 

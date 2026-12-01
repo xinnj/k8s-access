@@ -49,7 +49,7 @@ gateway scenario passes.
 |---|---|---|---|---|
 | RB-01 | Read profile | User with `read` on a namespace runs `get pods`, `logs` | Allowed; Secrets are denied | |
 | RB-02 | Write profile | User with `write` reads and creates a ConfigMap | Allowed; namespace-scoped only | |
-| RB-03 | Execute profile | `kubectl exec`, `attach`, `port-forward` | Allowed; read operations included | |
+| RB-03 | Execute profile | `kubectl exec`, `attach`, `port-forward`, `helm ls`, `helm status` | Allowed; latest-revision reads work; `helm status --revision 1` denied | |
 | RB-04 | Cluster-wide grant | Admin grants `write` to all namespaces | Explicit confirmation required; binding is created | |
 | RB-05 | Cluster-admin grant | Admin grants `cluster-admin` | Typed cluster name required; cluster-scoped operations work | |
 | RB-06 | Group removal | Remove a user from a granted group; retry immediately | Next request is `403`; no backend write needed | |
@@ -57,6 +57,7 @@ gateway scenario passes.
 | RB-08 | Wrong cluster | Use a kubeconfig for cluster A against cluster B | `403` | |
 | RB-09 | Expired kubeconfig | Wait past the per-kubeconfig expiry | `401`; no cache resurrection | |
 | RB-10 | Orphaned kubeconfig | Remove all grants; open My access | Cluster appears under "No current access"; Delete only | |
+| RB-11 | Cluster-wide execute | Admin grants `execute` with `*`; user runs `helm ls -A` and `kubectl get secrets -n kube-system` | Both allowed; Secret read covers every namespace (security trade-off) | |
 
 ## Gateway data plane
 

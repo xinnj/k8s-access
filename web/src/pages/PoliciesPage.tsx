@@ -229,7 +229,7 @@ export default function PoliciesPage({ onSessionExpired }: PoliciesPageProps) {
         type="info"
         showIcon
         message="Profiles include lower levels"
-        description="write and execute include read. cluster-admin is cluster-scoped, bypasses namespaces and needs extra care."
+        description="write and execute include read. execute can list Secrets for helm ls; execute on * can read Secrets in every namespace, including kube-system. cluster-admin is cluster-scoped, bypasses namespaces and needs extra care."
       />
       {visibleGroups.length === 0 ? (
         <Card>
