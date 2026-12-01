@@ -261,6 +261,43 @@ test('labels grant columns and explains profiles on My access', async ({ page })
   await expect(page.locator('.ant-tooltip')).toContainText('exec, attach and port-forward');
 });
 
+test('keeps a long profile name inside its tag border', async ({ page }) => {
+  await page.route('**/k8s-access/api/v1/me', async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        user: admin,
+        groups: ['platform-admins'],
+        auth_method: 'local',
+      }),
+    });
+  });
+  await page.route('**/k8s-access/api/v1/me/access', async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        clusters: [
+          {
+            ...cluster,
+            grants: [{ group: 'platform-admins', profile: 'cluster-admin', namespaces: ['*'] }],
+          },
+        ],
+        orphaned_clusters: [],
+      }),
+    });
+  });
+
+  await page.goto('/');
+  await expect(page.getByRole('heading', { name: 'My access' })).toBeVisible();
+
+  const profileTag = page.locator('.grant-row .ant-tag').filter({ hasText: 'cluster-admin' });
+  await expect(profileTag).toBeVisible();
+  const overflow = await profileTag.evaluate((el) => el.scrollWidth - el.clientWidth);
+  expect(overflow).toBeLessThanOrEqual(0);
+});
+
 test('creates a kubeconfig with no label when the label is blank', async ({ page }) => {
   let createBody: Record<string, unknown> | undefined;
   let created = false;

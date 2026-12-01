@@ -330,6 +330,14 @@ body {
   font-size: 12px;
 }
 
+/* The profile tag is a grid item, so it would stretch to the 82px column and,
+   with antd's 8px trailing margin, the nowrap label could spill past its border.
+   Size it to its content instead so the border always wraps the text. */
+.grant-row > .ant-tag:first-child {
+  justify-self: start;
+  margin-inline-end: 0;
+}
+
 .grant-namespaces {
   display: flex;
   flex-wrap: wrap;
