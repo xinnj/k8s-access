@@ -178,6 +178,14 @@ test('creates, downloads and deletes a kubeconfig through the API', async ({ pag
   await resultDialog.getByRole('button', { name: 'Done' }).click();
   await expect(resultDialog).toBeHidden();
 
+  // The card already draws the bottom edge. The table's last-row border would
+  // sit 4px above it and read as a second line.
+  await expect(
+    page
+      .locator('.cluster-kubeconfigs .ant-table-tbody > tr:last-child > td')
+      .first(),
+  ).toHaveCSS('border-bottom-width', '0px');
+
   const downloadRequest = page.waitForRequest(
     '**/k8s-access/api/v1/me/kubeconfigs/*/download',
   );

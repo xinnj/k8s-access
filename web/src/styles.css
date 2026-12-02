@@ -377,6 +377,12 @@ body {
   padding-bottom: 4px;
 }
 
+/* The card border is the section's bottom edge; the table's own last-row
+   border would sit just above it and look like a second line. */
+.cluster-kubeconfigs .ant-table-tbody > tr:last-child > td {
+  border-bottom: 0;
+}
+
 .cluster-kubeconfigs > .cluster-label {
   padding: 12px 18px 0;
 }
