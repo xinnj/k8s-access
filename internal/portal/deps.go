@@ -5,6 +5,8 @@ import (
 	"errors"
 
 	"github.com/google/uuid"
+	"github.com/xinnj/k8s-access/internal/assistant"
+	assistantprovider "github.com/xinnj/k8s-access/internal/assistant/provider"
 	"github.com/xinnj/k8s-access/internal/bootstrap"
 	"github.com/xinnj/k8s-access/internal/secret"
 	"github.com/xinnj/k8s-access/internal/store"
@@ -27,6 +29,12 @@ type Dependencies struct {
 	Endpoints transport.EndpointProvider
 	Cleaner   ClusterCleaner
 	Bootstrap BootstrapService
+
+	// AssistantProvider overrides the provider built from settings. Tests inject a
+	// fake here; production leaves it nil.
+	AssistantProvider assistantprovider.Provider
+	// AssistantExecutor overrides the sidecar executor. Tests inject a fake here.
+	AssistantExecutor assistant.Executor
 }
 
 // clusterBootstrapService is the production bootstrap validator.

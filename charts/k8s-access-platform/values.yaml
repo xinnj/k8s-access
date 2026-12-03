@@ -70,6 +70,19 @@ defaultAdmin:
   # -- Pin the generated password. An explicit value always wins over the preserved Secret.
   password: ""
 
+# -- The assistant executor sidecar shares the portal pod, the image and the socket
+# directory. It has no database access and no encryption key.
+assistant:
+  executorDir: /var/run/k8s-access-executor
+  executorSocket: /var/run/k8s-access-executor/executor.sock
+  executorResources:
+    requests:
+      cpu: 25m
+      memory: 64Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi
+
 portal:
   replicas: 1
   resources:

@@ -43,6 +43,12 @@ type Config struct {
 	PublicURL     string
 	KubeconfigCA  []byte
 
+	// AssistantGatewayURL is the internal gateway base, e.g.
+	// http://k8s-access-gateway:8080/k8s-access/c. Assistant tokens point there.
+	AssistantGatewayURL string
+	// AssistantExecutorSocket is the unix socket of the executor sidecar.
+	AssistantExecutorSocket string
+
 	OIDCIssuerURL             string
 	OIDCClientID              string
 	OIDCClientSecret          string
@@ -144,6 +150,8 @@ func LoadConfig(getenv func(string) string) (Config, error) {
 	cfg.OIDCClientID = strings.TrimSpace(getenv("OIDC_CLIENT_ID"))
 	cfg.OIDCClientSecret = getenv("OIDC_CLIENT_SECRET")
 	cfg.PublicURL = strings.TrimRight(strings.TrimSpace(getenv("PUBLIC_URL")), "/")
+	cfg.AssistantGatewayURL = strings.TrimRight(strings.TrimSpace(getenv("ASSISTANT_GATEWAY_URL")), "/")
+	cfg.AssistantExecutorSocket = strings.TrimSpace(getenv("ASSISTANT_EXECUTOR_SOCKET"))
 	cfg.OIDCPublicURL = cfg.PublicURL
 	cfg.OIDCRedirectURL = strings.TrimSpace(getenv("OIDC_REDIRECT_URL"))
 	cfg.OIDCPostLogoutRedirectURL = strings.TrimSpace(getenv("OIDC_POST_LOGOUT_REDIRECT_URL"))

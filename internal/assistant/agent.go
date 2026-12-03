@@ -1,0 +1,276 @@
+package assistant
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/xinnj/k8s-access/internal/assistant/provider"
+)
+
+// Event is one streamed agent event.
+type Event struct {
+	Type string `json:"type"` // text_delta, command_started, output_chunk,
+	// command_finished, confirmation_required, command_denied, run_finished, error
+	Seq       int64  `json:"seq,omitempty"`
+	Text      string `json:"text,omitempty"`
+	ToolRunID string `json:"tool_run_id,omitempty"`
+	Command   string `json:"command,omitempty"`
+	Kind      string `json:"kind,omitempty"`
+	Reason    string `json:"reason,omitempty"`
+	Stream    string `json:"stream,omitempty"`
+	Data      []byte `json:"data,omitempty"`
+	ExitCode  int    `json:"exit_code,omitempty"`
+}
+
+// ConfirmRequest is a mutation awaiting the user's decision.
+type ConfirmRequest struct {
+	Command    string
+	Argv       []string
+	Kind       string
+	Reason     string
+	ToolCallID string
+	// Mode is "analysis" when the user asked for analysis, so the confirmation row can
+	// be reused for the executed run with the right mode.
+	Mode string
+}
+
+// Confirmer asks the user to approve or deny a mutation.
+type Confirmer interface {
+	Confirm(ctx context.Context, req ConfirmRequest) (toolRunID string, approved bool, err error)
+}
+
+// ToolSink records tool runs. Record returns the tool run id shown on the card.
+// RecordExisting updates a run created by the confirmation step instead of inserting a
+// second row for the same command.
+type ToolSink interface {
+	Record(ctx context.Context, call provider.Block, parsed *ParsedCommand, mode string) (toolRunID string, err error)
+	RecordExisting(ctx context.Context, toolRunID string, call provider.Block, parsed *ParsedCommand, mode string) error
+	Finish(ctx context.Context, toolRunID string, result ExecResult, output string, interrupted bool) error
+}
+
+// AgentConfig configures one agent run.
+type AgentConfig struct {
+	Provider  provider.Provider
+	System    string
+	Messages  []provider.Message
+	Executor  Executor
+	Confirmer Confirmer
+	Tools     ToolSink
+	Emit      func(Event)
+	MaxTurns  int
+	// MaxTokens is the per-response output cap; zero means 4096.
+	MaxTokens int
+	// Timeout bounds one command; FollowTimeout bounds a follow command; IdleTimeout
+	// stops a command that produces no output. Zero values use the defaults.
+	Timeout       time.Duration
+	FollowTimeout time.Duration
+	IdleTimeout   time.Duration
+}
+
+// RunAgent runs the tool loop until the model stops calling tools. It returns the
+// messages it appended (the assistant and tool turns), so the caller can persist them.
+func RunAgent(ctx context.Context, cfg AgentConfig) ([]provider.Message, error) {
+	maxTurns := cfg.MaxTurns
+	if maxTurns <= 0 {
+		maxTurns = 8
+	}
+	if cfg.MaxTokens <= 0 {
+		cfg.MaxTokens = 4096
+	}
+	if cfg.Timeout <= 0 {
+		cfg.Timeout = 60 * time.Second
+	}
+	if cfg.FollowTimeout <= 0 {
+		cfg.FollowTimeout = 10 * time.Minute
+	}
+	if cfg.IdleTimeout <= 0 {
+		cfg.IdleTimeout = 5 * time.Minute
+	}
+	messages := cfg.Messages
+	var added []provider.Message
+	emit := cfg.Emit
+	if emit == nil {
+		emit = func(Event) {}
+	}
+	tool := runCommandTool()
+
+	for turn := 0; turn < maxTurns; turn++ {
+		response, err := cfg.Provider.Stream(ctx, provider.Request{
+			System:    cfg.System,
+			Messages:  messages,
+			Tools:     []provider.Tool{tool},
+			MaxTokens: cfg.MaxTokens,
+		}, func(delta string) {
+			emit(Event{Type: "text_delta", Text: delta})
+		})
+		if err != nil {
+			return added, err
+		}
+		if len(response.Content) == 0 {
+			break
+		}
+		assistantMessage := provider.Message{Role: "assistant", Content: response.Content}
+		messages = append(messages, assistantMessage)
+		added = append(added, assistantMessage)
+
+		var calls []provider.Block
+		for _, block := range response.Content {
+			if block.Type == "tool_call" {
+				calls = append(calls, block)
+			}
+		}
+		if len(calls) == 0 {
+			break
+		}
+
+		var results []provider.Block
+		for _, call := range calls {
+			results = append(results, runOneCommand(ctx, cfg, call, emit))
+		}
+		toolMessage := provider.Message{Role: "user", Content: results}
+		messages = append(messages, toolMessage)
+		added = append(added, toolMessage)
+	}
+	emit(Event{Type: "run_finished"})
+	return added, nil
+}
+
+func runCommandTool() provider.Tool {
+	return provider.Tool{
+		Name:        "run_command",
+		Description: "Run one kubectl or helm command as the signed-in user.",
+		InputSchema: json.RawMessage(`{
+			"type": "object",
+			"properties": {
+				"command": {"type": "string", "description": "kubectl or helm command line in argv form; no shell syntax"},
+				"read_output": {"type": "boolean", "description": "true only when the user asked for analysis; the output is then sent to you"},
+				"purpose": {"type": "string", "description": "short sentence shown on the command card"}
+			},
+			"required": ["command", "read_output", "purpose"],
+			"additionalProperties": false
+		}`),
+	}
+}
+
+type runCommandInput struct {
+	Command    string `json:"command"`
+	ReadOutput bool   `json:"read_output"`
+	Purpose    string `json:"purpose"`
+}
+
+func runOneCommand(ctx context.Context, cfg AgentConfig, call provider.Block, emit func(Event)) provider.Block {
+	var input runCommandInput
+	if err := json.Unmarshal(call.Input, &input); err != nil || strings.TrimSpace(input.Command) == "" {
+		return toolResult(call.ToolCallID, "invalid tool input", true)
+	}
+	parsed, err := ParseCommand(input.Command)
+	if err != nil {
+		emit(Event{Type: "command_finished", Command: input.Command, Reason: err.Error(), ExitCode: -1})
+		return toolResult(call.ToolCallID, fmt.Sprintf("rejected: %v", err), true)
+	}
+
+	mode := "display"
+	if input.ReadOutput {
+		mode = "analysis"
+	}
+	confirmedRunID := ""
+	if parsed.Verdict.Kind == KindMutation {
+		if cfg.Confirmer == nil {
+			return toolResult(call.ToolCallID, "user denied: no confirmation channel", true)
+		}
+		toolRunID, approved, err := cfg.Confirmer.Confirm(ctx, ConfirmRequest{
+			Command: input.Command, Argv: append([]string{parsed.Tool}, parsed.Args...),
+			Kind: "mutation", Reason: parsed.Verdict.Reason, ToolCallID: call.ToolCallID,
+			Mode: mode,
+		})
+		if err != nil {
+			return toolResult(call.ToolCallID, fmt.Sprintf("confirmation failed: %v", err), true)
+		}
+		if !approved {
+			emit(Event{Type: "command_denied", ToolRunID: toolRunID, Command: input.Command})
+			return toolResult(call.ToolCallID, "user denied", true)
+		}
+		// The confirmation row becomes the executed run: update it instead of creating
+		// a second row for the same command.
+		confirmedRunID = toolRunID
+	}
+
+	if input.ReadOutput && strings.Contains(input.Command, "--follow") || input.ReadOutput && hasFollowFlag(parsed.Args) {
+		return toolResult(call.ToolCallID, "rejected: follow mode is display-only and cannot be analyzed", true)
+	}
+
+	toolRunID := confirmedRunID
+	if cfg.Tools != nil {
+		if toolRunID == "" {
+			toolRunID, err = cfg.Tools.Record(ctx, call, parsed, mode)
+		} else if err := cfg.Tools.RecordExisting(ctx, toolRunID, call, parsed, mode); err != nil {
+			return toolResult(call.ToolCallID, fmt.Sprintf("could not record command: %v", err), true)
+		}
+		if err != nil {
+			return toolResult(call.ToolCallID, fmt.Sprintf("could not record command: %v", err), true)
+		}
+	}
+
+	emit(Event{Type: "command_started", ToolRunID: toolRunID, Command: input.Command, Kind: parsed.Verdict.Reason})
+	capture := NewCapture(1 << 20)
+	follow := hasFollowFlag(parsed.Args)
+	timeout := cfg.Timeout
+	if follow {
+		timeout = cfg.FollowTimeout
+	}
+	result, err := cfg.Executor.Execute(ctx, ExecRequest{
+		Argv:        append([]string{parsed.Tool}, parsed.Args...),
+		Kubeconfig:  nil,
+		Timeout:     timeout,
+		IdleTimeout: cfg.IdleTimeout,
+		Follow:      follow,
+	}, func(event ExecEvent) {
+		if event.Type == "stdout" || event.Type == "stderr" {
+			_, _ = capture.Write(event.Data)
+			emit(Event{Type: "output_chunk", Stream: event.Type, Data: event.Data})
+		}
+	})
+	if err != nil {
+		interrupted := ctx.Err() != nil
+		emit(Event{Type: "command_finished", ToolRunID: toolRunID, Command: input.Command, Reason: err.Error(), ExitCode: -1})
+		if cfg.Tools != nil {
+			_ = cfg.Tools.Finish(ctx, toolRunID, ExecResult{ExitCode: -1}, capture.Output(), interrupted)
+		}
+		return toolResult(call.ToolCallID, fmt.Sprintf("command failed to run: %v", err), true)
+	}
+
+	output := capture.Output()
+	emit(Event{Type: "command_finished", ToolRunID: toolRunID, Command: input.Command, ExitCode: result.ExitCode})
+	if cfg.Tools != nil {
+		_ = cfg.Tools.Finish(ctx, toolRunID, result, output, ctx.Err() != nil)
+	}
+	if result.ExitCode != 0 {
+		tail := result.StderrTail
+		if tail == "" {
+			tail = output
+		}
+		return toolResult(call.ToolCallID, fmt.Sprintf("exit code %d: %s", result.ExitCode, tail), true)
+	}
+
+	modelCopy := ModelCopy(output, parsed.Verdict, mode)
+	if modelCopy == "" {
+		return toolResult(call.ToolCallID, WithheldMarker, false)
+	}
+	return toolResult(call.ToolCallID, Excerpt(modelCopy, 16*1024, 16*1024), false)
+}
+
+func toolResult(toolCallID, text string, isError bool) provider.Block {
+	return provider.Block{Type: "tool_result", ToolCallID: toolCallID, Text: text, IsError: isError}
+}
+
+func hasFollowFlag(args []string) bool {
+	for _, arg := range args {
+		if arg == "-f" || arg == "--follow" || arg == "-w" || arg == "--watch" {
+			return true
+		}
+	}
+	return false
+}

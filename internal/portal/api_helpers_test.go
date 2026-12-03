@@ -42,9 +42,9 @@ func (f *fakeEndpoints) Endpoint(id uuid.UUID) (transport.Endpoint, bool) {
 }
 
 type fakeCleaner struct {
-	mu   sync.Mutex
-	ids  []uuid.UUID
-	err  error
+	mu  sync.Mutex
+	ids []uuid.UUID
+	err error
 }
 
 func (f *fakeCleaner) CleanupCluster(ctx context.Context, id uuid.UUID) error {
@@ -132,4 +132,43 @@ func testTLSConfig(t *testing.T, caPEM []byte) *tls.Config {
 		t.Fatal("invalid CA")
 	}
 	return &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12}
+}
+
+func newAPITestServerWithDeps(t *testing.T, mutate func(*Config), deps Dependencies) *apiTestServer {
+	t.Helper()
+
+	db := testdb.New(t)
+	cfg := testConfig()
+	if mutate != nil {
+		mutate(&cfg)
+	}
+	cipher, err := secret.NewCipher([]byte("0123456789abcdef0123456789abcdef"))
+	if err != nil {
+		t.Fatalf("NewCipher: %v", err)
+	}
+	endpoints := newFakeEndpoints()
+	cleaner := &fakeCleaner{}
+	boot := &fakeBootstrap{}
+	if deps.Cipher == nil {
+		deps.Cipher = cipher
+	}
+	deps.Endpoints = endpoints
+	deps.Cleaner = cleaner
+	deps.Bootstrap = boot
+	server := NewWithDependencies(db, cfg, deps)
+	if err := server.BootstrapDefaultAdmin(context.Background()); err != nil {
+		t.Fatalf("BootstrapDefaultAdmin: %v", err)
+	}
+	httpServer := httptest.NewServer(server.Handler())
+	t.Cleanup(httpServer.Close)
+	jar, _ := cookiejar.New(nil)
+	client := httpServer.Client()
+	client.Jar = jar
+	return &apiTestServer{
+		testServer: &testServer{
+			server: server, http: httpServer, client: client, db: db, cfg: cfg,
+			baseURL: httpServer.URL + cfg.BasePath,
+		},
+		cipher: cipher, cleaner: cleaner, bootstrap: boot, endpoints: endpoints,
+	}
 }

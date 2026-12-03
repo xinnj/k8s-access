@@ -90,6 +90,10 @@ spec:
             - name: TRANSPORT_DEST
               value: {{ .Values.tunnel.transportDest | quote }}
             {{- end }}
+            - name: ASSISTANT_EXECUTOR_SOCKET
+              value: {{ .Values.assistant.executorSocket | quote }}
+            - name: ASSISTANT_GATEWAY_URL
+              value: {{ printf "http://%s:8080%s/c" (include "k8s-access-platform.gatewayName" .) .Values.basePath | quote }}
             {{- if .Values.kubeconfigCA.existingSecret }}
             - name: KUBECONFIG_CA_FILE
               value: /etc/k8s-access/kubeconfig-ca/ca.crt
@@ -139,6 +143,8 @@ spec:
           volumeMounts:
             - name: tmp
               mountPath: /tmp
+            - name: executor-socket
+              mountPath: {{ .Values.assistant.executorDir | quote }}
             {{- if .Values.kubeconfigCA.existingSecret }}
             - name: kubeconfig-ca
               mountPath: /etc/k8s-access/kubeconfig-ca
@@ -149,8 +155,33 @@ spec:
               mountPath: /etc/k8s-access/oidc-ca
               readOnly: true
             {{- end }}
+        - name: executor
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command: ["/usr/local/bin/k8s-executor"]
+          env:
+            - name: EXECUTOR_SOCKET
+              value: {{ .Values.assistant.executorSocket | quote }}
+            - name: KUBECTL_PATH
+              value: /usr/local/bin/kubectl
+            - name: HELM_PATH
+              value: /usr/local/bin/helm
+          resources:
+            {{- toYaml .Values.assistant.executorResources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+            - name: executor-socket
+              mountPath: {{ .Values.assistant.executorDir | quote }}
       volumes:
         - name: tmp
+          emptyDir: {}
+        - name: executor-socket
           emptyDir: {}
         {{- if .Values.kubeconfigCA.existingSecret }}
         - name: kubeconfig-ca

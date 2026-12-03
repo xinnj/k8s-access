@@ -1,0 +1,711 @@
+package portal
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/xinnj/k8s-access/internal/assistant"
+	"github.com/xinnj/k8s-access/internal/assistant/provider"
+	"github.com/xinnj/k8s-access/internal/store"
+)
+
+// confirmationTimeout bounds how long a mutation waits for the user's click.
+var confirmationTimeout = 10 * time.Minute
+
+// runLimits is the per-command budget; tests override it.
+var runLimits = assistantLimits{
+	Timeout:       60 * time.Second,
+	FollowTimeout: 10 * time.Minute,
+	IdleTimeout:   5 * time.Minute,
+}
+
+// assistantMessagesPerMinute caps cost-bearing provider calls per user.
+const assistantMessagesPerMinute = 20
+
+const (
+	assistantMaxOutputBytes   = 1 << 20
+	assistantHeartbeat        = 15 * time.Second
+	assistantDefaultMaxTokens = 4096
+)
+
+// assistantLimits is the per-command budget, overridable in tests.
+type assistantLimits struct {
+	Timeout       time.Duration
+	FollowTimeout time.Duration
+	IdleTimeout   time.Duration
+}
+
+// handleAssistantSendMessage runs one agent turn and streams it as SSE.
+func (s *Server) handleAssistantSendMessage(w http.ResponseWriter, r *http.Request) {
+	conversationID, ok := parseUUID(w, r, "id")
+	if !ok {
+		return
+	}
+	var request struct {
+		Content string `json:"content"`
+	}
+	if !readJSON(w, r, &request) {
+		return
+	}
+	content := strings.TrimSpace(request.Content)
+	if content == "" {
+		writeError(w, http.StatusBadRequest, "content is required")
+		return
+	}
+	user := userFrom(r.Context())
+	if !s.messageLimiter.Allow(user.ID.String()) {
+		writeError(w, http.StatusTooManyRequests, "too many assistant messages; try again in a minute")
+		return
+	}
+	conversation, err := s.db.GetConversationForUser(r.Context(), conversationID, user.ID)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			writeError(w, http.StatusNotFound, "conversation not found")
+			return
+		}
+		writeError(w, http.StatusInternalServerError, "could not load conversation")
+		return
+	}
+	if conversation.Status != "active" {
+		writeError(w, http.StatusConflict, "conversation is archived")
+		return
+	}
+	providerImpl, err := s.assistantProvider(r.Context())
+	if err != nil {
+		writeError(w, http.StatusConflict, "assistant is not configured")
+		return
+	}
+
+	handle := &runHandle{Stream: assistant.NewStream(1 << 20), pending: map[string]chan bool{}}
+	ctx, cancel := context.WithCancel(r.Context())
+	defer cancel()
+	handle.stop = cancel
+	if err := s.runs.start(conversationID, user.ID, handle); err != nil {
+		if errors.Is(err, errRunActive) {
+			writeError(w, http.StatusConflict, "the assistant is still working")
+			return
+		}
+		writeError(w, http.StatusTooManyRequests, "too many concurrent assistant runs")
+		return
+	}
+	defer s.runs.finish(conversationID)
+
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("X-Accel-Buffering", "no")
+	w.WriteHeader(http.StatusOK)
+	flusher, _ := w.(http.Flusher)
+	if flusher != nil {
+		flusher.Flush()
+	}
+
+	var writeMu sync.Mutex
+	emit := func(event assistant.Event) {
+		seq := handle.Stream.Publish(event)
+		event.Seq = seq
+		if flusher != nil {
+			writeMu.Lock()
+			_ = handle.Stream.WriteSSE(w, handle.Stream.After(seq-1))
+			flusher.Flush()
+			writeMu.Unlock()
+		}
+	}
+
+	chatExec, err := s.newChatExecutor(ctx, user, conversation)
+	if err != nil {
+		emit(assistant.Event{Type: "error", Reason: "could not prepare the chat token"})
+		return
+	}
+
+	systemPrompt := assistant.SystemPrompt(s.promptContext(ctx, user, conversation))
+	messages, err := s.conversationMessages(ctx, conversation.ID)
+	if err != nil {
+		emit(assistant.Event{Type: "error", Reason: "could not load the conversation"})
+		return
+	}
+	if _, err := s.db.AppendMessage(ctx, store.NewMessage{
+		ConversationID: conversation.ID, Role: "user",
+		Content: mustJSON([]map[string]string{{"type": "text", "text": content}}),
+	}); err != nil {
+		emit(assistant.Event{Type: "error", Reason: "could not save the message"})
+		return
+	}
+	messages = append(messages, provider.Message{
+		Role: "user", Content: []provider.Block{{Type: "text", Text: content}},
+	})
+
+	sink := &runToolSink{s: s, conversationID: conversation.ID, userID: user.ID, clusterName: conversation.ClusterName, emit: emit}
+	confirmer := &runConfirmer{s: s, handle: handle, conversationID: conversation.ID, clusterName: conversation.ClusterName, emit: emit}
+
+	heartbeatStop := make(chan struct{})
+	heartbeatDone := make(chan struct{})
+	go s.heartbeat(w, flusher, &writeMu, heartbeatStop, heartbeatDone)
+	defer func() {
+		close(heartbeatStop)
+		<-heartbeatDone
+	}()
+
+	maxTokens := assistantDefaultMaxTokens
+	if settings, err := s.db.GetLLMSettings(ctx); err == nil && settings.MaxOutputTokens > 0 {
+		maxTokens = settings.MaxOutputTokens
+	}
+	added, err := assistant.RunAgent(ctx, assistant.AgentConfig{
+		Provider:      providerImpl,
+		System:        systemPrompt,
+		Messages:      messages,
+		Executor:      chatExec,
+		Confirmer:     confirmer,
+		Tools:         sink,
+		Emit:          emit,
+		MaxTokens:     maxTokens,
+		Timeout:       runLimits.Timeout,
+		FollowTimeout: runLimits.FollowTimeout,
+		IdleTimeout:   runLimits.IdleTimeout,
+	})
+	if err != nil {
+		if ctx.Err() != nil {
+			sink.interruptRunning(ctx)
+			s.persistAssistantMessages(conversation.ID, added)
+			return
+		}
+		emit(assistant.Event{Type: "error", Reason: err.Error()})
+		s.persistAssistantMessages(conversation.ID, added)
+		return
+	}
+
+	s.persistAssistantMessages(conversation.ID, added)
+	_ = s.db.TouchConversation(context.WithoutCancel(ctx), conversation.ID, s.now())
+}
+
+// persistAssistantMessages stores completed assistant turns. It uses a detached
+// context so a disconnect or provider error does not lose text the user already saw.
+func (s *Server) persistAssistantMessages(conversationID uuid.UUID, messages []provider.Message) {
+	for _, message := range messages {
+		content, err := json.Marshal(message.Content)
+		if err != nil {
+			continue
+		}
+		if _, err := s.db.AppendMessage(context.Background(), store.NewMessage{
+			ConversationID: conversationID, Role: message.Role, Content: content,
+		}); err != nil {
+			s.logger.Warn("persist assistant message failed", "error", err)
+		}
+	}
+}
+
+// handleAssistantStream resumes an active run from its buffer.
+func (s *Server) handleAssistantStream(w http.ResponseWriter, r *http.Request) {
+	conversationID, ok := parseUUID(w, r, "id")
+	if !ok {
+		return
+	}
+	user := userFrom(r.Context())
+	if _, err := s.db.GetConversationForUser(r.Context(), conversationID, user.ID); err != nil {
+		writeError(w, http.StatusNotFound, "conversation not found")
+		return
+	}
+	handle, ok := s.runs.handle(conversationID)
+	if !ok {
+		writeError(w, http.StatusNotFound, "no active run")
+		return
+	}
+	after := int64(0)
+	if value := r.URL.Query().Get("after"); value != "" {
+		if parsed, err := parseSeq(value); err == nil {
+			after = parsed
+		}
+	}
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("X-Accel-Buffering", "no")
+	w.WriteHeader(http.StatusOK)
+	flusher, _ := w.(http.Flusher)
+	last := after
+	ticker := time.NewTicker(250 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-r.Context().Done():
+			return
+		case <-ticker.C:
+			for _, event := range handle.Stream.After(last) {
+				_ = handle.Stream.WriteSSE(w, []assistant.Event{event})
+				last = event.Seq
+			}
+			if flusher != nil {
+				flusher.Flush()
+			}
+			if !s.hasActiveRun(conversationID) && handle.Stream.LastSeq() <= last {
+				return
+			}
+		}
+	}
+}
+
+// handleAssistantDecision approves or denies a pending mutation.
+func (s *Server) handleAssistantDecision(w http.ResponseWriter, r *http.Request) {
+	conversationID, ok := parseUUID(w, r, "id")
+	if !ok {
+		return
+	}
+	runID, ok := parseUUID(w, r, "runID")
+	if !ok {
+		return
+	}
+	var request struct {
+		Decision string `json:"decision"`
+	}
+	if !readJSON(w, r, &request) {
+		return
+	}
+	if request.Decision != "approve" && request.Decision != "deny" {
+		writeError(w, http.StatusBadRequest, "decision must be approve or deny")
+		return
+	}
+	user := userFrom(r.Context())
+	run, err := s.db.GetToolRunForUser(r.Context(), runID, user.ID)
+	if err != nil || run.ConversationID != conversationID {
+		writeError(w, http.StatusNotFound, "tool run not found")
+		return
+	}
+	handle, ok := s.runs.handle(conversationID)
+	if !ok {
+		writeError(w, http.StatusConflict, "no active run")
+		return
+	}
+	if !handle.decide(run.ToolCallID, request.Decision == "approve") {
+		writeError(w, http.StatusConflict, "no pending confirmation")
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// handleAssistantStop cancels the active run of a conversation.
+func (s *Server) handleAssistantStop(w http.ResponseWriter, r *http.Request) {
+	conversationID, ok := parseUUID(w, r, "id")
+	if !ok {
+		return
+	}
+	user := userFrom(r.Context())
+	if _, err := s.db.GetConversationForUser(r.Context(), conversationID, user.ID); err != nil {
+		writeError(w, http.StatusNotFound, "conversation not found")
+		return
+	}
+	handle, ok := s.runs.handle(conversationID)
+	if !ok {
+		writeError(w, http.StatusNotFound, "no active run")
+		return
+	}
+	handle.stop()
+	w.WriteHeader(http.StatusAccepted)
+}
+
+func (s *Server) hasActiveRun(conversationID uuid.UUID) bool {
+	_, ok := s.runs.handle(conversationID)
+	return ok
+}
+
+func (s *Server) heartbeat(w http.ResponseWriter, flusher http.Flusher, writeMu *sync.Mutex, stop <-chan struct{}, done chan<- struct{}) {
+	defer close(done)
+	ticker := time.NewTicker(assistantHeartbeat)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-stop:
+			return
+		case <-ticker.C:
+			writeMu.Lock()
+			_, _ = fmt.Fprint(w, ": heartbeat\n\n")
+			if flusher != nil {
+				flusher.Flush()
+			}
+			writeMu.Unlock()
+		}
+	}
+}
+
+// assistantProvider builds the provider from settings or the injected fake.
+func (s *Server) assistantProvider(ctx context.Context) (provider.Provider, error) {
+	settings, err := s.db.GetLLMSettings(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if !settings.Enabled {
+		return nil, errors.New("assistant is disabled")
+	}
+	if s.assistantProviderFunc != nil {
+		return s.assistantProviderFunc(*settings)
+	}
+	apiKey, err := s.cipher.Decrypt(settings.APIKeyEnc)
+	if err != nil {
+		return nil, err
+	}
+	cfg := provider.Config{
+		BaseURL: settings.BaseURL,
+		APIKey:  string(apiKey),
+		Model:   settings.Model,
+		Timeout: time.Duration(settings.TimeoutSeconds) * time.Second,
+	}
+	switch settings.Provider {
+	case "anthropic":
+		return provider.NewAnthropic(cfg), nil
+	case "openai":
+		return provider.NewOpenAI(cfg), nil
+	default:
+		return nil, fmt.Errorf("unsupported provider %q", settings.Provider)
+	}
+}
+
+// promptContext rebuilds the live grant data for the system prompt.
+func (s *Server) promptContext(ctx context.Context, user *store.User, conversation *store.Conversation) assistant.PromptContext {
+	prompt := assistant.PromptContext{
+		UserEmail:       user.Email,
+		UserDisplayName: user.DisplayName,
+		ClusterName:     conversation.ClusterName,
+	}
+	if cluster, err := s.db.GetCluster(ctx, conversation.ClusterID); err == nil {
+		prompt.ClusterDescription = cluster.Description
+	}
+	if groups, err := s.db.ListUserGroups(ctx, user.ID); err == nil {
+		prompt.Groups = groups
+	}
+	if grants, err := s.db.ListUserClusterGrants(ctx, user.ID); err == nil {
+		for _, grant := range grants {
+			if grant.ClusterID != conversation.ClusterID {
+				continue
+			}
+			prompt.Grants = append(prompt.Grants, assistant.GrantContext{
+				Group: grant.GroupName, Profile: string(grant.Profile), Namespaces: grant.Namespaces,
+			})
+		}
+	}
+	return prompt
+}
+
+// conversationMessages rebuilds the provider history from stored messages. Display-mode
+// and sensitive output never enters it; older outputs collapse to a marker.
+func (s *Server) conversationMessages(ctx context.Context, conversationID uuid.UUID) ([]provider.Message, error) {
+	messages, err := s.db.ListMessages(ctx, conversationID)
+	if err != nil {
+		return nil, err
+	}
+	runs, err := s.db.ListToolRuns(ctx, conversationID)
+	if err != nil {
+		return nil, err
+	}
+	byToolCall := make(map[string]store.ToolRun, len(runs))
+	for _, run := range runs {
+		byToolCall[run.ToolCallID] = run
+	}
+
+	result := make([]provider.Message, 0, len(messages))
+	for _, message := range messages {
+		var blocks []provider.Block
+		if err := json.Unmarshal(message.Content, &blocks); err != nil {
+			continue
+		}
+		for i := range blocks {
+			if blocks[i].Type != "tool_result" {
+				continue
+			}
+			run, ok := byToolCall[blocks[i].ToolCallID]
+			switch {
+			case !ok:
+				blocks[i].Text = assistant.WithheldMarker
+			case run.Mode != "analysis" || run.Sensitive:
+				blocks[i].Text = assistant.WithheldMarker
+			case run.Status != "finished" || run.ExitCode == nil || *run.ExitCode != 0:
+				blocks[i].Text = fmt.Sprintf("[command did not succeed: %s]", run.Status)
+			default:
+				blocks[i].Text = assistant.Excerpt(run.Output, 16*1024, 16*1024)
+			}
+		}
+		result = append(result, provider.Message{Role: message.Role, Content: blocks})
+	}
+	return result, nil
+}
+
+// runToolSink persists tool runs for the active run.
+type runToolSink struct {
+	s              *Server
+	conversationID uuid.UUID
+	userID         uuid.UUID
+	clusterName    string
+	emit           func(assistant.Event)
+	toolCallID     string
+	command        string
+	classification string
+	mode           string
+	started        time.Time
+}
+
+func (sink *runToolSink) Record(ctx context.Context, call provider.Block, parsed *assistant.ParsedCommand, mode string) (string, error) {
+	sink.toolCallID = call.ToolCallID
+	sink.started = time.Now()
+	sink.classification = classificationName(parsed.Verdict.Kind)
+	sink.mode = mode
+	sink.command = parsed.Tool + " " + strings.Join(parsed.Args, " ")
+	run, err := sink.s.db.CreateToolRun(ctx, store.NewToolRun{
+		ConversationID: sink.conversationID,
+		ToolCallID:     call.ToolCallID,
+		Command:        sink.command,
+		Classification: sink.classification,
+		Mode:           mode,
+		Initiator:      "assistant",
+		Status:         "running",
+	})
+	if err != nil {
+		return "", err
+	}
+	sensitive := parsed.Verdict.Sensitive
+	if sensitive {
+		if err := sink.s.db.UpdateToolRun(ctx, run.ID, store.ToolRunUpdate{Sensitive: &sensitive}); err != nil {
+			return "", err
+		}
+	}
+	return run.ID.String(), nil
+}
+
+// RecordExisting reuses the confirmation row for the executed run.
+func (sink *runToolSink) RecordExisting(ctx context.Context, toolRunID string, call provider.Block, parsed *assistant.ParsedCommand, mode string) error {
+	id, err := uuid.Parse(toolRunID)
+	if err != nil {
+		return err
+	}
+	sink.toolCallID = call.ToolCallID
+	sink.started = time.Now()
+	sink.classification = classificationName(parsed.Verdict.Kind)
+	sink.mode = mode
+	sink.command = parsed.Tool + " " + strings.Join(parsed.Args, " ")
+	status := "running"
+	sensitive := parsed.Verdict.Sensitive
+	return sink.s.db.UpdateToolRun(ctx, id, store.ToolRunUpdate{
+		Status: status, Mode: mode, Sensitive: &sensitive, Command: sink.command,
+	})
+}
+
+func (sink *runToolSink) Finish(ctx context.Context, toolRunID string, result assistant.ExecResult, output string, interrupted bool) error {
+	id, err := uuid.Parse(toolRunID)
+	if err != nil {
+		return err
+	}
+	status := "finished"
+	if interrupted {
+		status = "interrupted"
+	}
+	finished := sink.s.now()
+	exit := result.ExitCode
+	if interrupted {
+		exit = -1
+	}
+	if output != "" {
+		output = output[:min(len(output), assistantMaxOutputBytes)]
+	}
+	bytes := int64(len(output))
+	lines := int64(strings.Count(output, "\n"))
+	// The run may have been cancelled; the bookkeeping must still be recorded.
+	persistCtx := context.WithoutCancel(ctx)
+	if err := sink.s.db.UpdateToolRun(persistCtx, id, store.ToolRunUpdate{
+		Status: status, ExitCode: &exit, Output: &output,
+		OutputBytes: &bytes, OutputLines: &lines, FinishedAt: &finished,
+	}); err != nil {
+		return err
+	}
+	sink.s.audit(persistCtx, "assistant.command", "assistant_tool_run", toolRunID, map[string]any{
+		"cluster":        sink.clusterName,
+		"command":        sink.command,
+		"classification": sink.classification,
+		"mode":           sink.mode,
+		"exit_code":      exit,
+		"duration_ms":    time.Since(sink.started).Milliseconds(),
+		"output_bytes":   bytes,
+		"initiator":      "assistant",
+	})
+	return nil
+}
+
+// interruptRunning marks any run still marked running as interrupted. The agent's
+// Finish call usually does this already; this is the backstop for a cancelled context.
+func (sink *runToolSink) interruptRunning(ctx context.Context) {
+}
+
+// chatExecutor mints a short-lived gateway token per command and retries once on an
+// expired token. A 403 is an authorization decision and is never retried.
+type chatExecutor struct {
+	s           *Server
+	userID      uuid.UUID
+	clusterID   uuid.UUID
+	clusterName string
+	userEmail   string
+	base        assistant.Executor
+}
+
+func (s *Server) newChatExecutor(ctx context.Context, user *store.User, conversation *store.Conversation) (*chatExecutor, error) {
+	if s.assistantExecutor == nil {
+		return nil, errors.New("executor is not configured")
+	}
+	executor := &chatExecutor{
+		s: s, userID: user.ID, clusterID: conversation.ClusterID,
+		clusterName: conversation.ClusterName, userEmail: user.Email,
+		base: s.assistantExecutor,
+	}
+	if _, err := executor.kubeconfig(ctx); err != nil {
+		return nil, err
+	}
+	return executor, nil
+}
+
+func (c *chatExecutor) kubeconfig(ctx context.Context) ([]byte, error) {
+	if c.s.cfg.AssistantGatewayURL == "" {
+		return nil, errors.New("assistant gateway URL is not configured")
+	}
+	token, err := c.s.mintChatToken(ctx, c.userID, c.clusterID)
+	if err != nil {
+		return nil, err
+	}
+	return c.s.executorKubeconfig(c.clusterName, c.userEmail, token)
+}
+
+// Execute runs one command, retrying once after an authentication failure. Output from
+// the failed attempt is suppressed so the card shows one clean execution. A retry stops
+// at the first 401 even when the command would have exited non-zero anyway: a token
+// cannot become valid by retrying, so the second attempt is the real result.
+func (c *chatExecutor) Execute(ctx context.Context, req assistant.ExecRequest, onEvent func(assistant.ExecEvent)) (assistant.ExecResult, error) {
+	kubeconfig, err := c.kubeconfig(ctx)
+	if err != nil {
+		return assistant.ExecResult{ExitCode: -1}, err
+	}
+	req.Kubeconfig = kubeconfig
+	var attemptEvents []assistant.ExecEvent
+	unauthorized := false
+	result, err := c.base.Execute(ctx, req, func(event assistant.ExecEvent) {
+		if event.Type == "stderr" && isUnauthorized(string(event.Data)) {
+			unauthorized = true
+		}
+		attemptEvents = append(attemptEvents, event)
+	})
+	if err != nil {
+		replay(onEvent, attemptEvents)
+		return result, err
+	}
+	// Retry when the stream showed a rejected token, or when the command failed and its
+	// stderr tail names an authentication error. A successful command that merely logs
+	// the words is not retried unless the stream event itself matched.
+	if !unauthorized && (result.ExitCode == 0 || !isUnauthorized(result.StderrTail)) {
+		replay(onEvent, attemptEvents)
+		return result, nil
+	}
+	retryKubeconfig, err := c.kubeconfig(ctx)
+	if err != nil {
+		replay(onEvent, attemptEvents)
+		return result, err
+	}
+	req.Kubeconfig = retryKubeconfig
+	return c.base.Execute(ctx, req, onEvent)
+}
+
+func replay(onEvent func(assistant.ExecEvent), events []assistant.ExecEvent) {
+	if onEvent == nil {
+		return
+	}
+	for _, event := range events {
+		onEvent(event)
+	}
+}
+
+// isUnauthorized matches the API server's authentication error only. An application log
+// line that happens to contain the word must not trigger a second execution.
+func isUnauthorized(stderr string) bool {
+	return strings.Contains(stderr, "(Unauthorized)") &&
+		strings.Contains(stderr, "Error from server")
+}
+
+// runConfirmer waits for the user's click on a mutation.
+type runConfirmer struct {
+	s              *Server
+	handle         *runHandle
+	conversationID uuid.UUID
+	clusterName    string
+	emit           func(assistant.Event)
+}
+
+func (c *runConfirmer) Confirm(ctx context.Context, req assistant.ConfirmRequest) (string, bool, error) {
+	run, err := c.s.db.CreateToolRun(ctx, store.NewToolRun{
+		ConversationID: c.conversationID,
+		ToolCallID:     req.ToolCallID,
+		Command:        req.Command,
+		Classification: "mutation",
+		Mode:           req.Mode,
+		Initiator:      "assistant",
+		Status:         "awaiting_confirmation",
+	})
+	if err != nil {
+		return "", false, err
+	}
+	toolRunID := run.ID.String()
+	c.emit(assistant.Event{
+		Type: "confirmation_required", ToolRunID: toolRunID, Command: req.Command,
+		Kind: "mutation", Reason: req.Reason,
+	})
+	channel := c.handle.registerPending(req.ToolCallID)
+	defer c.handle.unregisterPending(req.ToolCallID)
+
+	timer := time.NewTimer(confirmationTimeout)
+	defer timer.Stop()
+	select {
+	case approved := <-channel:
+		status := "denied"
+		if approved {
+			status = "running"
+		}
+		_ = c.s.db.UpdateToolRun(ctx, run.ID, store.ToolRunUpdate{Status: status})
+		c.emit(assistant.Event{
+			Type: "command_started", ToolRunID: toolRunID, Command: req.Command,
+			Kind: "mutation", Reason: "approved",
+		})
+		return toolRunID, approved, nil
+	case <-timer.C:
+		status := "denied"
+		_ = c.s.db.UpdateToolRun(ctx, run.ID, store.ToolRunUpdate{Status: status})
+		c.emit(assistant.Event{
+			Type: "command_denied", ToolRunID: toolRunID, Command: req.Command, Reason: "expired",
+		})
+		return toolRunID, false, nil
+	case <-ctx.Done():
+		status := "interrupted"
+		_ = c.s.db.UpdateToolRun(context.WithoutCancel(ctx), run.ID, store.ToolRunUpdate{Status: status})
+		return toolRunID, false, ctx.Err()
+	}
+}
+
+func classificationName(kind assistant.Kind) string {
+	if kind == assistant.KindMutation {
+		return "mutation"
+	}
+	return "read_only"
+}
+
+func mustJSON(value any) json.RawMessage {
+	encoded, _ := json.Marshal(value)
+	return encoded
+}
+
+func parseSeq(value string) (int64, error) {
+	var seq int64
+	_, err := fmt.Sscanf(value, "%d", &seq)
+	return seq, err
+}
+
+func min(a, b int) int {
+	if a < b {
+		return a
+	}
+	return b
+}

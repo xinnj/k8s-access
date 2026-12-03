@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"github.com/coreos/go-oidc/v3/oidc"
+	"github.com/xinnj/k8s-access/internal/assistant"
+	assistantprovider "github.com/xinnj/k8s-access/internal/assistant/provider"
 	"github.com/xinnj/k8s-access/internal/auth"
 	"github.com/xinnj/k8s-access/internal/secret"
 	"github.com/xinnj/k8s-access/internal/store"
@@ -17,12 +19,13 @@ import (
 
 // Server is the portal HTTP application.
 type Server struct {
-	db      *store.DB
-	cfg     Config
-	hasher  *auth.PasswordHasher
-	limiter *auth.LoginLimiter
-	mux     *http.ServeMux
-	now     func() time.Time
+	db             *store.DB
+	cfg            Config
+	hasher         *auth.PasswordHasher
+	limiter        *auth.LoginLimiter
+	messageLimiter *auth.EventLimiter
+	mux            *http.ServeMux
+	now            func() time.Time
 
 	oidcMu       sync.Mutex
 	oidcProvider *oidc.Provider
@@ -33,6 +36,10 @@ type Server struct {
 	cleaner   ClusterCleaner
 	bootstrap BootstrapService
 	logger    *slog.Logger
+
+	assistantProviderFunc func(store.LLMSettings) (assistantprovider.Provider, error)
+	assistantExecutor     assistant.Executor
+	runs                  *runRegistry
 }
 
 // New constructs the portal server. The caller is responsible for migrations and for
@@ -44,17 +51,29 @@ func New(db *store.DB, cfg Config) *Server {
 // NewWithDependencies constructs the portal with optional cluster services.
 func NewWithDependencies(db *store.DB, cfg Config, deps Dependencies) *Server {
 	s := &Server{
-		db:        db,
-		cfg:       cfg,
-		hasher:    auth.NewPasswordHasher(cfg.PasswordParams),
-		limiter:   auth.NewLoginLimiter(cfg.LoginRateLimit, cfg.LoginRateWindow),
-		mux:       http.NewServeMux(),
-		now:       time.Now,
-		cipher:    deps.Cipher,
-		endpoints: deps.Endpoints,
-		cleaner:   deps.Cleaner,
-		bootstrap: deps.Bootstrap,
-		logger:    slog.Default(),
+		db:             db,
+		cfg:            cfg,
+		hasher:         auth.NewPasswordHasher(cfg.PasswordParams),
+		limiter:        auth.NewLoginLimiter(cfg.LoginRateLimit, cfg.LoginRateWindow),
+		messageLimiter: auth.NewEventLimiter(assistantMessagesPerMinute, time.Minute),
+		mux:            http.NewServeMux(),
+		now:            time.Now,
+		cipher:         deps.Cipher,
+		endpoints:      deps.Endpoints,
+		cleaner:        deps.Cleaner,
+		bootstrap:      deps.Bootstrap,
+		logger:         slog.Default(),
+		runs:           newRunRegistry(),
+	}
+	if deps.AssistantProvider != nil {
+		s.assistantProviderFunc = func(store.LLMSettings) (assistantprovider.Provider, error) {
+			return deps.AssistantProvider, nil
+		}
+	}
+	if deps.AssistantExecutor != nil {
+		s.assistantExecutor = deps.AssistantExecutor
+	} else if cfg.AssistantExecutorSocket != "" {
+		s.assistantExecutor = assistant.NewSidecarExecutor(cfg.AssistantExecutorSocket)
 	}
 	if s.bootstrap == nil && deps.Endpoints != nil {
 		s.bootstrap = &clusterBootstrapService{endpoints: deps.Endpoints}
@@ -158,6 +177,22 @@ func (s *Server) routes() {
 	s.mux.Handle("POST "+base+"/api/v1/me/kubeconfigs", s.requireAuth(s.handleCreateKubeconfig))
 	s.mux.Handle("GET "+base+"/api/v1/me/kubeconfigs/{id}/download", s.requireAuth(s.handleDownloadKubeconfig))
 	s.mux.Handle("DELETE "+base+"/api/v1/me/kubeconfigs/{id}", s.requireAuth(s.handleDeleteKubeconfig))
+
+	s.mux.Handle("GET "+base+"/api/v1/me/assistant/status", s.requireAuth(s.handleAssistantStatus))
+	s.mux.Handle("GET "+base+"/api/v1/me/assistant/clusters", s.requireAuth(s.handleAssistantClusters))
+	s.mux.Handle("GET "+base+"/api/v1/me/assistant/conversations", s.requireAuth(s.handleAssistantListConversations))
+	s.mux.Handle("POST "+base+"/api/v1/me/assistant/conversations", s.requireAssistant(s.handleAssistantCreateConversation))
+	s.mux.Handle("GET "+base+"/api/v1/me/assistant/conversations/{id}", s.requireAuth(s.handleAssistantGetConversation))
+	s.mux.Handle("PATCH "+base+"/api/v1/me/assistant/conversations/{id}", s.requireAuth(s.handleAssistantUpdateConversation))
+	s.mux.Handle("DELETE "+base+"/api/v1/me/assistant/conversations/{id}", s.requireAuth(s.handleAssistantDeleteConversation))
+	s.mux.Handle("POST "+base+"/api/v1/me/assistant/conversations/{id}/messages", s.requireAssistant(s.handleAssistantSendMessage))
+	s.mux.Handle("GET "+base+"/api/v1/me/assistant/conversations/{id}/stream", s.requireAuth(s.handleAssistantStream))
+	s.mux.Handle("POST "+base+"/api/v1/me/assistant/conversations/{id}/tool-runs/{runID}/decision", s.requireAuth(s.handleAssistantDecision))
+	s.mux.Handle("POST "+base+"/api/v1/me/assistant/conversations/{id}/streams/{runID}/stop", s.requireAuth(s.handleAssistantStop))
+
+	s.mux.Handle("GET "+base+"/api/v1/admin/assistant/settings", s.requireAdmin(s.handleGetAssistantSettings))
+	s.mux.Handle("PUT "+base+"/api/v1/admin/assistant/settings", s.requireAdmin(s.handlePutAssistantSettings))
+	s.mux.Handle("POST "+base+"/api/v1/admin/assistant/test", s.requireAdmin(s.handleTestAssistantSettings))
 
 	s.mux.Handle("GET "+base+"/api/v1/admin/audit", s.requireAdmin(s.handleListAudit))
 	s.mux.Handle("DELETE "+base+"/api/v1/admin/audit", s.requireAdmin(s.handlePruneAudit))

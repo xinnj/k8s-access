@@ -125,6 +125,9 @@ func runServe(ctx context.Context, getenv func(string) string) error {
 	if err := server.BootstrapDefaultAdmin(ctx); err != nil {
 		return fmt.Errorf("bootstrap default admin: %w", err)
 	}
+	if _, err := db.MarkRunningToolRunsInterrupted(ctx); err != nil {
+		logger.Warn("mark interrupted assistant runs failed", "error", err)
+	}
 
 	addr := getenv("ADDR")
 	if addr == "" {

@@ -1,0 +1,107 @@
+package portal
+
+import (
+	"errors"
+	"sync"
+
+	"github.com/google/uuid"
+	"github.com/xinnj/k8s-access/internal/assistant"
+)
+
+var (
+	errRunActive = errors.New("a run is already active")
+	errUserLimit = errors.New("too many concurrent runs")
+	maxUserRuns  = 5
+)
+
+// runHandle is one active conversation run.
+type runHandle struct {
+	conversationID uuid.UUID
+	userID         uuid.UUID
+	Stream         *assistant.Stream
+	stop           func()
+	pendingMu      sync.Mutex
+	pending        map[string]chan bool
+}
+
+// runRegistry tracks the one active run per conversation and the per-user cap.
+type runRegistry struct {
+	mu   sync.Mutex
+	runs map[uuid.UUID]*runHandle
+}
+
+func newRunRegistry() *runRegistry {
+	return &runRegistry{runs: make(map[uuid.UUID]*runHandle)}
+}
+
+// start claims the conversation's run slot.
+func (r *runRegistry) start(conversationID, userID uuid.UUID, handle *runHandle) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if _, ok := r.runs[conversationID]; ok {
+		return errRunActive
+	}
+	userRuns := 0
+	for _, existing := range r.runs {
+		if existing.userID == userID {
+			userRuns++
+		}
+	}
+	if userRuns >= maxUserRuns {
+		return errUserLimit
+	}
+	handle.conversationID = conversationID
+	handle.userID = userID
+	if handle.pending == nil {
+		handle.pending = make(map[string]chan bool)
+	}
+	r.runs[conversationID] = handle
+	return nil
+}
+
+// finish releases the conversation's slot.
+func (r *runRegistry) finish(conversationID uuid.UUID) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	delete(r.runs, conversationID)
+}
+
+// handle returns the active run for a conversation.
+func (r *runRegistry) handle(conversationID uuid.UUID) (*runHandle, bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	handle, ok := r.runs[conversationID]
+	return handle, ok
+}
+
+// decide delivers a confirmation decision to a pending tool call.
+func (h *runHandle) decide(toolCallID string, approved bool) bool {
+	h.pendingMu.Lock()
+	channel, ok := h.pending[toolCallID]
+	h.pendingMu.Unlock()
+	if !ok {
+		return false
+	}
+	select {
+	case channel <- approved:
+		return true
+	default:
+		return false
+	}
+}
+
+// registerPending creates the decision channel for a tool call.
+func (h *runHandle) registerPending(toolCallID string) chan bool {
+	channel := make(chan bool, 1)
+	h.pendingMu.Lock()
+	h.pending[toolCallID] = channel
+	h.pendingMu.Unlock()
+	return channel
+}
+
+// unregisterPending removes a decision channel.
+func (h *runHandle) unregisterPending(toolCallID string) {
+	h.pendingMu.Lock()
+	delete(h.pending, toolCallID)
+	h.pendingMu.Unlock()
+}

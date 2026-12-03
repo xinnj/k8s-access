@@ -1,0 +1,300 @@
+package portal
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"strings"
+
+	"github.com/google/uuid"
+	"github.com/xinnj/k8s-access/internal/store"
+)
+
+// assistantEnabled reports whether the assistant can run: settings exist and are
+// enabled, and the gateway URL and executor socket are configured.
+func (s *Server) assistantEnabled(ctx context.Context) (configured bool, err error) {
+	settings, err := s.db.GetLLMSettings(ctx)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return false, nil
+		}
+		return false, err
+	}
+	if !settings.Enabled {
+		return false, nil
+	}
+	if s.cfg.AssistantGatewayURL == "" || s.cfg.AssistantExecutorSocket == "" {
+		return false, nil
+	}
+	return true, nil
+}
+
+// requireAssistant wraps a handler with the enabled check.
+func (s *Server) requireAssistant(next http.HandlerFunc) http.Handler {
+	return s.requireAuth(func(w http.ResponseWriter, r *http.Request) {
+		enabled, err := s.assistantEnabled(r.Context())
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "could not load assistant settings")
+			return
+		}
+		if !enabled {
+			writeError(w, http.StatusConflict, "assistant is not configured")
+			return
+		}
+		next(w, r)
+	})
+}
+
+func (s *Server) handleAssistantStatus(w http.ResponseWriter, r *http.Request) {
+	settings, err := s.db.GetLLMSettings(r.Context())
+	configured := err == nil
+	if err != nil && !errors.Is(err, store.ErrNotFound) {
+		writeError(w, http.StatusInternalServerError, "could not load assistant settings")
+		return
+	}
+	enabled, err := s.assistantEnabled(r.Context())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "could not load assistant settings")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"enabled":    enabled,
+		"configured": configured && settings.Enabled,
+	})
+}
+
+type assistantClusterResponse struct {
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	Description string `json:"description"`
+}
+
+func (s *Server) handleAssistantClusters(w http.ResponseWriter, r *http.Request) {
+	user := userFrom(r.Context())
+	grants, err := s.db.ListUserClusterGrants(r.Context(), user.ID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "could not load cluster access")
+		return
+	}
+	seen := make(map[uuid.UUID]bool)
+	clusters := make([]assistantClusterResponse, 0)
+	for _, grant := range grants {
+		if seen[grant.ClusterID] || grant.ClusterDisabled {
+			continue
+		}
+		if grant.ValidationState != store.ValidationReady {
+			continue
+		}
+		seen[grant.ClusterID] = true
+		clusters = append(clusters, assistantClusterResponse{
+			ID: grant.ClusterID.String(), Name: grant.ClusterName, Description: grant.Description,
+		})
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"clusters": clusters})
+}
+
+type conversationResponse struct {
+	ID             string `json:"id"`
+	ClusterID      string `json:"cluster_id"`
+	ClusterName    string `json:"cluster_name"`
+	Title          string `json:"title"`
+	Status         string `json:"status"`
+	CreatedAt      any    `json:"created_at"`
+	UpdatedAt      any    `json:"updated_at"`
+	LastActivityAt any    `json:"last_activity_at"`
+}
+
+func conversationToResponse(conversation *store.Conversation) conversationResponse {
+	return conversationResponse{
+		ID:             conversation.ID.String(),
+		ClusterID:      conversation.ClusterID.String(),
+		ClusterName:    conversation.ClusterName,
+		Title:          conversation.Title,
+		Status:         conversation.Status,
+		CreatedAt:      conversation.CreatedAt,
+		UpdatedAt:      conversation.UpdatedAt,
+		LastActivityAt: conversation.LastActivityAt,
+	}
+}
+
+func (s *Server) handleAssistantListConversations(w http.ResponseWriter, r *http.Request) {
+	user := userFrom(r.Context())
+	var clusterID *uuid.UUID
+	if value := strings.TrimSpace(r.URL.Query().Get("cluster_id")); value != "" {
+		parsed, err := uuid.Parse(value)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "invalid cluster_id")
+			return
+		}
+		clusterID = &parsed
+	}
+	includeArchived := r.URL.Query().Get("include_archived") == "true"
+	conversations, err := s.db.ListConversationsForUser(r.Context(), user.ID, clusterID, includeArchived)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "could not list conversations")
+		return
+	}
+	result := make([]conversationResponse, 0, len(conversations))
+	for i := range conversations {
+		result = append(result, conversationToResponse(&conversations[i]))
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"conversations": result})
+}
+
+func (s *Server) handleAssistantCreateConversation(w http.ResponseWriter, r *http.Request) {
+	var request struct {
+		ClusterID string `json:"cluster_id"`
+		Title     string `json:"title"`
+	}
+	if !readJSON(w, r, &request) {
+		return
+	}
+	clusterID, err := uuid.Parse(strings.TrimSpace(request.ClusterID))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid cluster_id")
+		return
+	}
+	user := userFrom(r.Context())
+	hasAccess, err := s.db.UserHasClusterAccess(r.Context(), user.ID, clusterID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "could not check cluster access")
+		return
+	}
+	if !hasAccess {
+		writeError(w, http.StatusForbidden, "no access to this cluster")
+		return
+	}
+	cluster, err := s.db.GetCluster(r.Context(), clusterID)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			writeError(w, http.StatusNotFound, "cluster not found")
+			return
+		}
+		writeError(w, http.StatusInternalServerError, "could not load cluster")
+		return
+	}
+	if cluster.Disabled || cluster.ValidationState != store.ValidationReady {
+		writeError(w, http.StatusConflict, "cluster is not ready")
+		return
+	}
+	// A cluster without an assistant grant is forbidden even if some other grant
+	// exists, because the conversation's commands run under the same RBAC.
+	grants, err := s.db.ListUserClusterGrants(r.Context(), user.ID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "could not check cluster access")
+		return
+	}
+	hasGrant := false
+	for _, grant := range grants {
+		if grant.ClusterID == clusterID {
+			hasGrant = true
+			break
+		}
+	}
+	if !hasGrant {
+		writeError(w, http.StatusForbidden, "no access to this cluster")
+		return
+	}
+	conversation, err := s.db.CreateConversation(r.Context(), store.CreateConversationParams{
+		UserID: user.ID, ClusterID: clusterID, Title: strings.TrimSpace(request.Title),
+	})
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "could not create conversation")
+		return
+	}
+	writeJSON(w, http.StatusCreated, map[string]any{
+		"conversation": conversationToResponse(conversation),
+	})
+}
+
+func (s *Server) handleAssistantGetConversation(w http.ResponseWriter, r *http.Request) {
+	id, ok := parseUUID(w, r, "id")
+	if !ok {
+		return
+	}
+	user := userFrom(r.Context())
+	conversation, err := s.db.GetConversationForUser(r.Context(), id, user.ID)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			writeError(w, http.StatusNotFound, "conversation not found")
+			return
+		}
+		writeError(w, http.StatusInternalServerError, "could not load conversation")
+		return
+	}
+	messages, err := s.db.ListMessages(r.Context(), conversation.ID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "could not load messages")
+		return
+	}
+	runs, err := s.db.ListToolRuns(r.Context(), conversation.ID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "could not load tool runs")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"conversation": conversationToResponse(conversation),
+		"messages":     messages,
+		"tool_runs":    runs,
+	})
+}
+
+func (s *Server) handleAssistantUpdateConversation(w http.ResponseWriter, r *http.Request) {
+	id, ok := parseUUID(w, r, "id")
+	if !ok {
+		return
+	}
+	var request struct {
+		Title  *string `json:"title"`
+		Status *string `json:"status"`
+	}
+	if !readJSON(w, r, &request) {
+		return
+	}
+	if request.Status != nil && *request.Status != "active" && *request.Status != "archived" {
+		writeError(w, http.StatusBadRequest, "invalid status")
+		return
+	}
+	user := userFrom(r.Context())
+	conversation, err := s.db.UpdateConversation(r.Context(), id, user.ID, request.Title, request.Status)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			writeError(w, http.StatusNotFound, "conversation not found")
+			return
+		}
+		writeError(w, http.StatusInternalServerError, "could not update conversation")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"conversation": conversationToResponse(conversation)})
+}
+
+func (s *Server) handleAssistantDeleteConversation(w http.ResponseWriter, r *http.Request) {
+	id, ok := parseUUID(w, r, "id")
+	if !ok {
+		return
+	}
+	user := userFrom(r.Context())
+	conversation, err := s.db.GetConversationForUser(r.Context(), id, user.ID)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			writeError(w, http.StatusNotFound, "conversation not found")
+			return
+		}
+		writeError(w, http.StatusInternalServerError, "could not load conversation")
+		return
+	}
+	if err := s.db.DeleteConversationForUser(r.Context(), id, user.ID); err != nil {
+		writeError(w, http.StatusInternalServerError, "could not delete conversation")
+		return
+	}
+	if _, err := s.db.Pool.Exec(r.Context(), `
+		DELETE FROM kubeconfigs
+		WHERE source = 'assistant' AND user_id = $1 AND cluster_id = $2`,
+		user.ID, conversation.ClusterID); err != nil {
+		s.logger.Warn("delete chat tokens failed", "error", err)
+	}
+	s.audit(r.Context(), "assistant.conversation.delete", "assistant_conversation", id.String(), map[string]any{
+		"cluster": conversation.ClusterName,
+	})
+	w.WriteHeader(http.StatusNoContent)
+}

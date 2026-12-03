@@ -1,0 +1,379 @@
+package portal
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/xinnj/k8s-access/internal/assistant"
+	"github.com/xinnj/k8s-access/internal/assistant/provider"
+	"github.com/xinnj/k8s-access/internal/store"
+)
+
+type scriptedProvider struct {
+	mu        sync.Mutex
+	responses []provider.Response
+	requests  []provider.Request
+	calls     int
+}
+
+func (s *scriptedProvider) Stream(_ context.Context, req provider.Request, onText func(string)) (*provider.Response, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	index := s.calls
+	s.calls++
+	s.requests = append(s.requests, req)
+	if index >= len(s.responses) {
+		index = len(s.responses) - 1
+	}
+	response := s.responses[index]
+	for _, block := range response.Content {
+		if block.Type == "text" && onText != nil {
+			onText(block.Text)
+		}
+	}
+	return &response, nil
+}
+
+func (s *scriptedProvider) Ping(context.Context) error { return nil }
+
+type recordingExecutor struct {
+	mu            sync.Mutex
+	results       []assistant.ExecResult
+	requests      []assistant.ExecRequest
+	cancelled     chan struct{}
+	block         bool
+	stderrPerCall []string
+}
+
+func (r *recordingExecutor) Execute(ctx context.Context, req assistant.ExecRequest, onEvent func(assistant.ExecEvent)) (assistant.ExecResult, error) {
+	r.mu.Lock()
+	index := len(r.requests)
+	r.requests = append(r.requests, req)
+	var result assistant.ExecResult
+	if index < len(r.results) {
+		result = r.results[index]
+	}
+	var stderr string
+	if index < len(r.stderrPerCall) {
+		stderr = r.stderrPerCall[index]
+	}
+	r.mu.Unlock()
+	if len(req.Argv) > 0 && req.Argv[0] == "kubectl" {
+		if onEvent != nil {
+			onEvent(assistant.ExecEvent{Type: "stdout", Data: []byte("NAME READY")})
+			if stderr != "" {
+				onEvent(assistant.ExecEvent{Type: "stderr", Data: []byte(stderr)})
+			}
+		}
+	}
+	if r.block {
+		<-ctx.Done()
+		if r.cancelled != nil {
+			close(r.cancelled)
+		}
+		return assistant.ExecResult{ExitCode: -1}, ctx.Err()
+	}
+	return result, nil
+}
+
+func (r *recordingExecutor) count() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return len(r.requests)
+}
+
+func startAssistantRun(t *testing.T, ts *apiTestServer, login loginResponse, conversationID string, content string) *http.Response {
+	t.Helper()
+	return ts.doJSON(t, http.MethodPost,
+		"/api/v1/me/assistant/conversations/"+conversationID+"/messages",
+		map[string]any{"content": content}, login.CSRFToken)
+}
+
+func setupAssistantRun(t *testing.T, responses []provider.Response, results []assistant.ExecResult) (*apiTestServer, loginResponse, *scriptedProvider, *recordingExecutor, string) {
+	t.Helper()
+	return setupAssistantRunWith(t, responses, results, false)
+}
+
+func setupAssistantRunWith(t *testing.T, responses []provider.Response, results []assistant.ExecResult, block bool) (*apiTestServer, loginResponse, *scriptedProvider, *recordingExecutor, string) {
+	t.Helper()
+	fakeProvider := &scriptedProvider{responses: responses}
+	fakeExecutor := &recordingExecutor{results: results, block: block, cancelled: make(chan struct{})}
+	ts := newAPITestServerWithDeps(t, func(cfg *Config) {
+		cfg.AssistantGatewayURL = "http://gateway.test/k8s-access/c"
+		cfg.AssistantExecutorSocket = "/tmp/exec.sock"
+	}, Dependencies{AssistantProvider: fakeProvider, AssistantExecutor: fakeExecutor})
+	login := loginAdmin(t, ts.testServer)
+	ctx := context.Background()
+	admin, err := ts.db.GetUserByEmail(ctx, ts.cfg.DefaultAdminEmail)
+	if err != nil {
+		t.Fatalf("GetUserByEmail: %v", err)
+	}
+	cluster := seedAssistantCluster(t, ts, admin.ID, "assistant-run")
+	enableAssistant(t, ts)
+	create := ts.doJSON(t, http.MethodPost, "/api/v1/me/assistant/conversations", map[string]any{
+		"cluster_id": cluster.ID.String(),
+	}, login.CSRFToken)
+	if create.StatusCode != http.StatusCreated {
+		t.Fatalf("create conversation status = %d", create.StatusCode)
+	}
+	var created struct {
+		Conversation struct {
+			ID string `json:"id"`
+		} `json:"conversation"`
+	}
+	decodeJSON(t, create, &created)
+	return ts, login, fakeProvider, fakeExecutor, created.Conversation.ID
+}
+
+func toolTurn(command string) provider.Response {
+	input, _ := json.Marshal(map[string]any{
+		"command": command, "read_output": true, "purpose": "check",
+	})
+	return provider.Response{
+		StopReason: "tool_use",
+		Content: []provider.Block{
+			{Type: "tool_call", ToolCallID: "c1", ToolName: "run_command", Input: input},
+		},
+	}
+}
+
+func toolTurnDisplay(command string) provider.Response {
+	input, _ := json.Marshal(map[string]any{
+		"command": command, "read_output": false, "purpose": "show",
+	})
+	return provider.Response{
+		StopReason: "tool_use",
+		Content: []provider.Block{
+			{Type: "tool_call", ToolCallID: "c1", ToolName: "run_command", Input: input},
+		},
+	}
+}
+
+func textTurn(text string) provider.Response {
+	return provider.Response{StopReason: "end_turn", Content: []provider.Block{{Type: "text", Text: text}}}
+}
+
+func TestRunRetriesUnauthorizedOnce(t *testing.T) {
+	ts, login, _, executorFake, conversationID := setupAssistantRun(t,
+		[]provider.Response{toolTurn("kubectl get pods"), textTurn("done")},
+		[]assistant.ExecResult{
+			{ExitCode: 1, StderrTail: "Error from server (Unauthorized): token expired"},
+			{ExitCode: 0},
+		})
+	resp := startAssistantRun(t, ts, login, conversationID, "show pods")
+	if resp.StatusCode != http.StatusOK {
+		body := readBody(t, resp)
+		t.Fatalf("status = %d, body = %s", resp.StatusCode, body)
+	}
+	_ = readBody(t, resp)
+	if executorFake.count() != 2 {
+		t.Fatalf("executor calls = %d, want 2", executorFake.count())
+	}
+	if string(executorFake.requests[0].Kubeconfig) == string(executorFake.requests[1].Kubeconfig) {
+		t.Fatal("retry reused the expired kubeconfig")
+	}
+
+	ts2, login2, _, executor2, conv2 := setupAssistantRun(t,
+		[]provider.Response{toolTurn("kubectl get pods"), textTurn("forbidden")},
+		[]assistant.ExecResult{{ExitCode: 1, StderrTail: "Error from server (Forbidden): pods is forbidden"}})
+	resp2 := startAssistantRun(t, ts2, login2, conv2, "show pods")
+	if resp2.StatusCode != http.StatusOK {
+		t.Fatalf("forbidden status = %d", resp2.StatusCode)
+	}
+	_ = readBody(t, resp2)
+	if executor2.count() != 1 {
+		t.Fatalf("forbidden executor calls = %d, want 1", executor2.count())
+	}
+}
+
+func TestRunRetriesUnauthorizedOnStderrMidCommand(t *testing.T) {
+	// A real kubectl prints the 401 to stderr and keeps going; the resolved command
+	// result is the second attempt, so the retry must be triggered by the stream.
+	ts, login, _, executorFake, conversationID := setupAssistantRun(t,
+		[]provider.Response{toolTurn("kubectl get pods"), textTurn("done")},
+		[]assistant.ExecResult{{ExitCode: 0}, {ExitCode: 0}})
+	executorFake.stderrPerCall = []string{"Error from server (Unauthorized): token expired"}
+
+	resp := startAssistantRun(t, ts, login, conversationID, "show pods")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d", resp.StatusCode)
+	}
+	_ = readBody(t, resp)
+	if executorFake.count() != 2 {
+		t.Fatalf("executor calls = %d, want a retry after the mid-command 401", executorFake.count())
+	}
+}
+
+func TestRunCancelledByDisconnect(t *testing.T) {
+	ts, login, _, executorFake, conversationID := setupAssistantRunWith(t,
+		[]provider.Response{toolTurn("kubectl get pods"), textTurn("done")},
+		[]assistant.ExecResult{{ExitCode: 0}}, true)
+	ctx, cancel := context.WithCancel(context.Background())
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost,
+		ts.baseURL+"/api/v1/me/assistant/conversations/"+conversationID+"/messages",
+		strings.NewReader(`{"content":"show pods"}`))
+	if err != nil {
+		t.Fatalf("request: %v", err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set(csrfHeaderName, login.CSRFToken)
+	requestDone := make(chan error, 1)
+	go func() {
+		_, err := ts.client.Do(req)
+		requestDone <- err
+	}()
+	// Cancel only once the command is actually running, so the test exercises the
+	// disconnect path rather than a pre-run cancellation.
+	waitDeadline := time.Now().Add(2 * time.Second)
+	for executorFake.count() == 0 && time.Now().Before(waitDeadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if executorFake.count() == 0 {
+		cancel()
+		t.Fatal("executor was never called")
+	}
+	cancel()
+	select {
+	case <-requestDone:
+	case <-time.After(2 * time.Second):
+		t.Fatal("request did not return after cancellation")
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if hasInterruptedRun(t, ts, conversationID) {
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	runs, _ := ts.db.ListToolRuns(context.Background(), mustUUID(t, conversationID))
+	t.Fatalf("no interrupted tool run after disconnect; executor calls = %d, runs = %+v", executorFake.count(), runs)
+}
+
+func TestConfirmationExpires(t *testing.T) {
+	previous := confirmationTimeout
+	confirmationTimeout = 80 * time.Millisecond
+	t.Cleanup(func() { confirmationTimeout = previous })
+
+	ts, login, _, executorFake, conversationID := setupAssistantRun(t,
+		[]provider.Response{toolTurn("kubectl delete pod web-0"), textTurn("not done")},
+		[]assistant.ExecResult{{ExitCode: 0}})
+	resp := startAssistantRun(t, ts, login, conversationID, "delete it")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d", resp.StatusCode)
+	}
+	body := readBody(t, resp)
+	if !strings.Contains(body, "confirmation_required") || !strings.Contains(body, "command_denied") {
+		t.Fatalf("sse = %s", body)
+	}
+	if executorFake.count() != 0 {
+		t.Fatalf("executed %d commands, want 0", executorFake.count())
+	}
+	runs, err := ts.db.ListToolRuns(context.Background(), mustUUID(t, conversationID))
+	if err != nil || len(runs) != 1 || runs[0].Status != "denied" {
+		t.Fatalf("runs = %+v, err = %v", runs, err)
+	}
+}
+
+func hasInterruptedRun(t *testing.T, ts *apiTestServer, conversationID string) bool {
+	t.Helper()
+	runs, err := ts.db.ListToolRuns(context.Background(), mustUUID(t, conversationID))
+	if err != nil {
+		return false
+	}
+	for _, run := range runs {
+		if run.Status == "interrupted" {
+			return true
+		}
+	}
+	return false
+}
+
+func readBody(t *testing.T, resp *http.Response) string {
+	t.Helper()
+	defer resp.Body.Close()
+	var builder strings.Builder
+	buffer := make([]byte, 4096)
+	for {
+		n, err := resp.Body.Read(buffer)
+		builder.Write(buffer[:n])
+		if err != nil {
+			break
+		}
+	}
+	return builder.String()
+}
+
+func TestApprovedMutationReusesTheConfirmationRow(t *testing.T) {
+	previous := confirmationTimeout
+	confirmationTimeout = 2 * time.Second
+	t.Cleanup(func() { confirmationTimeout = previous })
+
+	ts, login, _, executorFake, conversationID := setupAssistantRun(t,
+		[]provider.Response{toolTurn("kubectl delete pod web-0"), textTurn("deleted")},
+		[]assistant.ExecResult{{ExitCode: 0}})
+	requestDone := make(chan *http.Response, 1)
+	go func() {
+		requestDone <- startAssistantRun(t, ts, login, conversationID, "delete it")
+	}()
+	deadline := time.Now().Add(2 * time.Second)
+	for !hasAwaitingConfirmation(t, ts, conversationID) && time.Now().Before(deadline) {
+		time.Sleep(20 * time.Millisecond)
+	}
+	runs, err := ts.db.ListToolRuns(context.Background(), mustUUID(t, conversationID))
+	if err != nil || len(runs) != 1 {
+		t.Fatalf("runs before approve = %+v, err = %v", runs, err)
+	}
+	decision := ts.doJSON(t, http.MethodPost,
+		"/api/v1/me/assistant/conversations/"+conversationID+"/tool-runs/"+runs[0].ID.String()+"/decision",
+		map[string]any{"decision": "approve"}, login.CSRFToken)
+	if decision.StatusCode != http.StatusNoContent {
+		t.Fatalf("decision status = %d", decision.StatusCode)
+	}
+	_ = readBody(t, <-requestDone)
+	if executorFake.count() != 1 {
+		t.Fatalf("executor calls = %d, want 1", executorFake.count())
+	}
+	runs, _ = ts.db.ListToolRuns(context.Background(), mustUUID(t, conversationID))
+	if len(runs) != 1 {
+		t.Fatalf("tool runs = %d, want 1 (the confirmation row must be reused)", len(runs))
+	}
+	if runs[0].Status != "finished" {
+		t.Fatalf("run status = %q, want finished", runs[0].Status)
+	}
+}
+
+func TestRunUsesConfiguredLimitsAndMaxTokens(t *testing.T) {
+	previous := runLimits
+	runLimits = assistantLimits{Timeout: 11 * time.Second, FollowTimeout: 22 * time.Minute, IdleTimeout: 33 * time.Second}
+	t.Cleanup(func() { runLimits = previous })
+
+	ts, login, fakeProvider, executorFake, conversationID := setupAssistantRun(t,
+		[]provider.Response{toolTurnDisplay("kubectl logs -f deploy/web"), textTurn("done")},
+		[]assistant.ExecResult{{ExitCode: 0}})
+	if err := ts.db.SaveLLMSettings(context.Background(), store.LLMSettings{
+		Provider: "anthropic", BaseURL: "https://api.anthropic.com", Model: "claude-opus-5-5",
+		APIKeyEnc: "v1:cipher", MaxOutputTokens: 8192, TimeoutSeconds: 120, Enabled: true,
+	}); err != nil {
+		t.Fatalf("SaveLLMSettings: %v", err)
+	}
+	resp := startAssistantRun(t, ts, login, conversationID, "stream logs")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d", resp.StatusCode)
+	}
+	_ = readBody(t, resp)
+	if executorFake.count() != 1 {
+		t.Fatalf("executor calls = %d", executorFake.count())
+	}
+	request := executorFake.requests[0]
+	if request.Timeout != 22*time.Minute || request.IdleTimeout != 33*time.Second {
+		t.Fatalf("timeouts = %s/%s, want follow timeout 22m and idle 33s", request.Timeout, request.IdleTimeout)
+	}
+	if len(fakeProvider.requests) == 0 || fakeProvider.requests[0].MaxTokens != 8192 {
+		t.Fatalf("max tokens = %v, want the settings value 8192", fakeProvider.requests[0].MaxTokens)
+	}
+}

@@ -11,6 +11,13 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
+// Kubeconfig sources. Only user-sourced rows are listed, downloaded or deleted through
+// the kubeconfig API; assistant rows are internal short-lived tokens.
+const (
+	SourceUser      = "user"
+	SourceAssistant = "assistant"
+)
+
 // Kubeconfig is one user kubeconfig. The token is bound to one cluster. TokenHash is
 // used by the gateway; TokenEnc is only selected by portal-facing queries.
 type Kubeconfig struct {
@@ -38,6 +45,9 @@ type CreateKubeconfigParams struct {
 	TokenEnc  string
 	Label     string
 	ExpiresAt *time.Time
+	// Source distinguishes user-downloadable kubeconfigs from internal assistant
+	// tokens. Empty means "user".
+	Source string
 }
 
 // UserClusterGrant is a policy joined to the user's group and cluster.
@@ -61,14 +71,21 @@ func (db *DB) CreateKubeconfig(ctx context.Context, params CreateKubeconfigParam
 	if params.TokenHash == "" || params.TokenEnc == "" {
 		return nil, errors.New("token hash and encrypted token are required")
 	}
+	source := params.Source
+	if source == "" {
+		source = SourceUser
+	}
+	if source != SourceUser && source != SourceAssistant {
+		return nil, errors.New("invalid kubeconfig source")
+	}
 
 	row := db.Pool.QueryRow(ctx, `
-		INSERT INTO kubeconfigs (id, user_id, cluster_id, token_hash, token_enc, label, expires_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7)
+		INSERT INTO kubeconfigs (id, user_id, cluster_id, token_hash, token_enc, label, expires_at, source)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
 		RETURNING id, user_id, cluster_id, token_hash, token_enc, label, created_at,
 		          expires_at, last_used_at`,
 		uuid.New(), params.UserID, params.ClusterID, params.TokenHash, params.TokenEnc,
-		params.Label, params.ExpiresAt)
+		params.Label, params.ExpiresAt, source)
 
 	config, err := scanKubeconfig(row)
 	if err != nil {
@@ -104,7 +121,7 @@ func (db *DB) GetKubeconfigForUser(ctx context.Context, id, userID uuid.UUID) (*
 		       k.last_used_at
 		FROM kubeconfigs k
 		JOIN clusters c ON c.id = k.cluster_id
-		WHERE k.id = $1 AND k.user_id = $2`, id, userID)
+		WHERE k.id = $1 AND k.user_id = $2 AND k.source = 'user'`, id, userID)
 
 	config, err := scanKubeconfigWithSecret(row)
 	if err != nil {
@@ -124,7 +141,7 @@ func (db *DB) ListKubeconfigsForUser(ctx context.Context, userID uuid.UUID) ([]K
 		       k.expires_at, k.last_used_at
 		FROM kubeconfigs k
 		JOIN clusters c ON c.id = k.cluster_id
-		WHERE k.user_id = $1
+		WHERE k.user_id = $1 AND k.source = 'user'
 		ORDER BY k.created_at DESC, k.id`, userID)
 	if err != nil {
 		return nil, fmt.Errorf("list kubeconfigs: %w", err)
@@ -159,7 +176,7 @@ func (db *DB) TouchKubeconfig(ctx context.Context, id uuid.UUID, at time.Time) e
 
 // DeleteKubeconfigForUser removes a user's kubeconfig or returns ErrNotFound.
 func (db *DB) DeleteKubeconfigForUser(ctx context.Context, id, userID uuid.UUID) error {
-	tag, err := db.Pool.Exec(ctx, `DELETE FROM kubeconfigs WHERE id = $1 AND user_id = $2`, id, userID)
+	tag, err := db.Pool.Exec(ctx, `DELETE FROM kubeconfigs WHERE id = $1 AND user_id = $2 AND source = 'user'`, id, userID)
 	if err != nil {
 		return fmt.Errorf("delete kubeconfig: %w", err)
 	}

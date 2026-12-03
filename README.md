@@ -140,6 +140,19 @@ The Clusters page also generates rotate and cleanup scripts. Rotation replaces b
 backend ServiceAccounts and invalidates the old tokens; cleanup removes the platform
 ServiceAccounts, profile ClusterRoles and every binding managed by the reconciler.
 
+## AI assistant (backend)
+
+The portal can host a per-cluster AI assistant. It ships in the same image and the same
+pod as a second container, `executor`, which runs `kubectl` and `helm` for the portal
+over a unix socket in an `emptyDir`. The executor container has no database access, no
+encryption key and no provider key; the portal container holds those. The image bundles
+kubectl and helm from `alpine/k8s`, pinned in the Dockerfile.
+
+Assistant tokens are ordinary per-cluster kubeconfigs with `source = 'assistant'`, so
+every command still passes through the gateway's impersonation and backend RBAC. Admins
+configure the provider in `PUT /api/v1/admin/assistant/settings`. The chat UI is not
+part of this release.
+
 ## Web UI
 
 The portal SPA lives in `web/` and is embedded into the portal binary.

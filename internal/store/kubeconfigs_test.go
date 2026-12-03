@@ -181,3 +181,67 @@ func TestUserClusterAccessAndGrants(t *testing.T) {
 		t.Fatalf("grants = %+v", grants)
 	}
 }
+
+func TestKubeconfigSourceFiltersAssistantTokens(t *testing.T) {
+	db := testDB(t)
+	ctx := context.Background()
+
+	user, err := db.CreateUser(ctx, store.CreateUserParams{Email: "assistant-hidden@example.com"})
+	if err != nil {
+		t.Fatalf("CreateUser: %v", err)
+	}
+	cluster, err := db.CreateCluster(ctx, store.CreateClusterParams{
+		Name: "assistant-source", AccessMode: store.AccessModeDirect,
+	})
+	if err != nil {
+		t.Fatalf("CreateCluster: %v", err)
+	}
+
+	_, err = db.CreateKubeconfig(ctx, store.CreateKubeconfigParams{
+		UserID: user.ID, ClusterID: cluster.ID, TokenHash: "user-token-hash",
+		TokenEnc: "v1:dummy", Label: "laptop", Source: "user",
+	})
+	if err != nil {
+		t.Fatalf("create user kubeconfig: %v", err)
+	}
+	if _, err := db.CreateKubeconfig(ctx, store.CreateKubeconfigParams{
+		UserID: user.ID, ClusterID: cluster.ID, TokenHash: "assistant-token-hash",
+		TokenEnc: "v1:dummy", Label: "", Source: "assistant",
+	}); err != nil {
+		t.Fatalf("create assistant kubeconfig: %v", err)
+	}
+
+	list, err := db.ListKubeconfigsForUser(ctx, user.ID)
+	if err != nil {
+		t.Fatalf("list: %v", err)
+	}
+	if len(list) != 1 || list[0].Label != "laptop" {
+		t.Fatalf("listed kubeconfigs = %+v, want only the user row", list)
+	}
+	byHash, err := db.GetKubeconfigByHash(ctx, "assistant-token-hash")
+	if err != nil || byHash.ClusterID != cluster.ID {
+		t.Fatalf("assistant token must resolve for the gateway: %+v, %v", byHash, err)
+	}
+}
+
+func createStoreTestUser(t *testing.T, db *store.DB, email string) *store.User {
+	t.Helper()
+	user, err := db.CreateUser(context.Background(), store.CreateUserParams{
+		Email: email, DisplayName: "Test User",
+	})
+	if err != nil {
+		t.Fatalf("CreateUser: %v", err)
+	}
+	return user
+}
+
+func createStoreTestCluster(t *testing.T, db *store.DB, name string) *store.Cluster {
+	t.Helper()
+	cluster, err := db.CreateCluster(context.Background(), store.CreateClusterParams{
+		Name: name, AccessMode: store.AccessModeDirect,
+	})
+	if err != nil {
+		t.Fatalf("CreateCluster: %v", err)
+	}
+	return cluster
+}

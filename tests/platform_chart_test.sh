@@ -166,6 +166,26 @@ scenario_guards() {
     helm template "$RELEASE" "$CHART" -n "$NS" --set postgresql.enabled=false --set database.existingSecret=db --set encryptionKey.existingSecret=enc --set publicURL="$PUBLIC_URL"
 }
 
+scenario_assistant_sidecar() {
+  case_start "the assistant executor sidecar is wired"
+  d=$(new_tmp)
+  render >"$d/manifest.yaml"
+
+  assert_eq "portal pod has two containers" "2" \
+    "$(yq 'select(.kind=="Deployment" and .metadata.name=="k8s-access-portal") | .spec.template.spec.containers | length' "$d/manifest.yaml")"
+  assert_eq "executor image is the portal image" "docker.io/xinnj/k8s-access:0.1.0" \
+    "$(yq 'select(.kind=="Deployment" and .metadata.name=="k8s-access-portal") | .spec.template.spec.containers[] | select(.name=="executor") | .image' "$d/manifest.yaml")"
+  assert_eq "executor command" "/usr/local/bin/k8s-executor" \
+    "$(yq 'select(.kind=="Deployment" and .metadata.name=="k8s-access-portal") | .spec.template.spec.containers[] | select(.name=="executor") | .command[0]' "$d/manifest.yaml")"
+  executor_env=$(yq 'select(.kind=="Deployment" and .metadata.name=="k8s-access-portal") | .spec.template.spec.containers[] | select(.name=="executor") | .env[].name' "$d/manifest.yaml" | tr '\n' ' ')
+  assert_not_contains "executor has no encryption key" "K8S_ACCESS_ENCRYPTION_KEY" "$executor_env"
+  assert_not_contains "executor has no database URL" "DATABASE_URL" "$executor_env"
+  assert_contains "executor gets the socket" "EXECUTOR_SOCKET" "$executor_env"
+  portal_env=$(yq 'select(.kind=="Deployment" and .metadata.name=="k8s-access-portal") | .spec.template.spec.containers[] | select(.name=="portal") | .env[] | .name + "=" + (.value // "")' "$d/manifest.yaml" | tr '\n' ' ')
+  assert_contains "portal knows the executor socket" "ASSISTANT_EXECUTOR_SOCKET=/var/run/k8s-access-executor/executor.sock" "$portal_env"
+  assert_contains "portal knows the internal gateway URL" "ASSISTANT_GATEWAY_URL=http://k8s-access-gateway:8080/k8s-access/c" "$portal_env"
+}
+
 suite "platform-chart"
 scenario_defaults
 scenario_bundled_postgresql
@@ -174,4 +194,5 @@ scenario_custom_base_path
 scenario_audit_retention
 scenario_oidc
 scenario_guards
+scenario_assistant_sidecar
 summary "platform-chart"
