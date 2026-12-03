@@ -10,9 +10,18 @@ import (
 	"github.com/xinnj/k8s-access/internal/store"
 )
 
-// assistantEnabled reports whether the assistant can run: settings exist and are
-// enabled, and the gateway URL and executor socket are configured.
-func (s *Server) assistantEnabled(ctx context.Context) (configured bool, err error) {
+// consoleAvailable reports whether commands can run at all: an executor socket and the
+// internal gateway URL. It does not read the database, so a console works with no LLM.
+func (s *Server) consoleAvailable(ctx context.Context) (bool, error) {
+	return s.cfg.AssistantGatewayURL != "" && s.cfg.AssistantExecutorSocket != "", nil
+}
+
+// aiEnabled reports whether chat can run: the console, plus an enabled provider setting.
+func (s *Server) aiEnabled(ctx context.Context) (bool, error) {
+	configured, err := s.consoleAvailable(ctx)
+	if err != nil || !configured {
+		return false, err
+	}
 	settings, err := s.db.GetLLMSettings(ctx)
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
@@ -20,25 +29,28 @@ func (s *Server) assistantEnabled(ctx context.Context) (configured bool, err err
 		}
 		return false, err
 	}
-	if !settings.Enabled {
-		return false, nil
-	}
-	if s.cfg.AssistantGatewayURL == "" || s.cfg.AssistantExecutorSocket == "" {
-		return false, nil
-	}
-	return true, nil
+	return settings.Enabled, nil
 }
 
-// requireAssistant wraps a handler with the enabled check.
+// requireAssistant wraps a handler with the AI-enabled check.
 func (s *Server) requireAssistant(next http.HandlerFunc) http.Handler {
 	return s.requireAuth(func(w http.ResponseWriter, r *http.Request) {
-		enabled, err := s.assistantEnabled(r.Context())
+		console, err := s.consoleAvailable(r.Context())
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "could not load assistant settings")
+			return
+		}
+		if !console {
+			writeError(w, http.StatusConflict, "the cluster console is not configured")
+			return
+		}
+		enabled, err := s.aiEnabled(r.Context())
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, "could not load assistant settings")
 			return
 		}
 		if !enabled {
-			writeError(w, http.StatusConflict, "assistant is not configured")
+			writeError(w, http.StatusConflict, "AI is disabled by an administrator")
 			return
 		}
 		next(w, r)
@@ -52,14 +64,21 @@ func (s *Server) handleAssistantStatus(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "could not load assistant settings")
 		return
 	}
-	enabled, err := s.assistantEnabled(r.Context())
+	console, err := s.consoleAvailable(r.Context())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "could not load assistant settings")
+		return
+	}
+	aiOn, err := s.aiEnabled(r.Context())
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "could not load assistant settings")
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"enabled":    enabled,
-		"configured": configured && settings.Enabled,
+		"enabled":           aiOn,
+		"configured":        configured && settings.Enabled,
+		"console_available": console,
+		"ai_enabled":        aiOn,
 	})
 }
 

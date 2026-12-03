@@ -158,6 +158,25 @@ func textTurn(text string) provider.Response {
 	return provider.Response{StopReason: "end_turn", Content: []provider.Block{{Type: "text", Text: text}}}
 }
 
+func TestCommandLimiterIsSeparateFromChat(t *testing.T) {
+	ts := newAPITestServer(t, func(cfg *Config) {})
+	if ts.server.commandLimiter == nil {
+		t.Fatal("commandLimiter is not configured")
+	}
+	key := "user-1"
+	for i := 0; i < assistantCommandsPerMinute; i++ {
+		if !ts.server.commandLimiter.Allow(key) {
+			t.Fatalf("command %d rejected before the limit", i+1)
+		}
+	}
+	if ts.server.commandLimiter.Allow(key) {
+		t.Fatalf("command %d must be rejected", assistantCommandsPerMinute+1)
+	}
+	if !ts.server.messageLimiter.Allow(key) {
+		t.Fatal("the chat limiter must be untouched by command traffic")
+	}
+}
+
 func TestRunRetriesUnauthorizedOnce(t *testing.T) {
 	ts, login, _, executorFake, conversationID := setupAssistantRun(t,
 		[]provider.Response{toolTurn("kubectl get pods"), textTurn("done")},

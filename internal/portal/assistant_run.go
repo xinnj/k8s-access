@@ -29,6 +29,10 @@ var runLimits = assistantLimits{
 // assistantMessagesPerMinute caps cost-bearing provider calls per user.
 const assistantMessagesPerMinute = 20
 
+// assistantCommandsPerMinute caps typed commands. These cost no provider tokens, so the
+// budget is wider than chat; it still bounds how fast one user can drive the executor.
+const assistantCommandsPerMinute = 60
+
 const (
 	assistantMaxOutputBytes   = 1 << 20
 	assistantHeartbeat        = 15 * time.Second
@@ -443,7 +447,16 @@ type runToolSink struct {
 	command        string
 	classification string
 	mode           string
+	initiator      string
 	started        time.Time
+}
+
+// who returns the initiator, defaulting to the model-driven path.
+func (sink *runToolSink) who() string {
+	if sink.initiator == "" {
+		return "assistant"
+	}
+	return sink.initiator
 }
 
 func (sink *runToolSink) Record(ctx context.Context, call provider.Block, parsed *assistant.ParsedCommand, mode string) (string, error) {
@@ -458,7 +471,7 @@ func (sink *runToolSink) Record(ctx context.Context, call provider.Block, parsed
 		Command:        sink.command,
 		Classification: sink.classification,
 		Mode:           mode,
-		Initiator:      "assistant",
+		Initiator:      sink.who(),
 		Status:         "running",
 	})
 	if err != nil {
@@ -526,7 +539,7 @@ func (sink *runToolSink) Finish(ctx context.Context, toolRunID string, result as
 		"exit_code":      exit,
 		"duration_ms":    time.Since(sink.started).Milliseconds(),
 		"output_bytes":   bytes,
-		"initiator":      "assistant",
+		"initiator":      sink.who(),
 	})
 	return nil
 }
@@ -632,6 +645,14 @@ type runConfirmer struct {
 	conversationID uuid.UUID
 	clusterName    string
 	emit           func(assistant.Event)
+	initiator      string
+}
+
+func (c *runConfirmer) who() string {
+	if c.initiator == "" {
+		return "assistant"
+	}
+	return c.initiator
 }
 
 func (c *runConfirmer) Confirm(ctx context.Context, req assistant.ConfirmRequest) (string, bool, error) {
@@ -641,7 +662,7 @@ func (c *runConfirmer) Confirm(ctx context.Context, req assistant.ConfirmRequest
 		Command:        req.Command,
 		Classification: "mutation",
 		Mode:           req.Mode,
-		Initiator:      "assistant",
+		Initiator:      c.who(),
 		Status:         "awaiting_confirmation",
 	})
 	if err != nil {
@@ -659,16 +680,21 @@ func (c *runConfirmer) Confirm(ctx context.Context, req assistant.ConfirmRequest
 	defer timer.Stop()
 	select {
 	case approved := <-channel:
-		status := "denied"
-		if approved {
-			status = "running"
+		if !approved {
+			// A denial is not a command that started: emit command_denied only, or the
+			// UI leaves a card spinning on a command that will never run.
+			_ = c.s.db.UpdateToolRun(ctx, run.ID, store.ToolRunUpdate{Status: "denied"})
+			c.emit(assistant.Event{
+				Type: "command_denied", ToolRunID: toolRunID, Command: req.Command, Reason: "denied",
+			})
+			return toolRunID, false, nil
 		}
-		_ = c.s.db.UpdateToolRun(ctx, run.ID, store.ToolRunUpdate{Status: status})
+		_ = c.s.db.UpdateToolRun(ctx, run.ID, store.ToolRunUpdate{Status: "running"})
 		c.emit(assistant.Event{
 			Type: "command_started", ToolRunID: toolRunID, Command: req.Command,
 			Kind: "mutation", Reason: "approved",
 		})
-		return toolRunID, approved, nil
+		return toolRunID, true, nil
 	case <-timer.C:
 		status := "denied"
 		_ = c.s.db.UpdateToolRun(ctx, run.ID, store.ToolRunUpdate{Status: status})

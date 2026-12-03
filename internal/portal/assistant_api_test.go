@@ -2,6 +2,7 @@ package portal
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"testing"
 
@@ -54,6 +55,80 @@ func enableAssistant(t *testing.T, ts *apiTestServer) {
 		APIKeyEnc: encrypted, MaxOutputTokens: 4096, TimeoutSeconds: 120, Enabled: true,
 	}); err != nil {
 		t.Fatalf("SaveLLMSettings: %v", err)
+	}
+}
+
+func TestConsoleAvailableWithoutLLMSettings(t *testing.T) {
+	ts := newAPITestServer(t, func(cfg *Config) {
+		cfg.AssistantGatewayURL = "http://gateway.test/k8s-access/c"
+		cfg.AssistantExecutorSocket = "/tmp/exec.sock"
+	})
+	if _, err := ts.db.GetLLMSettings(context.Background()); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("expected no settings row, got %v", err)
+	}
+	ok, err := ts.server.consoleAvailable(context.Background())
+	if err != nil {
+		t.Fatalf("consoleAvailable: %v", err)
+	}
+	if !ok {
+		t.Fatal("console should be available with the executor and gateway configured")
+	}
+	ai, err := ts.server.aiEnabled(context.Background())
+	if err != nil {
+		t.Fatalf("aiEnabled: %v", err)
+	}
+	if ai {
+		t.Fatal("AI must be off when no settings row exists")
+	}
+}
+
+func TestConsoleUnavailableWithoutGateway(t *testing.T) {
+	ts := newAPITestServer(t, func(cfg *Config) {
+		cfg.AssistantGatewayURL = ""
+		cfg.AssistantExecutorSocket = "/tmp/exec.sock"
+	})
+	enableAssistant(t, ts)
+	ok, err := ts.server.consoleAvailable(context.Background())
+	if err != nil {
+		t.Fatalf("consoleAvailable: %v", err)
+	}
+	if ok {
+		t.Fatal("console must be unavailable without the gateway URL")
+	}
+	ai, err := ts.server.aiEnabled(context.Background())
+	if err != nil {
+		t.Fatalf("aiEnabled: %v", err)
+	}
+	if ai {
+		t.Fatal("AI requires the console")
+	}
+}
+
+func TestStatusReportsConsoleAndAI(t *testing.T) {
+	ts := newAPITestServer(t, func(cfg *Config) {
+		cfg.AssistantGatewayURL = "http://gateway.test/k8s-access/c"
+		cfg.AssistantExecutorSocket = "/tmp/exec.sock"
+	})
+	loginAdmin(t, ts.testServer)
+	resp := ts.doJSON(t, http.MethodGet, "/api/v1/me/assistant/status", nil, "")
+	var body struct {
+		Enabled          bool `json:"enabled"`
+		Configured       bool `json:"configured"`
+		ConsoleAvailable bool `json:"console_available"`
+		AIEnabled        bool `json:"ai_enabled"`
+	}
+	decodeJSON(t, resp, &body)
+	if !body.ConsoleAvailable {
+		t.Fatal("console_available must be true")
+	}
+	if body.AIEnabled || body.Enabled {
+		t.Fatalf("ai_enabled and enabled must be false with no settings row: %+v", body)
+	}
+	enableAssistant(t, ts)
+	resp = ts.doJSON(t, http.MethodGet, "/api/v1/me/assistant/status", nil, "")
+	decodeJSON(t, resp, &body)
+	if !body.ConsoleAvailable || !body.AIEnabled || !body.Enabled {
+		t.Fatalf("after enabling: %+v", body)
 	}
 }
 
