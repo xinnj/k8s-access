@@ -163,6 +163,9 @@ the default-admin template, which every render evaluates.
 {{- if not .Values.encryptionKey.key -}}
 {{- fail "encryptionKey.key is required" -}}
 {{- end -}}
+{{- if ne (int .Values.portal.replicas) 1 -}}
+{{- fail "portal.replicas must be 1: assistant run state, rate limits and confirmations live in the portal process and are not shared between replicas" -}}
+{{- end -}}
 {{- if and (not .Values.defaultAdmin.existingSecret) (not .Values.defaultAdmin.email) -}}
 {{- fail "defaultAdmin.email is required when defaultAdmin.existingSecret is empty" -}}
 {{- end -}}

@@ -53,6 +53,37 @@ func TestSidecarExecutorStreamsOutput(t *testing.T) {
 	}
 }
 
+func TestSidecarExecutorRejectsStreamWithoutExitEvent(t *testing.T) {
+	// A sidecar that dies mid-stream closes the connection without an exit event. Reading
+	// that as exit 0 would report a killed or crashed command as a success.
+	dir, err := os.MkdirTemp("/tmp", "k8sexec")
+	if err != nil {
+		t.Fatalf("mkdir temp: %v", err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	socket := filepath.Join(dir, "exec.sock")
+	listener, err := net.Listen("unix", socket)
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	server := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprintln(w, `{"type":"stdout","data":"NAME READY"}`)
+		// no exit event: the stream ends after partial output
+	})}
+	go server.Serve(listener)
+	defer server.Close()
+
+	result, err := NewSidecarExecutor(socket).Execute(context.Background(), ExecRequest{
+		Argv: []string{"kubectl", "get", "pods"}, Kubeconfig: []byte("x"),
+	}, func(ExecEvent) {})
+	if err == nil {
+		t.Fatalf("Execute returned %+v, want an error for a missing exit event", result)
+	}
+	if result.ExitCode != -1 {
+		t.Fatalf("exit code = %d, want -1", result.ExitCode)
+	}
+}
+
 func TestSidecarExecutorReturnsStderrTail(t *testing.T) {
 	dir, err := os.MkdirTemp("/tmp", "k8sexec")
 	if err != nil {

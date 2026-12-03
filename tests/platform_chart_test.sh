@@ -186,6 +186,18 @@ scenario_assistant_sidecar() {
   assert_contains "portal knows the internal gateway URL" "ASSISTANT_GATEWAY_URL=http://k8s-access-gateway:8080/k8s-access/c" "$portal_env"
 }
 
+scenario_portal_single_replica_guard() {
+  case_start "the portal refuses more than one replica"
+  # Assistant run state (register, rate limit, confirmations) lives in process memory,
+  # so two portal pods would allow two runs per conversation and lose confirmations.
+  expect_fail "portal.replicas=2 fails" "portal.replicas must be 1" \
+    helm template "$RELEASE" "$CHART" -n "$NS" $(base_args) --set portal.replicas=2
+  d=$(new_tmp)
+  render >"$d/manifest.yaml"
+  assert_eq "the default stays at one replica" "1" \
+    "$(yq 'select(.kind=="Deployment" and .metadata.name=="k8s-access-portal") | .spec.replicas' "$d/manifest.yaml")"
+}
+
 suite "platform-chart"
 scenario_defaults
 scenario_bundled_postgresql
@@ -195,4 +207,5 @@ scenario_audit_retention
 scenario_oidc
 scenario_guards
 scenario_assistant_sidecar
+scenario_portal_single_replica_guard
 summary "platform-chart"

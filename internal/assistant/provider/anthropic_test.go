@@ -10,6 +10,34 @@ import (
 	"testing"
 )
 
+func TestAnthropicWithheldResultIsNotAnError(t *testing.T) {
+	// A withheld tool result is informational text, not a failure. Its IsError flag must
+	// not leak the fact that the real content existed or that the command failed.
+	var request map[string]any
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewDecoder(r.Body).Decode(&request)
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprint(w, `data: {"type":"message_delta","delta":{"stop_reason":"end_turn"}}`+"\n\n")
+		fmt.Fprint(w, `data: {"type":"message_stop"}`+"\n\n")
+	}))
+	defer server.Close()
+
+	provider := NewAnthropic(Config{BaseURL: server.URL, APIKey: "k", Model: "m"})
+	if _, err := provider.Stream(context.Background(), Request{
+		Messages: []Message{
+			{Role: "assistant", Content: []Block{{Type: "tool_call", ToolCallID: "t1", ToolName: "run_command", Input: json.RawMessage(`{"command":"kubectl get secret db"}`)}}},
+			{Role: "user", Content: []Block{{Type: "tool_result", ToolCallID: "t1", Text: "[output withheld: contains Secret data]", IsError: true}}},
+		},
+		MaxTokens: 16,
+	}, func(string) {}); err != nil {
+		t.Fatalf("Stream: %v", err)
+	}
+	raw, _ := json.Marshal(request["messages"])
+	if strings.Contains(string(raw), "is_error") {
+		t.Fatalf("withheld result serialized with is_error: %s", raw)
+	}
+}
+
 func TestAnthropicStreamTextAndToolCall(t *testing.T) {
 	var request map[string]any
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

@@ -10,6 +10,34 @@ import (
 	"testing"
 )
 
+func TestOpenAIWithheldResultHasNoErrorState(t *testing.T) {
+	var request map[string]any
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewDecoder(r.Body).Decode(&request)
+		fmt.Fprint(w, "data: {\"choices\":[{\"finish_reason\":\"stop\"}]}\n\n")
+		fmt.Fprint(w, "data: [DONE]\n\n")
+	}))
+	defer server.Close()
+
+	provider := NewOpenAI(Config{BaseURL: server.URL, APIKey: "k", Model: "m"})
+	if _, err := provider.Stream(context.Background(), Request{
+		Messages: []Message{
+			{Role: "assistant", Content: []Block{{Type: "tool_call", ToolCallID: "t1", ToolName: "run_command", Input: json.RawMessage(`{"command":"kubectl get secret db"}`)}}},
+			{Role: "user", Content: []Block{{Type: "tool_result", ToolCallID: "t1", Text: "[output withheld: contains Secret data]", IsError: true}}},
+		},
+		MaxTokens: 16,
+	}, func(string) {}); err != nil {
+		t.Fatalf("Stream: %v", err)
+	}
+	raw, _ := json.Marshal(request["messages"])
+	if strings.Contains(string(raw), `"is_error"`) || strings.Contains(string(raw), "c2VjcmV0") {
+		t.Fatalf("withheld result exposed state: %s", raw)
+	}
+	if !strings.Contains(string(raw), `"role":"tool"`) {
+		t.Fatalf("withheld result not a tool message: %s", raw)
+	}
+}
+
 func TestOpenAIStreamTextAndToolCalls(t *testing.T) {
 	var request map[string]any
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

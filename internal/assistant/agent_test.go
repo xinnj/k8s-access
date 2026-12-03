@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/xinnj/k8s-access/internal/assistant/provider"
 )
@@ -49,12 +50,21 @@ func (f *fakeProvider) Ping(context.Context) error { return nil }
 type fakeExecutor struct {
 	requests []ExecRequest
 	result   ExecResult
+	output   string
 }
 
 func (f *fakeExecutor) Execute(_ context.Context, req ExecRequest, onEvent func(ExecEvent)) (ExecResult, error) {
 	f.requests = append(f.requests, req)
 	if f.result.ExitCode == 0 && onEvent != nil {
 		onEvent(ExecEvent{Type: "stdout", Data: []byte("NAME READY")})
+	}
+	if onEvent != nil {
+		if f.output != "" {
+			onEvent(ExecEvent{Type: "stdout", Data: []byte(f.output)})
+		}
+		if f.result.StderrTail != "" {
+			onEvent(ExecEvent{Type: "stderr", Data: []byte(f.result.StderrTail)})
+		}
 	}
 	return f.result, nil
 }
@@ -183,6 +193,111 @@ func TestAgentRunsMultipleToolCallsSequentially(t *testing.T) {
 	}
 	if len(started) != 2 || started[0].Command != "kubectl get pods" || started[1].Command != "kubectl get nodes" {
 		t.Fatalf("started = %+v", started)
+	}
+}
+
+func TestAgentFollowFormsUseFollowTimeoutAndRejectAnalysis(t *testing.T) {
+	// Every pflag spelling of follow must be treated as follow: the long timeout applies,
+	// and analysis mode is rejected before the command ever runs.
+	providerFake := &fakeProvider{responses: []provider.Response{
+		{StopReason: "tool_use", Content: []provider.Block{
+			{Type: "tool_call", ToolCallID: "c1", ToolName: "run_command",
+				Input: json.RawMessage(`{"command":"kubectl logs deploy/api --follow=true","read_output":false}`)},
+			{Type: "tool_call", ToolCallID: "c2", ToolName: "run_command",
+				Input: json.RawMessage(`{"command":"kubectl get pods --watch-only","read_output":true}`)},
+		}},
+		{StopReason: "end_turn", Content: []provider.Block{{Type: "text", Text: "done"}}},
+	}}
+	executorFake := &fakeExecutor{result: ExecResult{ExitCode: 0}}
+	if _, err := RunAgent(context.Background(), AgentConfig{
+		Provider: providerFake, Executor: executorFake, Confirmer: &fakeConfirmer{approved: true},
+		Tools: &fakeSink{}, Emit: func(Event) {},
+		Messages: []provider.Message{{Role: "user", Content: []provider.Block{{Type: "text", Text: "watch"}}}},
+	}); err != nil {
+		t.Fatalf("RunAgent: %v", err)
+	}
+	if len(executorFake.requests) != 1 {
+		t.Fatalf("exec calls = %d, want 1 (the analysis follow must be rejected)", len(executorFake.requests))
+	}
+	if !executorFake.requests[0].Follow {
+		t.Fatal("follow command did not set ExecRequest.Follow")
+	}
+	if executorFake.requests[0].Timeout != 10*time.Minute {
+		t.Fatalf("follow timeout = %v, want 10m", executorFake.requests[0].Timeout)
+	}
+}
+
+func TestAgentWithholdsFailedSensitiveOutput(t *testing.T) {
+	// A Secret read can fail after the API server has already streamed the object (an
+	// RBAC webhook, a partial watch). The failure path must apply the same withholding
+	// rule as success: sensitive output never reaches the provider, whatever the exit.
+	for _, mode := range []string{"analysis", "display"} {
+		providerFake := &fakeProvider{responses: []provider.Response{
+			{StopReason: "tool_use", Content: []provider.Block{
+				{Type: "tool_call", ToolCallID: "c1", ToolName: "run_command",
+					Input: json.RawMessage(`{"command":"kubectl get secret db -o yaml","read_output":` + boolLiteral(mode == "analysis") + `}`)},
+			}},
+			{StopReason: "end_turn", Content: []provider.Block{{Type: "text", Text: "failed."}}},
+		}}
+		executorFake := &fakeExecutor{
+			result: ExecResult{ExitCode: 1, StderrTail: "Error from server: pASSWORD=hunter2 partial"},
+			output: "apiVersion: v1\ndata:\n  password: c2VjcmV0\nError from server",
+		}
+		if _, err := RunAgent(context.Background(), AgentConfig{
+			Provider: providerFake, Executor: executorFake, Confirmer: &fakeConfirmer{approved: true},
+			Tools: &fakeSink{}, Emit: func(Event) {},
+			Messages: []provider.Message{{Role: "user", Content: []provider.Block{{Type: "text", Text: "check"}}}},
+		}); err != nil {
+			t.Fatalf("RunAgent: %v", err)
+		}
+		second := providerFake.requests[1]
+		var toolResult provider.Block
+		for _, block := range second.Messages[len(second.Messages)-1].Content {
+			if block.Type == "tool_result" {
+				toolResult = block
+			}
+		}
+		if strings.Contains(toolResult.Text, "c2VjcmV0") || strings.Contains(toolResult.Text, "hunter2") {
+			t.Fatalf("%s mode leaked failed sensitive output: %q", mode, toolResult.Text)
+		}
+		if toolResult.Text == "" {
+			t.Fatalf("%s mode produced an empty tool result", mode)
+		}
+	}
+}
+
+func boolLiteral(value bool) string {
+	if value {
+		return "true"
+	}
+	return "false"
+}
+
+func TestAgentReportsWhichLimitStoppedACommand(t *testing.T) {
+	providerFake := &fakeProvider{responses: []provider.Response{
+		{StopReason: "tool_use", Content: []provider.Block{
+			{Type: "tool_call", ToolCallID: "c1", ToolName: "run_command",
+				Input: json.RawMessage(`{"command":"kubectl get pods","read_output":false}`)},
+		}},
+		{StopReason: "end_turn", Content: []provider.Block{{Type: "text", Text: "done"}}},
+	}}
+	executorFake := &fakeExecutor{result: ExecResult{ExitCode: -1, StderrTail: "idle timeout: no output for 5m0s"}}
+	var events []Event
+	if _, err := RunAgent(context.Background(), AgentConfig{
+		Provider: providerFake, Executor: executorFake, Confirmer: &fakeConfirmer{approved: true},
+		Tools: &fakeSink{}, Emit: func(e Event) { events = append(events, e) },
+		Messages: []provider.Message{{Role: "user", Content: []provider.Block{{Type: "text", Text: "check"}}}},
+	}); err != nil {
+		t.Fatalf("RunAgent: %v", err)
+	}
+	finished := false
+	for _, event := range events {
+		if event.Type == "command_finished" && strings.Contains(event.Reason, "idle") {
+			finished = true
+		}
+	}
+	if !finished {
+		t.Fatalf("command_finished did not say why it stopped: %+v", events)
 	}
 }
 

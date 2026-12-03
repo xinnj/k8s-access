@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func writeFakeTool(t *testing.T) string {
@@ -103,6 +104,72 @@ func TestServerPassesKubeconfigAndCleanEnvironment(t *testing.T) {
 	}
 	if strings.Contains(output, "evil.example") {
 		t.Fatalf("proxy inherited: %s", output)
+	}
+}
+
+func TestServerReportsIdleTimeoutReason(t *testing.T) {
+	// A command that produces no output is stopped by the idle timer, and the client must
+	// be told which limit stopped it. A SIGKILLed child also yields *exec.ExitError, so
+	// the reason must be derived from the context, not from the error type alone.
+	dir := t.TempDir()
+	script := filepath.Join(dir, "fake-kubectl")
+	body := "#!/bin/sh\nsleep 30\n"
+	if err := os.WriteFile(script, []byte(body), 0o755); err != nil {
+		t.Fatalf("write script: %v", err)
+	}
+	server := NewServer(Config{KubectlPath: script, HelmPath: script, MaxOutputBytes: 1024})
+	recorder := httptest.NewRecorder()
+	payload := `{"argv":["kubectl","get","pods"],"kubeconfig":"x","timeout_seconds":60,"idle_timeout_seconds":1}`
+	start := time.Now()
+	server.Handler().ServeHTTP(recorder, httptest.NewRequest(http.MethodPost, "/execute", strings.NewReader(payload)))
+	if elapsed := time.Since(start); elapsed > 10*time.Second {
+		t.Fatalf("idle stop took %v", elapsed)
+	}
+	lines := strings.Split(strings.TrimSpace(recorder.Body.String()), "\n")
+	last := lines[len(lines)-1]
+	if !strings.Contains(last, `"reason":"idle"`) {
+		t.Fatalf("last event = %q, want reason idle", last)
+	}
+}
+
+func TestServerReportsWallTimeoutReason(t *testing.T) {
+	dir := t.TempDir()
+	script := filepath.Join(dir, "fake-kubectl")
+	body := "#!/bin/sh\nwhile true; do printf 'tick\\n'; sleep 0.2; done\n"
+	if err := os.WriteFile(script, []byte(body), 0o755); err != nil {
+		t.Fatalf("write script: %v", err)
+	}
+	server := NewServer(Config{KubectlPath: script, HelmPath: script, MaxOutputBytes: 4096})
+	recorder := httptest.NewRecorder()
+	payload := `{"argv":["kubectl","get","pods"],"kubeconfig":"x","timeout_seconds":1,"idle_timeout_seconds":300}`
+	server.Handler().ServeHTTP(recorder, httptest.NewRequest(http.MethodPost, "/execute", strings.NewReader(payload)))
+	lines := strings.Split(strings.TrimSpace(recorder.Body.String()), "\n")
+	last := lines[len(lines)-1]
+	if !strings.Contains(last, `"reason":"timeout"`) {
+		t.Fatalf("last event = %q, want reason timeout", last)
+	}
+}
+
+func TestServerIdleTimerIgnoresDroppedOutput(t *testing.T) {
+	// Output beyond the byte cap is never sent to the client, so it must not keep the
+	// idle timer alive: a process that only produces dropped bytes is idle.
+	dir := t.TempDir()
+	script := filepath.Join(dir, "fake-kubectl")
+	body := "#!/bin/sh\nhead -c 4096 /dev/zero | tr '\\000' 'x'\nwhile true; do printf 'xxxxxxxxxxxxxxxx'; sleep 0.2; done\n"
+	if err := os.WriteFile(script, []byte(body), 0o755); err != nil {
+		t.Fatalf("write script: %v", err)
+	}
+	server := NewServer(Config{KubectlPath: script, HelmPath: script, MaxOutputBytes: 1024})
+	recorder := httptest.NewRecorder()
+	payload := `{"argv":["kubectl","get","pods"],"kubeconfig":"x","timeout_seconds":30,"idle_timeout_seconds":1}`
+	start := time.Now()
+	server.Handler().ServeHTTP(recorder, httptest.NewRequest(http.MethodPost, "/execute", strings.NewReader(payload)))
+	if elapsed := time.Since(start); elapsed > 10*time.Second {
+		t.Fatalf("dropped output kept the command alive for %v", elapsed)
+	}
+	lines := strings.Split(strings.TrimSpace(recorder.Body.String()), "\n")
+	if !strings.Contains(lines[len(lines)-1], `"reason":"idle"`) {
+		t.Fatalf("last event = %q, want reason idle", lines[len(lines)-1])
 	}
 }
 

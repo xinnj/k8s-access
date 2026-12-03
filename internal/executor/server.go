@@ -106,6 +106,30 @@ func (s *Server) handleExecute(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), timeout)
 	defer cancel()
 
+	// The cancel cause distinguishes an idle stop from the wall-clock limit. A SIGKILLed
+	// child surfaces as *exec.ExitError too, so the error type alone cannot tell them
+	// apart. The cause is read with context.Cause after Wait.
+	var (
+		causeMu     sync.Mutex
+		cancelCause error
+	)
+	setCause := func(cause error) {
+		causeMu.Lock()
+		if cancelCause == nil {
+			cancelCause = cause
+		}
+		causeMu.Unlock()
+	}
+	cancelWithCause := func(cause error) {
+		setCause(cause)
+		cancel()
+	}
+	observedCause := func() error {
+		causeMu.Lock()
+		defer causeMu.Unlock()
+		return cancelCause
+	}
+
 	command := exec.CommandContext(ctx, tool, args...)
 	command.Env = cleanEnv(kubeconfigPath)
 	command.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
@@ -144,12 +168,12 @@ func (s *Server) handleExecute(w http.ResponseWriter, r *http.Request) {
 		lastSeen = time.Now()
 		stop     = make(chan struct{})
 	)
-	emit := func(event executeEvent) {
+	emit := func(event executeEvent) bool {
 		writeMu.Lock()
 		defer writeMu.Unlock()
 		if event.Type == "stdout" || event.Type == "stderr" {
 			if written >= s.cfg.MaxOutputBytes {
-				return
+				return false
 			}
 			if int64(len(event.Data)) > s.cfg.MaxOutputBytes-written {
 				event.Data = event.Data[:s.cfg.MaxOutputBytes-written]
@@ -158,20 +182,27 @@ func (s *Server) handleExecute(w http.ResponseWriter, r *http.Request) {
 		}
 		payload, err := json.Marshal(event)
 		if err != nil {
-			return
+			return false
 		}
 		_, _ = w.Write(append(payload, '\n'))
 		if flusher != nil {
 			flusher.Flush()
 		}
+		return true
 	}
 
-	go watchIdle(idle, &idleMu, &lastSeen, stop, cancel)
+	// idleCause marks the stop as an idle timeout; the wall timeout is the context's own
+	// DeadlineExceeded, and a client disconnect is the request context ending.
+	var errIdle = errors.New("idle")
+	go watchIdle(idle, &idleMu, &lastSeen, stop, func() { cancelWithCause(errIdle) })
 
 	var readers sync.WaitGroup
 	readers.Add(2)
-	go streamPipe(stdout, "stdout", emit, func() { idleMu.Lock(); lastSeen = time.Now(); idleMu.Unlock() }, &readers)
-	go streamPipe(stderr, "stderr", emit, func() { idleMu.Lock(); lastSeen = time.Now(); idleMu.Unlock() }, &readers)
+	touch := func() { idleMu.Lock(); lastSeen = time.Now(); idleMu.Unlock() }
+	// Only bytes that were actually forwarded count as activity; dropped output must not
+	// keep a silent command alive.
+	go streamPipe(stdout, "stdout", emit, touch, &readers)
+	go streamPipe(stderr, "stderr", emit, touch, &readers)
 	readers.Wait()
 	close(stop)
 
@@ -180,15 +211,19 @@ func (s *Server) handleExecute(w http.ResponseWriter, r *http.Request) {
 	reason := ""
 	if waitErr != nil {
 		var exitErr *exec.ExitError
+		cause := observedCause()
 		switch {
-		case errors.As(waitErr, &exitErr):
-			exitCode = exitErr.ExitCode()
-		case ctx.Err() == context.DeadlineExceeded:
+		case cause == errIdle:
+			exitCode = -1
+			reason = "idle"
+		case errors.Is(ctx.Err(), context.DeadlineExceeded):
 			exitCode = -1
 			reason = "timeout"
 		case r.Context().Err() != nil:
 			exitCode = -1
 			reason = "cancelled"
+		case errors.As(waitErr, &exitErr):
+			exitCode = exitErr.ExitCode()
 		default:
 			exitCode = -1
 			reason = "failed"
@@ -218,14 +253,15 @@ func (s *Server) validate(request executeRequest) (string, []string, error) {
 	return tool, request.Argv[1:], nil
 }
 
-func streamPipe(reader io.Reader, kind string, emit func(executeEvent), touch func(), wg *sync.WaitGroup) {
+func streamPipe(reader io.Reader, kind string, emit func(executeEvent) bool, touch func(), wg *sync.WaitGroup) {
 	defer wg.Done()
 	buffer := make([]byte, 32*1024)
 	for {
 		n, err := reader.Read(buffer)
 		if n > 0 {
-			touch()
-			emit(executeEvent{Type: kind, Data: string(buffer[:n])})
+			if emit(executeEvent{Type: kind, Data: string(buffer[:n])}) {
+				touch()
+			}
 		}
 		if err != nil {
 			return

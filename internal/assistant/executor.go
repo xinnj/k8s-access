@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -105,6 +106,7 @@ func (e *SidecarExecutor) Execute(ctx context.Context, req ExecRequest, onEvent 
 
 	var result ExecResult
 	var stderr strings.Builder
+	sawExit := false
 	scanner := bufio.NewScanner(resp.Body)
 	scanner.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
 	for scanner.Scan() {
@@ -130,6 +132,7 @@ func (e *SidecarExecutor) Execute(ctx context.Context, req ExecRequest, onEvent 
 				onEvent(ExecEvent{Type: event.Type, Data: []byte(event.Data)})
 			}
 		case "exit":
+			sawExit = true
 			result.ExitCode = event.ExitCode
 			if onEvent != nil {
 				onEvent(ExecEvent{Type: "exit", ExitCode: event.ExitCode})
@@ -138,6 +141,12 @@ func (e *SidecarExecutor) Execute(ctx context.Context, req ExecRequest, onEvent 
 	}
 	if err := scanner.Err(); err != nil {
 		return ExecResult{}, fmt.Errorf("read executor stream: %w", err)
+	}
+	if !sawExit {
+		// The sidecar closed the stream without reporting an exit: the command was
+		// killed, crashed, or the connection broke. It did not succeed.
+		return ExecResult{ExitCode: -1, StderrTail: stderr.String()},
+			errors.New("executor stream ended without an exit event")
 	}
 	result.StderrTail = stderr.String()
 	return result, nil

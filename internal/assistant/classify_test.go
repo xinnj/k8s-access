@@ -101,6 +101,81 @@ func TestParseCommandQuotedValues(t *testing.T) {
 	}
 }
 
+func TestParseCommandSensitiveResourceSpellings(t *testing.T) {
+	for _, command := range []string{
+		"kubectl get secrets.v1. db -o yaml",
+		"kubectl get sec db -o yaml",
+		"kubectl get --sort-by=.metadata.name secret db -o yaml",
+		"kubectl get --template=x secret db",
+	} {
+		parsed, err := ParseCommand(command)
+		if err != nil {
+			t.Fatalf("ParseCommand(%q): %v", command, err)
+		}
+		if !parsed.Verdict.Sensitive {
+			t.Fatalf("%q verdict = %+v, want sensitive", command, parsed.Verdict)
+		}
+	}
+}
+
+func TestParseCommandRejectsHelmTemplateMutations(t *testing.T) {
+	for _, command := range []string{
+		"helm template demo ./chart --post-renderer=/usr/local/bin/kubectl",
+		"helm template demo ./chart --post-renderer-args=--dry-run",
+		"helm template demo ./chart --server-side",
+		"helm template demo ./chart --server-side=false --force-conflicts",
+		"helm template demo ./chart --dry-run=server",
+		"helm template demo ./chart --output-dir=/tmp/out",
+	} {
+		parsed, err := ParseCommand(command)
+		if err == nil {
+			t.Fatalf("%q accepted as %+v, want rejection", command, parsed.Verdict)
+		}
+		if !errors.Is(err, ErrRejectedFlag) {
+			t.Fatalf("%q error = %v, want ErrRejectedFlag", command, err)
+		}
+	}
+}
+
+func TestParseCommandHelmShowValuesIsSensitive(t *testing.T) {
+	for _, command := range []string{"helm show values web", "helm show all web"} {
+		parsed, err := ParseCommand(command)
+		if err != nil {
+			t.Fatalf("ParseCommand(%q): %v", command, err)
+		}
+		if !parsed.Verdict.Sensitive {
+			t.Fatalf("%q verdict = %+v, want sensitive", command, parsed.Verdict)
+		}
+	}
+}
+
+func TestParseCommandDetectsFollowForms(t *testing.T) {
+	for _, command := range []string{
+		"kubectl logs deploy/api -f",
+		"kubectl logs deploy/api --follow",
+		"kubectl logs deploy/api --follow=true",
+		"kubectl get pods -w",
+		"kubectl get pods --watch",
+		"kubectl get pods --watch-only",
+		"kubectl logs deploy/api -fc",
+	} {
+		parsed, err := ParseCommand(command)
+		if err != nil {
+			t.Fatalf("ParseCommand(%q): %v", command, err)
+		}
+		if !parsed.Follow {
+			t.Fatalf("%q parsed.Follow = false, want true", command)
+		}
+	}
+	parsed, err := ParseCommand("kubectl logs deploy/api --since=5m")
+	if err != nil {
+		t.Fatalf("ParseCommand: %v", err)
+	}
+	if parsed.Follow {
+		t.Fatal("ordinary logs read reported as follow")
+	}
+}
+
 func TestParseCommandSensitiveRawReads(t *testing.T) {
 	for _, command := range []string{
 		"kubectl get --raw /api/v1/namespaces/default/secrets/db-creds",

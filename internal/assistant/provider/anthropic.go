@@ -128,7 +128,9 @@ func (a *Anthropic) request(req Request, stream bool) anthropicRequest {
 			case "tool_result":
 				blocks = append(blocks, anthropicBlock{
 					Type: "tool_result", ToolUseID: block.ToolCallID,
-					Content: block.Text, IsError: block.IsError,
+					Content: block.Text,
+					// A withheld result carries no content and must not look failed.
+					IsError: block.IsError && !isWithheld(block.Text),
 				})
 			}
 		}

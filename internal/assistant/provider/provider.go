@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"strings"
 	"time"
 )
 
@@ -71,6 +72,14 @@ func (c Config) timeout() time.Duration {
 
 func newHTTPClient(cfg Config) *http.Client {
 	return &http.Client{Timeout: cfg.timeout()}
+}
+
+// withheldPrefix marks tool results whose content was withheld by policy. They are
+// informational text, never errors, so adapters flatten IsError on them.
+const withheldPrefix = "[output withheld"
+
+func isWithheld(text string) bool {
+	return strings.HasPrefix(text, withheldPrefix)
 }
 
 func truncateBody(body []byte) string {

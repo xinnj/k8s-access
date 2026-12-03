@@ -198,7 +198,7 @@ func runOneCommand(ctx context.Context, cfg AgentConfig, call provider.Block, em
 		confirmedRunID = toolRunID
 	}
 
-	if input.ReadOutput && strings.Contains(input.Command, "--follow") || input.ReadOutput && hasFollowFlag(parsed.Args) {
+	if input.ReadOutput && parsed.Follow {
 		return toolResult(call.ToolCallID, "rejected: follow mode is display-only and cannot be analyzed", true)
 	}
 
@@ -216,7 +216,7 @@ func runOneCommand(ctx context.Context, cfg AgentConfig, call provider.Block, em
 
 	emit(Event{Type: "command_started", ToolRunID: toolRunID, Command: input.Command, Kind: parsed.Verdict.Reason})
 	capture := NewCapture(1 << 20)
-	follow := hasFollowFlag(parsed.Args)
+	follow := parsed.Follow
 	timeout := cfg.Timeout
 	if follow {
 		timeout = cfg.FollowTimeout
@@ -243,11 +243,24 @@ func runOneCommand(ctx context.Context, cfg AgentConfig, call provider.Block, em
 	}
 
 	output := capture.Output()
-	emit(Event{Type: "command_finished", ToolRunID: toolRunID, Command: input.Command, ExitCode: result.ExitCode})
+	finishReason := ""
+	if result.ExitCode != 0 && result.StderrTail != "" && strings.HasPrefix(result.StderrTail, "idle timeout") {
+		finishReason = "idle"
+	}
+	emit(Event{Type: "command_finished", ToolRunID: toolRunID, Command: input.Command, ExitCode: result.ExitCode, Reason: finishReason})
 	if cfg.Tools != nil {
 		_ = cfg.Tools.Finish(ctx, toolRunID, result, output, ctx.Err() != nil)
 	}
 	if result.ExitCode != 0 {
+		// The failure branch follows the same consent rule as success: sensitive output
+		// never reaches the provider, and display mode sees metadata only. A failed
+		// command can still have streamed Secret data before it failed.
+		if parsed.Verdict.Sensitive {
+			return toolResult(call.ToolCallID, fmt.Sprintf("exit code %d; %s", result.ExitCode, WithheldMarker), true)
+		}
+		if mode != "analysis" {
+			return toolResult(call.ToolCallID, fmt.Sprintf("exit code %d; output displayed to user", result.ExitCode), true)
+		}
 		tail := result.StderrTail
 		if tail == "" {
 			tail = output
@@ -264,13 +277,4 @@ func runOneCommand(ctx context.Context, cfg AgentConfig, call provider.Block, em
 
 func toolResult(toolCallID, text string, isError bool) provider.Block {
 	return provider.Block{Type: "tool_result", ToolCallID: toolCallID, Text: text, IsError: isError}
-}
-
-func hasFollowFlag(args []string) bool {
-	for _, arg := range args {
-		if arg == "-f" || arg == "--follow" || arg == "-w" || arg == "--watch" {
-			return true
-		}
-	}
-	return false
 }

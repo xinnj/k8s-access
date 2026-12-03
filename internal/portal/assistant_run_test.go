@@ -192,8 +192,9 @@ func TestRunRetriesUnauthorizedOnce(t *testing.T) {
 }
 
 func TestRunRetriesUnauthorizedOnStderrMidCommand(t *testing.T) {
-	// A real kubectl prints the 401 to stderr and keeps going; the resolved command
-	// result is the second attempt, so the retry must be triggered by the stream.
+	// A mid-command 401 that ends in success is application output (for example the
+	// text of `kubectl logs`). It must not re-run the command; only a failed command's
+	// stderr tail is eligible for the single retry.
 	ts, login, _, executorFake, conversationID := setupAssistantRun(t,
 		[]provider.Response{toolTurn("kubectl get pods"), textTurn("done")},
 		[]assistant.ExecResult{{ExitCode: 0}, {ExitCode: 0}})
@@ -204,8 +205,62 @@ func TestRunRetriesUnauthorizedOnStderrMidCommand(t *testing.T) {
 		t.Fatalf("status = %d", resp.StatusCode)
 	}
 	_ = readBody(t, resp)
+	if executorFake.count() != 1 {
+		t.Fatalf("executor calls = %d, want 1 (successful output must not trigger a retry)", executorFake.count())
+	}
+}
+
+func TestRunDoesNotRetryWhenLogOutputMentionsUnauthorized(t *testing.T) {
+	// kubectl logs prints application output. A log line that happens to contain an
+	// authentication error must never cause the command to run a second time.
+	ts, login, _, executorFake, conversationID := setupAssistantRun(t,
+		[]provider.Response{toolTurn("kubectl logs deploy/api"), textTurn("done")},
+		[]assistant.ExecResult{{ExitCode: 0}})
+	executorFake.stderrPerCall = []string{"Error from server (Unauthorized): the token was rotated upstream"}
+
+	resp := startAssistantRun(t, ts, login, conversationID, "show logs")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d", resp.StatusCode)
+	}
+	_ = readBody(t, resp)
+	if executorFake.count() != 1 {
+		t.Fatalf("executor calls = %d, want 1; log text must not trigger a retry", executorFake.count())
+	}
+}
+
+func TestRunRetriesGatewayPlaintextUnauthorized(t *testing.T) {
+	// The gateway itself rejects an expired token with "invalid or expired token", which
+	// never passes through the API server. It must still be retried once.
+	ts, login, _, executorFake, conversationID := setupAssistantRun(t,
+		[]provider.Response{toolTurn("kubectl get pods"), textTurn("done")},
+		[]assistant.ExecResult{{ExitCode: 1, StderrTail: "invalid or expired token"}, {ExitCode: 0}})
+
+	resp := startAssistantRun(t, ts, login, conversationID, "show pods")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d", resp.StatusCode)
+	}
+	_ = readBody(t, resp)
 	if executorFake.count() != 2 {
-		t.Fatalf("executor calls = %d, want a retry after the mid-command 401", executorFake.count())
+		t.Fatalf("executor calls = %d, want a retry after the gateway 401", executorFake.count())
+	}
+}
+
+func TestRunStopsAfterSecondUnauthorized(t *testing.T) {
+	// A retry that fails with the same 401 ends the command; it must not loop.
+	ts, login, _, executorFake, conversationID := setupAssistantRun(t,
+		[]provider.Response{toolTurn("kubectl get pods"), textTurn("failed")},
+		[]assistant.ExecResult{
+			{ExitCode: 1, StderrTail: "invalid or expired token"},
+			{ExitCode: 1, StderrTail: "invalid or expired token"},
+		})
+
+	resp := startAssistantRun(t, ts, login, conversationID, "show pods")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d", resp.StatusCode)
+	}
+	_ = readBody(t, resp)
+	if executorFake.count() != 2 {
+		t.Fatalf("executor calls = %d, want exactly 2", executorFake.count())
 	}
 }
 

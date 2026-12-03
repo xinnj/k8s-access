@@ -32,6 +32,9 @@ type ParsedCommand struct {
 	Tool    string
 	Args    []string
 	Verdict Verdict
+	// Follow is true when the command streams (logs -f, get -w). Follow commands are
+	// display-only and use the long timeout, so detection must accept every pflag form.
+	Follow bool
 }
 
 // forbiddenFlags may not appear anywhere in the argv: they would let the command act as
@@ -51,6 +54,15 @@ var kubectlReadOnly = map[string]bool{
 var helmReadOnly = map[string]bool{
 	"list": true, "status": true, "history": true, "show": true, "version": true,
 	"template": true, "lint": true, "search": true, "dependency": true,
+}
+
+// helmTemplateForbiddenFlags would let a read-only-classified template change the
+// cluster or run another binary: server-side apply writes, --post-renderer executes
+// an arbitrary path, and --output-dir writes files. Helm defaults --server-side to
+// true, so it is rejected whenever it appears.
+var helmTemplateForbiddenFlags = []string{
+	"--post-renderer", "--post-renderer-args", "--server-side", "--force-conflicts",
+	"--force-replace", "--output-dir",
 }
 
 // rejectedCommands are refused outright. exec/attach/edit/cp/port-forward need a
@@ -105,7 +117,35 @@ func ParseCommand(command string) (*ParsedCommand, error) {
 			return nil, err
 		}
 	}
-	return &ParsedCommand{Tool: tool, Args: args, Verdict: verdict}, nil
+	return &ParsedCommand{Tool: tool, Args: args, Verdict: verdict, Follow: detectFollow(args)}, nil
+}
+
+// detectFollow recognizes -f/--follow (logs) and -w/--watch/--watch-only (get) in the
+// forms pflag accepts: a bare flag, --flag=value, and combined shorthands such as -fc.
+func detectFollow(args []string) bool {
+	for _, arg := range args {
+		if arg == "--" {
+			return false
+		}
+		if strings.HasPrefix(arg, "--") {
+			name := arg[2:]
+			if index := strings.Index(name, "="); index >= 0 {
+				name = name[:index]
+			}
+			if name == "follow" || name == "watch" || name == "watch-only" {
+				return true
+			}
+			continue
+		}
+		if strings.HasPrefix(arg, "-") && len(arg) > 1 {
+			for _, char := range arg[1:] {
+				if char == 'f' || char == 'w' {
+					return true
+				}
+			}
+		}
+	}
+	return false
 }
 
 // containsShellSyntax reports whether the raw string uses metacharacters. Quote-aware
@@ -169,11 +209,32 @@ func kubectlVerdict(verb string, rest []string) Verdict {
 }
 
 func helmVerdict(verb string, rest []string) (Verdict, error) {
+	if verb == "template" {
+		for _, arg := range rest {
+			for _, flag := range helmTemplateForbiddenFlags {
+				if arg == flag || strings.HasPrefix(arg, flag+"=") {
+					return Verdict{}, fmt.Errorf("%w: %q", ErrRejectedFlag, arg)
+				}
+			}
+			// --dry-run=server validates against the cluster; only client-side is local.
+			if arg == "--dry-run=server" || arg == "--dry-run server" {
+				return Verdict{}, fmt.Errorf("%w: %q", ErrRejectedFlag, arg)
+			}
+		}
+	}
 	if verb == "get" {
 		if len(rest) > 0 && rest[0] == "values" {
 			return Verdict{Kind: KindReadOnly, Sensitive: true, Reason: "reads Helm values"}, nil
 		}
 		return Verdict{}, fmt.Errorf("%w: helm get %s", ErrRejectedCommand, strings.Join(rest, " "))
+	}
+	if verb == "show" {
+		// helm show values/all prints chart values, which may hold credentials.
+		for _, arg := range rest {
+			if arg == "values" || arg == "all" {
+				return Verdict{Kind: KindReadOnly, Sensitive: true, Reason: "reads Helm values"}, nil
+			}
+		}
 	}
 	if !helmReadOnly[verb] {
 		return Verdict{Kind: KindMutation, Reason: "unknown verb"}, nil
@@ -198,26 +259,24 @@ func rawPathMayReadSecrets(rest []string) bool {
 	return false
 }
 
-// resourceIsSecret reports whether the first non-flag token names Secrets.
+// resourceIsSecret reports whether the first non-flag token names Secrets. kubectl
+// accepts the fully qualified form (secrets.v1.) and the short name "sec", and several
+// flags take a separate value, so the flags are parsed with a table rather than guessed.
 func resourceIsSecret(rest []string) bool {
-	skipNext := false
-	for _, arg := range rest {
-		if skipNext {
-			skipNext = false
-			continue
-		}
+	for i := 0; i < len(rest); i++ {
+		arg := rest[i]
 		if strings.HasPrefix(arg, "-") {
 			if !strings.Contains(arg, "=") && flagTakesValue(arg) {
-				skipNext = true
+				i++
 			}
 			continue
 		}
 		resource := arg
-		if i := strings.Index(resource, "/"); i > 0 {
-			resource = resource[:i]
+		if index := strings.Index(resource, "/"); index > 0 {
+			resource = resource[:index]
 		}
 		for _, part := range strings.Split(resource, ",") {
-			if part == "secret" || part == "secrets" {
+			if isSecretResource(part) {
 				return true
 			}
 		}
@@ -226,10 +285,32 @@ func resourceIsSecret(rest []string) bool {
 	return false
 }
 
+// isSecretResource matches the spellings kubectl resolves to the Secret kind.
+func isSecretResource(name string) bool {
+	base := name
+	for {
+		trimmed := strings.TrimRight(base, ".")
+		if index := strings.LastIndex(trimmed, "."); index >= 0 {
+			base = trimmed[:index]
+			continue
+		}
+		base = trimmed
+		break
+	}
+	switch base {
+	case "secret", "secrets", "sec":
+		return true
+	}
+	return false
+}
+
 func flagTakesValue(flag string) bool {
 	switch flag {
 	case "-n", "--namespace", "-l", "--selector", "-o", "--output", "-c", "--container",
-		"--since", "--tail", "--field-selector", "--context", "--kubeconfig":
+		"--since", "--tail", "--field-selector", "--context", "--kubeconfig",
+		"--sort-by", "--template", "--subresource", "--chunk-size", "--wait-for",
+		"--for", "--timeout", "--grace-period", "--limit-bytes", "--pod-running-timeout",
+		"--max-log-requests", "--revision", "--version":
 		return true
 	}
 	return false

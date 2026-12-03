@@ -84,6 +84,9 @@ assistant:
       memory: 512Mi
 
 portal:
+  # Must stay 1. Assistant run state (the active run registry, the message rate limiter
+  # and pending confirmations) lives in the portal process and is not shared between
+  # replicas. The chart refuses to render with any other value.
   replicas: 1
   resources:
     requests:

@@ -574,9 +574,8 @@ func (c *chatExecutor) kubeconfig(ctx context.Context) ([]byte, error) {
 }
 
 // Execute runs one command, retrying once after an authentication failure. Output from
-// the failed attempt is suppressed so the card shows one clean execution. A retry stops
-// at the first 401 even when the command would have exited non-zero anyway: a token
-// cannot become valid by retrying, so the second attempt is the real result.
+// the failed attempt is suppressed so the card shows one clean execution. A retry
+// happens once: the second result is final, so a persistent 401 cannot loop.
 func (c *chatExecutor) Execute(ctx context.Context, req assistant.ExecRequest, onEvent func(assistant.ExecEvent)) (assistant.ExecResult, error) {
 	kubeconfig, err := c.kubeconfig(ctx)
 	if err != nil {
@@ -584,21 +583,16 @@ func (c *chatExecutor) Execute(ctx context.Context, req assistant.ExecRequest, o
 	}
 	req.Kubeconfig = kubeconfig
 	var attemptEvents []assistant.ExecEvent
-	unauthorized := false
 	result, err := c.base.Execute(ctx, req, func(event assistant.ExecEvent) {
-		if event.Type == "stderr" && isUnauthorized(string(event.Data)) {
-			unauthorized = true
-		}
 		attemptEvents = append(attemptEvents, event)
 	})
 	if err != nil {
 		replay(onEvent, attemptEvents)
 		return result, err
 	}
-	// Retry when the stream showed a rejected token, or when the command failed and its
-	// stderr tail names an authentication error. A successful command that merely logs
-	// the words is not retried unless the stream event itself matched.
-	if !unauthorized && (result.ExitCode == 0 || !isUnauthorized(result.StderrTail)) {
+	// Only a failed command is eligible. Streamed output is application data (it can be
+	// kubectl logs), so it is never inspected for authentication text.
+	if result.ExitCode == 0 || !isUnauthorized(result.StderrTail) {
 		replay(onEvent, attemptEvents)
 		return result, nil
 	}
@@ -620,11 +614,15 @@ func replay(onEvent func(assistant.ExecEvent), events []assistant.ExecEvent) {
 	}
 }
 
-// isUnauthorized matches the API server's authentication error only. An application log
-// line that happens to contain the word must not trigger a second execution.
+// isUnauthorized matches the two places a rejected chat token is reported: the API
+// server (an "Error from server (Unauthorized)" line) and the gateway, which answers
+// before the API server is reached with a bare "invalid or expired token". Application
+// log lines are never matched: only a failed command's stderr tail is checked.
 func isUnauthorized(stderr string) bool {
-	return strings.Contains(stderr, "(Unauthorized)") &&
-		strings.Contains(stderr, "Error from server")
+	if strings.Contains(stderr, "(Unauthorized)") && strings.Contains(stderr, "Error from server") {
+		return true
+	}
+	return strings.Contains(stderr, "invalid or expired token")
 }
 
 // runConfirmer waits for the user's click on a mutation.
