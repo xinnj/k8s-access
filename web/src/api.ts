@@ -238,3 +238,106 @@ export function downloadText(filename: string, text: string): void {
 export async function copyText(text: string): Promise<void> {
   await navigator.clipboard.writeText(text);
 }
+
+// ---- Cluster console --------------------------------------------------------------
+
+export interface ConsoleStatus {
+  enabled: boolean;
+  configured: boolean;
+  console_available: boolean;
+  ai_enabled: boolean;
+}
+
+export interface ConsoleCluster {
+  id: string;
+  name: string;
+  description: string;
+}
+
+export interface ConsoleConversation {
+  id: string;
+  cluster_id: string;
+  cluster_name: string;
+  title: string;
+  status: 'active' | 'archived';
+  last_activity_at: string;
+}
+
+// The portal serializes store.ToolRun and store.AssistantMessage directly, and those
+// structs carry no json tags, so the wire keys are the Go field names. Do not "fix" these
+// to snake_case without changing the Go side.
+export interface ToolRunDTO {
+  ID: string;
+  Command: string;
+  Classification: 'read_only' | 'mutation';
+  Mode: 'display' | 'analysis' | 'follow';
+  Initiator: 'assistant' | 'user';
+  Status: string;
+  Sensitive: boolean;
+  ExitCode?: number | null;
+  Output: string;
+  OutputBytes: number;
+  OutputLines: number;
+}
+
+export interface ConsoleMessage {
+  ID: string;
+  Role: string;
+  Content: unknown;
+  Seq: number;
+  CreatedAt: string;
+}
+
+/** Mirrors the server rule: the first whitespace-separated token is kubectl or helm.
+ * The implementation lives in console/rules.ts so unit tests can import it in Node. */
+export { isTypedCommand } from './console/rules';
+
+export async function fetchConsoleStatus(): Promise<ConsoleStatus> {
+  return api<ConsoleStatus>('/api/v1/me/assistant/status');
+}
+
+export async function fetchConsoleClusters(): Promise<{ clusters: ConsoleCluster[] }> {
+  return api<{ clusters: ConsoleCluster[] }>('/api/v1/me/assistant/clusters');
+}
+
+export async function fetchConversations(
+  clusterId?: string,
+): Promise<{ conversations: ConsoleConversation[] }> {
+  const suffix = clusterId ? `?cluster_id=${encodeURIComponent(clusterId)}` : '';
+  return api<{ conversations: ConsoleConversation[] }>(
+    `/api/v1/me/assistant/conversations${suffix}`,
+  );
+}
+
+export async function fetchConversation(id: string): Promise<{
+  conversation: ConsoleConversation;
+  messages: ConsoleMessage[];
+  tool_runs: ToolRunDTO[];
+}> {
+  return api(`/api/v1/me/assistant/conversations/${id}`);
+}
+
+export async function createConversation(
+  clusterId: string,
+  title?: string,
+): Promise<{ conversation: ConsoleConversation }> {
+  return api('/api/v1/me/assistant/conversations', {
+    method: 'POST',
+    body: JSON.stringify({ cluster_id: clusterId, title: title ?? '' }),
+  });
+}
+
+export async function patchConversation(
+  id: string,
+  patch: { title?: string; status?: string },
+): Promise<{ conversation: ConsoleConversation }> {
+  return api(`/api/v1/me/assistant/conversations/${id}`, {
+    method: 'PATCH',
+    body: JSON.stringify(patch),
+  });
+}
+
+export async function deleteConversation(id: string): Promise<void> {
+  await api<void>(`/api/v1/me/assistant/conversations/${id}`, { method: 'DELETE' });
+}
+

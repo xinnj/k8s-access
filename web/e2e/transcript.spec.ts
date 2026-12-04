@@ -1,0 +1,130 @@
+import { expect, test, type Page } from '@playwright/test';
+
+const me = {
+  user: {
+    id: 'u1',
+    email: 'alex@example.com',
+    display_name: 'Alex Morgan',
+    enabled: true,
+    is_admin: false,
+    must_change_password: false,
+    sso_linked: false,
+  },
+  groups: ['platform'],
+  auth_method: 'local',
+};
+
+const clusters = { clusters: [{ id: 'c1', name: 'prod', description: 'Production' }] };
+const conversation = {
+  id: 'conv1',
+  cluster_id: 'c1',
+  cluster_name: 'prod',
+  title: 'existing chat',
+  status: 'active',
+  last_activity_at: '2026-12-04T10:00:00Z',
+};
+
+// The portal serializes store.ToolRun directly, so keys are Go field names.
+const toolRun = {
+  ID: 'run1',
+  Command: 'kubectl get pods',
+  Classification: 'read_only',
+  Mode: 'display',
+  Initiator: 'assistant',
+  Status: 'finished',
+  ExitCode: 0,
+  Output: 'NAME READY\napi 1/1',
+  OutputBytes: 20,
+  OutputLines: 2,
+  Sensitive: false,
+};
+
+const sensitiveRun = { ...toolRun, ID: 'run2', Command: 'kubectl get secret db', Sensitive: true };
+
+const detail = {
+  conversation,
+  messages: [
+    { ID: 'm1', Role: 'user', Seq: 1, CreatedAt: '2026-12-04T10:00:00Z', Content: [{ type: 'text', Text: 'show pods' }] },
+    { ID: 'm2', Role: 'assistant', Seq: 2, CreatedAt: '2026-12-04T10:00:01Z', Content: [{ type: 'text', Text: 'Here they are.' }] },
+  ],
+  tool_runs: [toolRun],
+};
+
+type Fixtures = Record<string, unknown>;
+
+async function signedIn(page: Page, fixtures: Fixtures = {}) {
+  await page.route('**/k8s-access/api/v1/me', (route) =>
+    route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(me) }),
+  );
+  await page.route('**/k8s-access/api/v1/me/access', (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ clusters: [], orphaned_clusters: [] }),
+    }),
+  );
+  const all: Fixtures = {
+    '/api/v1/me/assistant/status': { enabled: true, configured: true, console_available: true, ai_enabled: true },
+    '/api/v1/me/assistant/clusters': clusters,
+    // Longest path first: Playwright routes are last-registered-wins, and the list path
+    // is a prefix of the detail path, so the detail must be registered after the list.
+    '/api/v1/me/assistant/conversations': { conversations: [conversation] },
+    '/api/v1/me/assistant/conversations/conv1': detail,
+    ...fixtures,
+  };
+  for (const [path, body] of Object.entries(all)) {
+    await page.route(`**/k8s-access${path}**`, (route) =>
+      route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) }),
+    );
+  }
+}
+
+test('renders the stored transcript and a command card', async ({ page }) => {
+  await signedIn(page);
+  await page.goto('/#/console?cluster=c1&conversation=conv1');
+  await expect(page.getByText('show pods')).toBeVisible();
+  await expect(page.getByText('Here they are.')).toBeVisible();
+  await expect(page.getByText('kubectl get pods')).toBeVisible();
+  await expect(page.getByText('NAME READY', { exact: false })).toBeVisible();
+  await expect(page.getByText('read-only')).toBeVisible();
+  await expect(page.getByText('assistant').first()).toBeVisible();
+});
+
+test('marks sensitive output as not sent to AI', async ({ page }) => {
+  await signedIn(page, {
+    '/api/v1/me/assistant/conversations/conv1': { ...detail, tool_runs: [sensitiveRun] },
+  });
+  await page.goto('/#/console?cluster=c1&conversation=conv1');
+  await expect(page.getByText(/not sent to AI/i).first()).toBeVisible();
+  // The output must not be rendered at all for a sensitive run.
+  await expect(page.locator('.cmd-out.withheld')).toBeVisible();
+});
+
+test('shows a typed command as initiated by you', async ({ page }) => {
+  await signedIn(page, {
+    '/api/v1/me/assistant/conversations/conv1': {
+      ...detail,
+      tool_runs: [{ ...toolRun, Initiator: 'user' }],
+    },
+  });
+  await page.goto('/#/console?cluster=c1&conversation=conv1');
+  await expect(page.getByText('you', { exact: true })).toBeVisible();
+});
+
+test('survives a truncated stream without hanging on working', async ({ page }) => {
+  await signedIn(page);
+  await page.route('**/k8s-access/api/v1/me/assistant/console/messages', (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: 'text/event-stream',
+      body: 'data: {"type":"command_started","tool_run_id":"r1","command":"kubectl get pods"}\n\n',
+    }),
+  );
+  await page.goto('/#/console?cluster=c1&conversation=conv1');
+  await page.getByRole('textbox', { name: /command or question/i }).fill('kubectl get pods');
+  await page.getByRole('button', { name: 'Run' }).click();
+  // The stream ended with no command_finished. The UI must leave the running state and
+  // say so rather than spinning forever.
+  await expect(page.getByText(/connection lost/i).first()).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Run' })).toBeEnabled();
+});

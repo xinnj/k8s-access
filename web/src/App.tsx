@@ -4,6 +4,7 @@ import {
   AppstoreOutlined,
   AuditOutlined,
   CloudServerOutlined,
+  CodeOutlined,
   LogoutOutlined,
   MenuFoldOutlined,
   MenuUnfoldOutlined,
@@ -11,7 +12,7 @@ import {
   TeamOutlined,
   UserOutlined,
 } from '@ant-design/icons';
-import { OIDC_ENABLED, fetchMe, logout, redirectToSSO, type Me } from './api';
+import { OIDC_ENABLED, fetchConsoleStatus, fetchMe, logout, redirectToSSO, type Me } from './api';
 import BrandMark from './components/BrandMark';
 import LoginPage from './pages/LoginPage';
 import ChangePasswordPage from './pages/ChangePasswordPage';
@@ -21,6 +22,7 @@ import GroupsPage from './pages/GroupsPage';
 import PoliciesPage from './pages/PoliciesPage';
 import ClustersPage from './pages/ClustersPage';
 import AuditPage from './pages/AuditPage';
+import ConsolePage from './pages/ConsolePage';
 
 const { Sider, Content } = Layout;
 
@@ -45,6 +47,7 @@ export default function App() {
   const [loading, setLoading] = useState(true);
   const [collapsed, setCollapsed] = useState(false);
   const [route, setRoute] = useState(currentRoute());
+  const [consoleAvailable, setConsoleAvailable] = useState(false);
 
   const loadMe = async () => {
     try {
@@ -69,6 +72,23 @@ export default function App() {
 
   const isAdmin = Boolean(me?.user.is_admin);
   useEffect(() => {
+    if (!me) return;
+    let cancelled = false;
+    // The console entry is hidden only when the console cannot run at all; AI being off
+    // does not remove it, because typed commands still work.
+    void fetchConsoleStatus()
+      .then((status) => {
+        if (!cancelled) setConsoleAvailable(status.console_available);
+      })
+      .catch(() => {
+        if (!cancelled) setConsoleAvailable(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [me]);
+
+  useEffect(() => {
     if (me && !isAdmin && route.startsWith('/admin')) {
       window.location.hash = '#/access';
     }
@@ -77,9 +97,12 @@ export default function App() {
   const menuItems = useMemo(
     () => [
       ...userItems,
+      ...(consoleAvailable
+        ? [{ key: '/console', icon: <CodeOutlined />, label: 'Cluster console' }]
+        : []),
       ...(isAdmin ? [{ type: 'group' as const, label: 'Administration', children: adminItems }] : []),
     ],
-    [isAdmin],
+    [isAdmin, consoleAvailable],
   );
 
   const sessionExpired = () => {
@@ -130,6 +153,9 @@ export default function App() {
       break;
     case '/admin/audit':
       page = <AuditPage onSessionExpired={sessionExpired} />;
+      break;
+    case '/console':
+      page = <ConsolePage onSessionExpired={sessionExpired} />;
       break;
     default:
       page = <AccessPage onSessionExpired={sessionExpired} />;

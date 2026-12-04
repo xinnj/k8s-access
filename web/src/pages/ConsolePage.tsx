@@ -1,0 +1,378 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Alert, Spin } from 'antd';
+import {
+  ApiError,
+  createConversation,
+  deleteConversation,
+  fetchConsoleClusters,
+  fetchConsoleStatus,
+  fetchConversation,
+  fetchConversations,
+  patchConversation,
+  type ConsoleCluster,
+  type ConsoleConversation,
+  type ConsoleMessage,
+  type ConsoleStatus,
+  type ToolRunDTO,
+} from '../api';
+import Composer from '../console/Composer';
+import AIFlag from '../console/AIFlag';
+import SearchBar from '../console/SearchBar';
+import Transcript, { transcriptSearchItems } from '../console/Transcript';
+import TitleBar from '../console/TitleBar';
+import { useTranscriptSearch } from '../console/useTranscriptSearch';
+import type { ConsoleEvent } from '../console/sse';
+
+const LIST_COLLAPSED_KEY = 'console.list.collapsed';
+
+function readListCollapsed(): boolean {
+  try {
+    return window.localStorage.getItem(LIST_COLLAPSED_KEY) === 'true';
+  } catch {
+    return false;
+  }
+}
+
+function writeListCollapsed(collapsed: boolean) {
+  try {
+    window.localStorage.setItem(LIST_COLLAPSED_KEY, collapsed ? 'true' : 'false');
+  } catch {
+    // Storage can be blocked; the page still works, it just will not remember.
+  }
+}
+
+interface ConsolePageProps {
+  onSessionExpired: () => void;
+}
+
+/** Reads the cluster id from the hash query, e.g. #/console?cluster=c1. */
+function clusterFromHash(): string {
+  const hash = window.location.hash.replace(/^#/, '');
+  const query = hash.split('?')[1] ?? '';
+  return new URLSearchParams(query).get('cluster') ?? '';
+}
+
+function conversationFromHash(): string {
+  const hash = window.location.hash.replace(/^#/, '');
+  const query = hash.split('?')[1] ?? '';
+  return new URLSearchParams(query).get('conversation') ?? '';
+}
+
+/** Keeps the cluster and the open conversation in the URL so a reload restores both. */
+function setHash(clusterId: string, conversationId: string) {
+  const params = new URLSearchParams({ cluster: clusterId });
+  if (conversationId) params.set('conversation', conversationId);
+  window.location.hash = `#/console?${params.toString()}`;
+}
+
+export default function ConsolePage({ onSessionExpired }: ConsolePageProps) {
+  const [status, setStatus] = useState<ConsoleStatus | null>(null);
+  const [clusters, setClusters] = useState<ConsoleCluster[]>([]);
+  const [conversations, setConversations] = useState<ConsoleConversation[]>([]);
+  const [activeId, setActiveId] = useState(clusterFromHash());
+  const [activeConversation, setActiveConversation] = useState(conversationFromHash());
+  const [messages, setMessages] = useState<ConsoleMessage[]>([]);
+  const [toolRuns, setToolRuns] = useState<ToolRunDTO[]>([]);
+  const [streamNotice, setStreamNotice] = useState('');
+  const [listVisible, setListVisible] = useState(() => !readListCollapsed());
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+
+  const handleError = useCallback(
+    (err: unknown) => {
+      if (err instanceof ApiError && err.status === 401) {
+        onSessionExpired();
+        return;
+      }
+      setError(err instanceof Error ? err.message : 'request failed');
+    },
+    [onSessionExpired],
+  );
+
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const [statusResponse, clusterResponse] = await Promise.all([
+          fetchConsoleStatus(),
+          fetchConsoleClusters(),
+        ]);
+        if (cancelled) return;
+        setStatus(statusResponse);
+        setClusters(clusterResponse.clusters);
+        if (!activeId && clusterResponse.clusters.length > 0) {
+          setActiveId(clusterResponse.clusters[0].id);
+          setHash(clusterResponse.clusters[0].id, '');
+        }
+      } catch (err) {
+        if (!cancelled) handleError(err);
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+    // The cluster list is fetched once; switching clusters only reloads conversations.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    if (!activeId) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const response = await fetchConversations(activeId);
+        if (cancelled) return;
+        setConversations(response.conversations);
+        // Open the conversation named in the URL, or the most recent one, so the
+        // composer always has somewhere to send a question.
+        const fromUrl = response.conversations.find((c) => c.id === conversationFromHash());
+        const fallback = response.conversations[0];
+        const next = fromUrl ?? fallback;
+        setActiveConversation(next ? next.id : '');
+      } catch (err) {
+        if (!cancelled) handleError(err);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [activeId, handleError]);
+
+  useEffect(() => {
+    if (!activeConversation) {
+      setMessages([]);
+      setToolRuns([]);
+      return;
+    }
+    let cancelled = false;
+    (async () => {
+      try {
+        const response = await fetchConversation(activeConversation);
+        if (cancelled) return;
+        setMessages(response.messages ?? []);
+        setToolRuns(response.tool_runs ?? []);
+      } catch (err) {
+        if (!cancelled) handleError(err);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [activeConversation, handleError]);
+
+  const onStreamEvent = useCallback((event: ConsoleEvent) => {
+    if (event.type === 'run_finished' || event.type === 'command_finished') {
+      setStreamNotice('');
+      return;
+    }
+    if (event.type === 'error') {
+      setStreamNotice(event.reason ?? 'the run failed');
+    }
+  }, []);
+
+  const selectCluster = (id: string) => {
+    if (id === activeId) return;
+    setActiveId(id);
+    setActiveConversation('');
+    setHash(id, '');
+  };
+
+  const reloadConversations = useCallback(async () => {
+    if (!activeId) return;
+    const response = await fetchConversations(activeId);
+    setConversations(response.conversations);
+  }, [activeId]);
+
+  const openConversation = (id: string) => {
+    setActiveConversation(id);
+    setHash(activeId, id);
+  };
+
+  const startConversation = useCallback(async () => {
+    if (!activeId) return;
+    const created = await createConversation(activeId);
+    await reloadConversations();
+    openConversation(created.conversation.id);
+  }, [activeId, reloadConversations]);
+
+  const archiveConversation = useCallback(async () => {
+    if (!activeConversation) return;
+    await patchConversation(activeConversation, { status: 'archived' });
+    await reloadConversations();
+    setActiveConversation('');
+    setHash(activeId, '');
+  }, [activeConversation, activeId, reloadConversations]);
+
+  const renameConversation = useCallback(
+    async (title: string) => {
+      if (!activeConversation) return;
+      await patchConversation(activeConversation, { title });
+      await reloadConversations();
+    },
+    [activeConversation, reloadConversations],
+  );
+
+  const removeConversation = useCallback(async () => {
+    if (!activeConversation) return;
+    await deleteConversation(activeConversation);
+    await reloadConversations();
+    setActiveConversation('');
+    setHash(activeId, '');
+  }, [activeConversation, activeId, reloadConversations]);
+
+  const toggleList = () => {
+    setListVisible((visible) => {
+      writeListCollapsed(visible);
+      return !visible;
+    });
+  };
+
+  const activeCluster = useMemo(
+    () => clusters.find((cluster) => cluster.id === activeId),
+    [clusters, activeId],
+  );
+
+  // Every hook must run before any early return: a useMemo below these returns changes
+  // the hook count between renders and React throws "Rendered more hooks than during the
+  // previous render" (error #310).
+  const activeConversationMeta = useMemo(
+    () => conversations.find((c) => c.id === activeConversation) ?? null,
+    [conversations, activeConversation],
+  );
+
+  const searchItems = useMemo(
+    () => transcriptSearchItems(messages, toolRuns),
+    [messages, toolRuns],
+  );
+  const search = useTranscriptSearch(searchItems);
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'f') {
+        event.preventDefault();
+        search.open();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [search]);
+
+  if (loading) {
+    return (
+      <div className="centered-loading">
+        <Spin />
+      </div>
+    );
+  }
+
+  if (status && !status.console_available) {
+    return (
+      <div className="console-blocked">
+        <Alert
+          type="info"
+          showIcon
+          message="The cluster console is not configured"
+          description="An administrator must configure the executor and gateway before commands can run."
+        />
+      </div>
+    );
+  }
+
+  return (
+    <div className="console-page">
+      <div className="console-page-head">
+        <AIFlag status={status} />
+      </div>
+      <TitleBar
+        conversation={activeConversationMeta}
+        listVisible={listVisible}
+        onToggleList={toggleList}
+        onNew={() => void startConversation()}
+        onSearch={() => search.open()}
+        onRename={renameConversation}
+        onArchive={archiveConversation}
+        onDelete={removeConversation}
+      />
+      <div className="console-cluster-tabs" role="tablist" aria-label="Clusters">
+        {clusters.map((cluster) => (
+          <button
+            key={cluster.id}
+            type="button"
+            role="tab"
+            aria-selected={cluster.id === activeId}
+            className={`console-cluster-tab${cluster.id === activeId ? ' active' : ''}`}
+            onClick={() => selectCluster(cluster.id)}
+          >
+            {cluster.name}
+          </button>
+        ))}
+      </div>
+      {error ? <Alert type="error" showIcon message={error} /> : null}
+      {clusters.length === 0 ? (
+        <Alert
+          type="info"
+          showIcon
+          message="No cluster access yet"
+          description="Ask an administrator to add you to a group with a cluster grant."
+        />
+      ) : (
+        <div className="console-body">
+          {listVisible ? (
+            <aside className="console-list" aria-label="Conversations">
+              <div className="console-list-label">
+                {activeCluster ? `${activeCluster.name} · conversations` : 'Conversations'}
+              </div>
+              {conversations.length === 0 ? (
+                <div className="console-list-empty">No conversations yet</div>
+              ) : (
+                conversations.map((conversation) => (
+                  <button
+                    key={conversation.id}
+                    type="button"
+                    className={`console-convo${
+                      conversation.id === activeConversation ? ' selected' : ''
+                    }`}
+                    onClick={() => openConversation(conversation.id)}
+                  >
+                    <span className="console-convo-title">{conversation.title || 'Untitled'}</span>
+                  </button>
+                ))
+              )}
+            </aside>
+          ) : null}
+          <main className="console-main">
+            {search.isOpen ? (
+              <SearchBar
+                query={search.query}
+                onQuery={search.setQuery}
+                current={search.current}
+                total={search.hits.length}
+                onNext={search.next}
+                onPrevious={search.previous}
+                onClose={search.close}
+              />
+            ) : null}
+            <div className="console-thread-scroll">
+              {streamNotice ? (
+                <Alert type="warning" showIcon message={`Connection lost: ${streamNotice}`} />
+              ) : null}
+              {activeConversation ? (
+                <Transcript messages={messages} toolRuns={toolRuns} query={search.query} />
+              ) : (
+                <div className="console-placeholder">No conversation open yet.</div>
+              )}
+            </div>
+            <Composer
+              clusterId={activeId}
+              conversationId={activeConversation || null}
+              aiEnabled={Boolean(status?.ai_enabled)}
+              onEvent={onStreamEvent}
+            />
+          </main>
+        </div>
+      )}
+    </div>
+  );
+}

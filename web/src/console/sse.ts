@@ -1,0 +1,102 @@
+// Reader for the portal's server-sent-event stream. EventSource cannot POST, and the
+// stream *is* the response to POST /messages, so the run is read from a fetch body.
+
+export type ConsoleEvent = {
+  type: string;
+  seq?: number;
+  text?: string;
+  tool_run_id?: string;
+  command?: string;
+  kind?: string;
+  reason?: string;
+  stream?: 'stdout' | 'stderr';
+  data?: string;
+  exit_code?: number;
+};
+
+/**
+ * Splits a partial SSE buffer into complete `data:` payloads plus the unconsumed tail.
+ * A network chunk can end in the middle of an event, so the tail must be kept and
+ * prepended to the next chunk. The portal writes `id: N\ndata: {...}\n\n`; `id:` lines
+ * are ignored because the sequence number is already in the JSON body.
+ */
+export function parseSSEChunk(buffer: string): { events: string[]; rest: string } {
+  const parts = buffer.split('\n\n');
+  const rest = parts.pop() ?? '';
+  const events: string[] = [];
+  for (const block of parts) {
+    const data = block
+      .split('\n')
+      .filter((line) => line.startsWith('data: '))
+      .map((line) => line.slice('data: '.length))
+      .join('\n');
+    if (data !== '') {
+      events.push(data);
+    }
+  }
+  return { events, rest };
+}
+
+function csrfToken(): string {
+  const match = document.cookie
+    .split('; ')
+    .find((value) => value.startsWith('k8s_access_csrf='));
+  return match ? decodeURIComponent(match.split('=').slice(1).join('=')) : '';
+}
+
+/**
+ * POSTs `body` to `path` and delivers each streamed event to `onEvent` as it arrives.
+ * Throws when the response is not 200; the body's `error` field is used when present.
+ */
+export async function streamAssistant(
+  basePath: string,
+  path: string,
+  body: unknown,
+  onEvent: (event: ConsoleEvent) => void,
+  signal: AbortSignal,
+): Promise<void> {
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  const token = csrfToken();
+  if (token) {
+    headers['X-CSRF-Token'] = token;
+  }
+  const response = await fetch(`${basePath}${path}`, {
+    method: 'POST',
+    headers,
+    credentials: 'same-origin',
+    body: JSON.stringify(body),
+    signal,
+  });
+  if (!response.ok) {
+    let message = response.statusText || 'request failed';
+    try {
+      const parsed = (await response.json()) as { error?: string };
+      if (parsed?.error) message = parsed.error;
+    } catch {
+      // Keep the status text.
+    }
+    throw new Error(message);
+  }
+  if (!response.body) {
+    throw new Error('the server returned no stream');
+  }
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    const parsed = parseSSEChunk(buffer);
+    buffer = parsed.rest;
+    for (const payload of parsed.events) {
+      let event: ConsoleEvent;
+      try {
+        event = JSON.parse(payload) as ConsoleEvent;
+      } catch {
+        continue;
+      }
+      onEvent(event);
+    }
+  }
+}

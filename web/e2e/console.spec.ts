@@ -1,0 +1,242 @@
+import { expect, test, type Page } from '@playwright/test';
+
+const me = {
+  user: {
+    id: 'u1',
+    email: 'alex@example.com',
+    display_name: 'Alex Morgan',
+    enabled: true,
+    is_admin: false,
+    must_change_password: false,
+    sso_linked: false,
+  },
+  groups: ['platform'],
+  auth_method: 'local',
+};
+
+const status = { enabled: true, configured: true, console_available: true, ai_enabled: true };
+
+const clusters = {
+  clusters: [
+    { id: 'c1', name: 'prod', description: 'Production' },
+    { id: 'c2', name: 'staging', description: 'Staging' },
+  ],
+};
+
+type Fixtures = Record<string, unknown>;
+
+async function signedIn(page: Page, fixtures: Fixtures = {}) {
+  await page.route('**/k8s-access/api/v1/me', (route) =>
+    route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(me) }),
+  );
+  await page.route('**/k8s-access/api/v1/me/access', (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ clusters: [], orphaned_clusters: [] }),
+    }),
+  );
+  const all: Fixtures = {
+    '/api/v1/me/assistant/status': status,
+    '/api/v1/me/assistant/clusters': clusters,
+    '/api/v1/me/assistant/conversations': { conversations: [] },
+    ...fixtures,
+  };
+  for (const [path, body] of Object.entries(all)) {
+    await page.route(`**/k8s-access${path}**`, (route) =>
+      route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) }),
+    );
+  }
+}
+
+test('shows the console in the sidebar and opens the cluster from the URL', async ({ page }) => {
+  await signedIn(page);
+  const conversations = page.waitForRequest(
+    (request) =>
+      request.method() === 'GET' &&
+      request.url().includes('/api/v1/me/assistant/conversations') &&
+      request.url().includes('cluster_id=c1'),
+  );
+  await page.goto('/#/console?cluster=c1');
+  expect((await conversations).url()).toContain('cluster_id=c1');
+  await expect(page.getByRole('tab', { name: /prod/i })).toHaveAttribute('aria-selected', 'true');
+  await expect(page.getByRole('tab', { name: /staging/i })).toBeVisible();
+});
+
+test('switching tabs re-queries that cluster and updates the URL', async ({ page }) => {
+  await signedIn(page);
+  await page.goto('/#/console?cluster=c1');
+  await expect(page.getByRole('tab', { name: /prod/i })).toBeVisible();
+  const switched = page.waitForRequest(
+    (request) => request.url().includes('/conversations?cluster_id=c2'),
+  );
+  await page.getByRole('tab', { name: /staging/i }).click();
+  expect((await switched).url()).toContain('cluster_id=c2');
+  await expect(page).toHaveURL(/cluster=c2/);
+});
+
+test('hides the console entry when the console is not configured', async ({ page }) => {
+  await signedIn(page, {
+    '/api/v1/me/assistant/status': {
+      enabled: false,
+      configured: false,
+      console_available: false,
+      ai_enabled: false,
+    },
+  });
+  await page.goto('/');
+  await expect(page.getByRole('menuitem', { name: /cluster console/i })).toHaveCount(0);
+});
+
+test('shows the console entry even when AI is off', async ({ page }) => {
+  // The console runs typed commands without the LLM, so AI being off must not hide it.
+  await signedIn(page, {
+    '/api/v1/me/assistant/status': {
+      enabled: false,
+      configured: true,
+      console_available: true,
+      ai_enabled: false,
+    },
+  });
+  await page.goto('/');
+  await expect(page.getByRole('menuitem', { name: /cluster console/i })).toBeVisible();
+});
+
+test('shows a setup hint when the console page is opened but unavailable', async ({ page }) => {
+  await signedIn(page, {
+    '/api/v1/me/assistant/status': {
+      enabled: false,
+      configured: false,
+      console_available: false,
+      ai_enabled: false,
+    },
+  });
+  await page.goto('/#/console');
+  await expect(page.getByText(/console is not configured/i)).toBeVisible();
+});
+
+test('routes a command to the console endpoint', async ({ page }) => {
+  await signedIn(page, {
+    '/api/v1/me/assistant/conversations': {
+      conversations: [
+        {
+          id: 'conv1',
+          cluster_id: 'c1',
+          cluster_name: 'prod',
+          title: 'existing chat',
+          status: 'active',
+          last_activity_at: '2026-12-04T10:00:00Z',
+        },
+      ],
+    },
+  });
+  await page.route('**/k8s-access/api/v1/me/assistant/console/messages', (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: 'text/event-stream',
+      body: 'data: {"type":"command_finished","exit_code":0}\n\n',
+    }),
+  );
+  await page.goto('/#/console?cluster=c1');
+  const sent = page.waitForRequest(
+    (request) =>
+      request.method() === 'POST' &&
+      request.url().includes('/api/v1/me/assistant/console/messages'),
+  );
+  await page.getByRole('textbox', { name: /command or question/i }).fill('kubectl get pods');
+  await page.getByRole('button', { name: 'Run' }).click();
+  const body = JSON.parse((await sent).postData() || '{}');
+  expect(body.content).toBe('kubectl get pods');
+  expect(body.conversation_id).toBe('conv1');
+});
+
+test('routes a question to the chat endpoint', async ({ page }) => {
+  await signedIn(page, {
+    '/api/v1/me/assistant/conversations': {
+      conversations: [
+        {
+          id: 'conv1',
+          cluster_id: 'c1',
+          cluster_name: 'prod',
+          title: 'existing chat',
+          status: 'active',
+          last_activity_at: '2026-12-04T10:00:00Z',
+        },
+      ],
+    },
+  });
+  await page.route('**/k8s-access/api/v1/me/assistant/conversations/conv1/messages', (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: 'text/event-stream',
+      body: 'data: {"type":"text_delta","text":"hi"}\n\n',
+    }),
+  );
+  let consoleCalled = false;
+  await page.route('**/k8s-access/api/v1/me/assistant/console/messages', (route) => {
+    consoleCalled = true;
+    return route.fulfill({ status: 500, body: 'should not be called' });
+  });
+  await page.goto('/#/console?cluster=c1');
+  const sent = page.waitForRequest(
+    (request) =>
+      request.method() === 'POST' &&
+      request.url().includes('/assistant/conversations/conv1/messages'),
+  );
+  await page.getByRole('textbox', { name: /command or question/i }).fill('why is it crashing?');
+  await page.getByRole('button', { name: 'Send' }).click();
+  const body = JSON.parse((await sent).postData() || '{}');
+  expect(body.content).toBe('why is it crashing?');
+  expect(consoleCalled).toBe(false);
+});
+
+test('explains when AI is off instead of sending a question', async ({ page }) => {
+  await signedIn(page, {
+    '/api/v1/me/assistant/status': {
+      enabled: false,
+      configured: true,
+      console_available: true,
+      ai_enabled: false,
+    },
+    '/api/v1/me/assistant/conversations': {
+      conversations: [
+        {
+          id: 'conv1',
+          cluster_id: 'c1',
+          cluster_name: 'prod',
+          title: 'existing chat',
+          status: 'active',
+          last_activity_at: '2026-12-04T10:00:00Z',
+        },
+      ],
+    },
+  });
+  let posted = false;
+  await page.route('**/k8s-access/api/v1/me/assistant/**/messages', (route) => {
+    posted = true;
+    return route.fulfill({ status: 500, body: 'should not be called' });
+  });
+  await page.goto('/#/console?cluster=c1');
+  await page.getByRole('textbox', { name: /command or question/i }).fill('why is it crashing?');
+  // The hint appears as soon as the input is a question, not on click.
+  await expect(page.getByText(/AI is not available on this deployment/i)).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Send' })).toBeDisabled();
+  expect(posted).toBe(false);
+  // A command is still accepted in the same box.
+  await page.getByRole('textbox', { name: /command or question/i }).fill('kubectl get pods');
+  await expect(page.getByRole('button', { name: 'Run' })).toBeEnabled();
+});
+
+test('the mode chip follows the input', async ({ page }) => {
+  await signedIn(page, {
+    '/api/v1/me/assistant/conversations': { conversations: [] },
+  });
+  await page.goto('/#/console?cluster=c1');
+  const box = page.getByRole('textbox', { name: /command or question/i });
+  await box.fill('kubectl get pods');
+  await expect(page.getByText(/Command · runs directly, no AI/)).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Run' })).toBeVisible();
+  await box.fill('why is it crashing?');
+  await expect(page.getByText(/Ask the AI/)).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Send' })).toBeVisible();
+});
