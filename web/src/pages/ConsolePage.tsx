@@ -43,6 +43,7 @@ function writeListCollapsed(collapsed: boolean) {
 
 interface ConsolePageProps {
   onSessionExpired: () => void;
+  isAdmin?: boolean;
 }
 
 /** Reads the cluster id from the hash query, e.g. #/console?cluster=c1. */
@@ -65,7 +66,7 @@ function setHash(clusterId: string, conversationId: string) {
   window.location.hash = `#/console?${params.toString()}`;
 }
 
-export default function ConsolePage({ onSessionExpired }: ConsolePageProps) {
+export default function ConsolePage({ onSessionExpired, isAdmin = false }: ConsolePageProps) {
   const [status, setStatus] = useState<ConsoleStatus | null>(null);
   const [clusters, setClusters] = useState<ConsoleCluster[]>([]);
   const [conversations, setConversations] = useState<ConsoleConversation[]>([]);
@@ -92,6 +93,7 @@ export default function ConsolePage({ onSessionExpired }: ConsolePageProps) {
   useEffect(() => {
     let cancelled = false;
     (async () => {
+      let statusLoaded = false;
       try {
         const [statusResponse, clusterResponse] = await Promise.all([
           fetchConsoleStatus(),
@@ -99,6 +101,7 @@ export default function ConsolePage({ onSessionExpired }: ConsolePageProps) {
         ]);
         if (cancelled) return;
         setStatus(statusResponse);
+        statusLoaded = true;
         setClusters(clusterResponse.clusters);
         if (!activeId && clusterResponse.clusters.length > 0) {
           setActiveId(clusterResponse.clusters[0].id);
@@ -107,7 +110,20 @@ export default function ConsolePage({ onSessionExpired }: ConsolePageProps) {
       } catch (err) {
         if (!cancelled) handleError(err);
       } finally {
-        if (!cancelled) setLoading(false);
+        if (!cancelled) {
+          // If the status call failed, treat the console as unavailable. Leaving status
+          // null renders an empty shell with only an error banner, which tells an admin
+          // nothing about what to configure.
+          if (!statusLoaded) {
+            setStatus({
+              enabled: false,
+              configured: false,
+              console_available: false,
+              ai_enabled: false,
+            });
+          }
+          setLoading(false);
+        }
       }
     })();
     return () => {
@@ -267,6 +283,9 @@ export default function ConsolePage({ onSessionExpired }: ConsolePageProps) {
     );
   }
 
+  // The blocked state must also show when `status` could not be loaded: a misconfigured
+  // console is exactly the case an admin needs explained, and leaving status null renders
+  // an empty page with an error banner instead.
   if (status && !status.console_available) {
     return (
       <div className="console-blocked">
@@ -276,6 +295,11 @@ export default function ConsolePage({ onSessionExpired }: ConsolePageProps) {
           message="The cluster console is not configured"
           description="An administrator must configure the executor and gateway before commands can run."
         />
+        {isAdmin ? (
+          <a className="console-blocked-link" href="#/admin/assistant">
+            Configure the AI provider
+          </a>
+        ) : null}
       </div>
     );
   }

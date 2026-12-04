@@ -8,6 +8,7 @@ import {
   LogoutOutlined,
   MenuFoldOutlined,
   MenuUnfoldOutlined,
+  RobotOutlined,
   SafetyCertificateOutlined,
   TeamOutlined,
   UserOutlined,
@@ -23,6 +24,7 @@ import PoliciesPage from './pages/PoliciesPage';
 import ClustersPage from './pages/ClustersPage';
 import AuditPage from './pages/AuditPage';
 import ConsolePage from './pages/ConsolePage';
+import AssistantSettingsPage from './pages/AssistantSettingsPage';
 
 const { Sider, Content } = Layout;
 
@@ -33,6 +35,7 @@ const adminItems = [
   { key: '/admin/policies', icon: <SafetyCertificateOutlined />, label: 'Policies' },
   { key: '/admin/clusters', icon: <CloudServerOutlined />, label: 'Clusters' },
   { key: '/admin/audit', icon: <AuditOutlined />, label: 'Audit' },
+  { key: '/admin/assistant', icon: <RobotOutlined />, label: 'AI provider' },
 ];
 
 function currentRoute(): string {
@@ -155,7 +158,10 @@ export default function App() {
       page = <AuditPage onSessionExpired={sessionExpired} />;
       break;
     case '/console':
-      page = <ConsolePage onSessionExpired={sessionExpired} />;
+      page = <ConsolePage onSessionExpired={sessionExpired} isAdmin={isAdmin} />;
+      break;
+    case '/admin/assistant':
+      page = <AssistantSettingsPage onSessionExpired={sessionExpired} />;
       break;
     default:
       page = <AccessPage onSessionExpired={sessionExpired} />;

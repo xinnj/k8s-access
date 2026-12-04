@@ -1,0 +1,281 @@
+import { expect, test, type Page } from '@playwright/test';
+
+const adminUser = {
+  user: {
+    id: 'u1',
+    email: 'admin@example.com',
+    display_name: 'Dana Admin',
+    enabled: true,
+    is_admin: true,
+    must_change_password: false,
+    sso_linked: false,
+  },
+  groups: ['platform-admins'],
+  auth_method: 'local',
+};
+
+const memberUser = {
+  user: {
+    id: 'u2',
+    email: 'member@example.com',
+    display_name: 'Mo Member',
+    enabled: true,
+    is_admin: false,
+    must_change_password: false,
+    sso_linked: false,
+  },
+  groups: ['platform'],
+  auth_method: 'local',
+};
+
+const emptySettings = { configured: false };
+
+const storedSettings = {
+  provider: 'anthropic',
+  base_url: 'https://api.anthropic.com',
+  model: 'claude-opus-5-5',
+  max_output_tokens: 4096,
+  timeout_seconds: 120,
+  enabled: true,
+  has_api_key: true,
+  configured: true,
+  updated_at: '2026-12-04T10:00:00Z',
+};
+
+type Options = {
+  settings?: unknown;
+  testResult?: unknown;
+  saveStatus?: number;
+  saveError?: string;
+};
+
+/** Serves the admin page's dependencies. PUTs are recorded so a test can assert on them. */
+async function asAdmin(page: Page, options: Options = {}) {
+  const state = { settings: options.settings ?? storedSettings, puts: [] as unknown[] };
+  await page.route('**/k8s-access/api/v1/me', (route) =>
+    route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(adminUser) }),
+  );
+  await page.route('**/k8s-access/api/v1/me/access', (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ clusters: [], orphaned_clusters: [] }),
+    }),
+  );
+  await page.route('**/k8s-access/api/v1/me/assistant/status', (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ enabled: true, configured: true, console_available: true, ai_enabled: true }),
+    }),
+  );
+  await page.route('**/k8s-access/api/v1/admin/assistant/settings', async (route) => {
+    if (route.request().method() === 'PUT') {
+      const body = JSON.parse(route.request().postData() || '{}');
+      state.puts.push(body);
+      if (options.saveStatus && options.saveStatus >= 400) {
+        return route.fulfill({
+          status: options.saveStatus,
+          contentType: 'application/json',
+          body: JSON.stringify({ error: options.saveError ?? 'save failed' }),
+        });
+      }
+      state.settings = { ...storedSettings, ...body, has_api_key: true, configured: true };
+      return route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify(state.settings),
+      });
+    }
+    return route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify(state.settings),
+    });
+  });
+  await page.route('**/k8s-access/api/v1/admin/assistant/test', (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify(options.testResult ?? { ok: true }),
+    }),
+  );
+  return state;
+}
+
+async function asMember(page: Page) {
+  await page.route('**/k8s-access/api/v1/me', (route) =>
+    route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(memberUser) }),
+  );
+  await page.route('**/k8s-access/api/v1/me/access', (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ clusters: [], orphaned_clusters: [] }),
+    }),
+  );
+  await page.route('**/k8s-access/api/v1/me/assistant/status', (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ enabled: true, configured: true, console_available: true, ai_enabled: true }),
+    }),
+  );
+}
+
+test('an admin sees the AI provider entry and opens the page', async ({ page }) => {
+  await asAdmin(page);
+  await page.goto('/');
+  const item = page.getByRole('menuitem', { name: /ai provider/i });
+  await expect(item).toBeVisible();
+  await item.click();
+  await expect(page.getByRole('heading', { name: /ai provider/i })).toBeVisible();
+});
+
+test('a member cannot open the page', async ({ page }) => {
+  await asMember(page);
+  await page.goto('/#/admin/assistant');
+  await expect(page).toHaveURL(/#\/access/);
+  await expect(page.getByRole('heading', { name: /ai provider/i })).toHaveCount(0);
+});
+
+// ---- Task 3: the form ----
+
+test('loads the stored settings without revealing the key', async ({ page }) => {
+  await asAdmin(page);
+  await page.goto('/#/admin/assistant');
+  await expect(page.getByLabel(/model/i)).toHaveValue('claude-opus-5-5');
+  const key = page.getByLabel(/api key/i);
+  await expect(key).toHaveValue('');
+  await expect(page.getByText(/a key is stored/i)).toBeVisible();
+  await expect(page.getByText(/sk-/)).toHaveCount(0);
+});
+
+test('saves without resending the stored key', async ({ page }) => {
+  const state = await asAdmin(page);
+  await page.goto('/#/admin/assistant');
+  const put = page.waitForRequest((r) => r.method() === 'PUT');
+  await page.getByLabel(/model/i).fill('claude-opus-5-5');
+  await page.getByRole('button', { name: /^save$/i }).click();
+  const body = JSON.parse((await put).postData() || '{}');
+  expect('api_key' in body).toBe(false);
+  expect(body.model).toBe('claude-opus-5-5');
+  expect(state.puts.length).toBe(1);
+});
+
+test('turning AI off sends enabled false', async ({ page }) => {
+  await asAdmin(page);
+  await page.goto('/#/admin/assistant');
+  const put = page.waitForRequest((r) => r.method() === 'PUT');
+  await page.getByRole('switch', { name: /ai enabled/i }).click();
+  await page.getByRole('button', { name: /^save$/i }).click();
+  const body = JSON.parse((await put).postData() || '{}');
+  expect(body.enabled).toBe(false);
+});
+
+test('test connection does not save', async ({ page }) => {
+  const state = await asAdmin(page);
+  await page.goto('/#/admin/assistant');
+  const test = page.waitForRequest((r) => r.url().endsWith('/admin/assistant/test'));
+  await page.getByRole('button', { name: /test connection/i }).click();
+  await expect(page.getByText(/connection works/i)).toBeVisible();
+  await test;
+  expect(state.puts.length).toBe(0);
+});
+
+test('a failed test shows the provider error', async ({ page }) => {
+  await asAdmin(page, { testResult: { ok: false, error: 'provider returned 401: invalid key' } });
+  await page.goto('/#/admin/assistant');
+  await page.getByRole('button', { name: /test connection/i }).click();
+  await expect(page.getByText(/invalid key/i)).toBeVisible();
+});
+
+test('a first save requires a key', async ({ page }) => {
+  await asAdmin(page, {
+    settings: emptySettings,
+    saveStatus: 400,
+    saveError: 'api_key is required on first save',
+  });
+  await page.goto('/#/admin/assistant');
+  await page.getByLabel(/model/i).fill('claude-opus-5-5');
+  await page.getByLabel(/base url/i).fill('https://api.anthropic.com');
+  await page.getByRole('button', { name: /^save$/i }).click();
+  await expect(page.getByText(/api_key is required/i)).toBeVisible();
+});
+
+test('trailing slash is normalised after save', async ({ page }) => {
+  await asAdmin(page);
+  await page.goto('/#/admin/assistant');
+  const put = page.waitForRequest((r) => r.method() === 'PUT');
+  await page.getByLabel(/base url/i).fill('https://api.example.com/');
+  await page.getByRole('button', { name: /^save$/i }).click();
+  const body = JSON.parse((await put).postData() || '{}');
+  expect(body.base_url).toBe('https://api.example.com');
+  await expect(page.getByLabel(/base url/i)).toHaveValue('https://api.example.com');
+});
+
+// ---- Task 4: the console's blocked state links admins here ----
+
+async function consoleBlocked(page: Page, isAdmin: boolean) {
+  const user = isAdmin ? adminUser : memberUser;
+  await page.route('**/k8s-access/api/v1/me', (route) =>
+    route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(user) }),
+  );
+  await page.route('**/k8s-access/api/v1/me/access', (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ clusters: [], orphaned_clusters: [] }),
+    }),
+  );
+  await page.route('**/k8s-access/api/v1/me/assistant/status', (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        enabled: false,
+        configured: false,
+        console_available: false,
+        ai_enabled: false,
+      }),
+    }),
+  );
+  // The page fetches these even when the console is unavailable; leave them unstubbed and
+  // the first Promise.all rejects, so the page never reaches the blocked state.
+  await page.route('**/k8s-access/api/v1/me/assistant/clusters', (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ clusters: [] }),
+    }),
+  );
+  await page.route('**/k8s-access/api/v1/me/assistant/conversations**', (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ conversations: [] }),
+    }),
+  );
+  await page.route('**/k8s-access/api/v1/admin/assistant/settings', (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify(emptySettings),
+    }),
+  );
+}
+
+test('an admin can jump from the console to the provider settings', async ({ page }) => {
+  await consoleBlocked(page, true);
+  await page.goto('/#/console');
+  await page.getByRole('link', { name: /configure the ai provider/i }).click();
+  await expect(page).toHaveURL(/#\/admin\/assistant/);
+  await expect(page.getByRole('heading', { name: /ai provider/i })).toBeVisible();
+});
+
+test('a member sees the explanation without the settings link', async ({ page }) => {
+  await consoleBlocked(page, false);
+  await page.goto('/#/console');
+  await expect(page.getByText(/console is not configured/i)).toBeVisible();
+  await expect(page.getByRole('link', { name: /configure the ai provider/i })).toHaveCount(0);
+});
