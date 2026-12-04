@@ -46,6 +46,8 @@ test('live console: the title bar names the cluster and the AI state', async ({ 
 });
 
 test('live console: a typed command runs and appears in the transcript', async ({ page }) => {
+  // Live commands cross the ingress and may take longer than the default per-test budget.
+  test.setTimeout(120_000);
   await signIn(page);
   await page.goto(`${baseURL!}/#/console`);
   await expect(page.getByRole('tab').first()).toBeVisible({ timeout: 30_000 });

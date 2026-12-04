@@ -93,7 +93,9 @@ spec:
             - name: ASSISTANT_EXECUTOR_SOCKET
               value: {{ .Values.assistant.executorSocket | quote }}
             - name: ASSISTANT_GATEWAY_URL
-              value: {{ printf "http://%s:8080%s/c" (include "k8s-access-platform.gatewayName" .) .Values.basePath | quote }}
+              {{- /* kubectl never sends a bearer token over plain http, so the sidecar must
+                     reach the gateway through the same https address user kubeconfigs use. */}}
+              value: {{ printf "%s%s/c" (include "k8s-access-platform.publicURL" .) .Values.basePath | quote }}
             {{- if .Values.kubeconfigCA.existingSecret }}
             - name: KUBECONFIG_CA_FILE
               value: /etc/k8s-access/kubeconfig-ca/ca.crt

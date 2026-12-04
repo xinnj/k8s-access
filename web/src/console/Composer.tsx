@@ -8,6 +8,12 @@ interface ComposerProps {
   conversationId: string | null;
   aiEnabled: boolean;
   onEvent: (event: ConsoleEvent) => void;
+  /**
+   * Called after the stream closes. The server returns from the handler only once the run
+   * is stored, so this is the reliable moment to reload the transcript: a terminal event
+   * can be written before the row is finalized.
+   */
+  onFinished?: () => void;
 }
 
 /**
@@ -15,7 +21,13 @@ interface ComposerProps {
  * server uses: a typed command goes to the console endpoint and never reaches the model; a
  * question goes to the chat endpoint and requires AI to be enabled.
  */
-export default function Composer({ clusterId, conversationId, aiEnabled, onEvent }: ComposerProps) {
+export default function Composer({
+  clusterId,
+  conversationId,
+  aiEnabled,
+  onEvent,
+  onFinished,
+}: ComposerProps) {
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState('');
@@ -77,6 +89,9 @@ export default function Composer({ clusterId, conversationId, aiEnabled, onEvent
       setNotice(err instanceof Error ? err.message : 'request failed');
     } finally {
       setBusy(false);
+      // The stream is closed, so the server has finished storing: reload now. Terminal
+      // events also trigger a reload, but they can arrive just before the row is written.
+      onFinished?.();
     }
   };
 

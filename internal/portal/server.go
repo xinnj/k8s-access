@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"sync"
 	"time"
 
@@ -79,6 +80,14 @@ func NewWithDependencies(db *store.DB, cfg Config, deps Dependencies) *Server {
 	}
 	if s.bootstrap == nil && deps.Endpoints != nil {
 		s.bootstrap = &clusterBootstrapService{endpoints: deps.Endpoints}
+	}
+	// kubectl silently drops the Authorization header on a plain http server, so the chat
+	// token never arrives and every typed command fails with an opaque 401. Say it once at
+	// startup instead of leaving the operator to discover it from a command card.
+	if parsed, err := url.Parse(cfg.AssistantGatewayURL); err == nil &&
+		parsed.Scheme == "http" && parsed.Hostname() != "" && !isLoopback(parsed.Hostname()) {
+		s.logger.Warn("ASSISTANT_GATEWAY_URL uses plain http; kubectl will not send the chat token, so commands will fail. Point it at the https gateway URL",
+			"url", cfg.AssistantGatewayURL)
 	}
 	s.routes()
 	return s

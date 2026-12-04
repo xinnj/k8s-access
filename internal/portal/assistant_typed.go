@@ -295,16 +295,18 @@ func (s *Server) runTypedCommand(ctx context.Context, conversation *store.Conver
 	})
 	if err != nil {
 		interrupted := ctx.Err() != nil
-		emit(assistant.Event{Type: "command_finished", ToolRunID: toolRunID, Command: content, Reason: err.Error(), ExitCode: -1})
+		// Store first, then announce: the console reloads the transcript on this event and
+		// must not see the row still running.
 		_ = sink.Finish(ctx, toolRunID, assistant.ExecResult{ExitCode: -1}, capture.Output(), interrupted)
+		emit(assistant.Event{Type: "command_finished", ToolRunID: toolRunID, Command: content, Reason: err.Error(), ExitCode: -1})
 		return
 	}
 	finishReason := ""
 	if result.ExitCode != 0 && result.StderrTail != "" && strings.HasPrefix(result.StderrTail, "idle timeout") {
 		finishReason = "idle"
 	}
-	emit(assistant.Event{Type: "command_finished", ToolRunID: toolRunID, Command: content, ExitCode: result.ExitCode, Reason: finishReason})
 	_ = sink.Finish(ctx, toolRunID, result, capture.Output(), ctx.Err() != nil)
+	emit(assistant.Event{Type: "command_finished", ToolRunID: toolRunID, Command: content, ExitCode: result.ExitCode, Reason: finishReason})
 }
 
 // providerBlockFor builds the tool-call block a typed command records. The ID is stable so

@@ -452,6 +452,7 @@ export default function ConsolePage({ onSessionExpired, isAdmin = false }: Conso
               conversationId={activeConversation || null}
               aiEnabled={Boolean(status?.ai_enabled)}
               onEvent={onStreamEvent}
+              onFinished={() => void refreshAfterRun()}
             />
           </main>
         </div>
