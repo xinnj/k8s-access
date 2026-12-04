@@ -49,9 +49,9 @@ type Options = {
   saveError?: string;
 };
 
-/** Serves the admin page's dependencies. PUTs are recorded so a test can assert on them. */
+/** Serves the admin page's dependencies. PUTs and test bodies are recorded for assertions. */
 async function asAdmin(page: Page, options: Options = {}) {
-  const state = { settings: options.settings ?? storedSettings, puts: [] as unknown[] };
+  const state = { settings: options.settings ?? storedSettings, puts: [] as unknown[], tests: [] as unknown[] };
   await page.route('**/k8s-access/api/v1/me', (route) =>
     route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(adminUser) }),
   );
@@ -93,13 +93,16 @@ async function asAdmin(page: Page, options: Options = {}) {
       body: JSON.stringify(state.settings),
     });
   });
-  await page.route('**/k8s-access/api/v1/admin/assistant/test', (route) =>
-    route.fulfill({
+  await page.route('**/k8s-access/api/v1/admin/assistant/test', (route) => {
+    if (route.request().method() === 'POST') {
+      state.tests.push(JSON.parse(route.request().postData() || '{}'));
+    }
+    return route.fulfill({
       status: 200,
       contentType: 'application/json',
       body: JSON.stringify(options.testResult ?? { ok: true }),
-    }),
-  );
+    });
+  });
   return state;
 }
 
@@ -147,8 +150,35 @@ test('loads the stored settings without revealing the key', async ({ page }) => 
   await expect(page.getByLabel(/model/i)).toHaveValue('claude-opus-5-5');
   const key = page.getByLabel(/api key/i);
   await expect(key).toHaveValue('');
-  await expect(page.getByText(/a key is stored/i)).toBeVisible();
+  // The empty field itself must say the key is stored: an empty box with a hint elsewhere
+  // reads as "the key was lost".
+  await expect(key).toHaveAttribute('placeholder', /a key is stored/i);
   await expect(page.getByText(/sk-/)).toHaveCount(0);
+});
+
+test('after save the key field says a key is stored', async ({ page }) => {
+  // The reported bug: saving cleared the key field with no visible sign that the key was
+  // kept, and the next save looked like it would wipe it.
+  await asAdmin(page, { settings: emptySettings });
+  await page.goto('/#/admin/assistant');
+  await page.getByLabel(/base url/i).fill('https://api.anthropic.com');
+  await page.getByLabel(/model/i).fill('claude-opus-5-5');
+  await page.getByLabel(/api key/i).fill('sk-ant-secret');
+  await page.getByRole('button', { name: /^save$/i }).click();
+
+  const key = page.getByLabel(/api key/i);
+  await expect(key).toHaveValue('');
+  await expect(key).toHaveAttribute('placeholder', /a key is stored/i);
+
+  // Coming back later: the hint survives a reload, and saving again keeps the key.
+  // (Reload instead of a second immediate click: antd's loading icon lingers in the
+  // accessibility tree just after a save, which makes an anchored button name flaky.)
+  await page.reload();
+  await expect(key).toHaveAttribute('placeholder', /a key is stored/i);
+  const put = page.waitForRequest((r) => r.method() === 'PUT');
+  await page.getByRole('button', { name: /^save$/i }).click();
+  const body = JSON.parse((await put).postData() || '{}');
+  expect('api_key' in body).toBe(false);
 });
 
 test('saves without resending the stored key', async ({ page }) => {
@@ -188,6 +218,43 @@ test('a failed test shows the provider error', async ({ page }) => {
   await page.goto('/#/admin/assistant');
   await page.getByRole('button', { name: /test connection/i }).click();
   await expect(page.getByText(/invalid key/i)).toBeVisible();
+});
+
+test('test connection sends the unsaved form values', async ({ page }) => {
+  // The reported bug: the endpoint tested the stored row, so an edit could not be tested
+  // without saving it first.
+  const state = await asAdmin(page);
+  await page.goto('/#/admin/assistant');
+  await page.getByLabel(/model/i).fill('claude-sonnet-5-5');
+  const posted = page.waitForRequest(
+    (request) => request.method() === 'POST' && request.url().endsWith('/admin/assistant/test'),
+  );
+  await page.getByRole('button', { name: /test connection/i }).click();
+  const body = JSON.parse((await posted).postData() || '{}');
+  expect(body.model).toBe('claude-sonnet-5-5');
+  // A blank key field keeps the stored key, so the body must omit it rather than send ''.
+  expect('api_key' in body).toBe(false);
+  // Testing must never write.
+  expect(state.puts.length).toBe(0);
+  await expect(page.getByText(/connection works/i)).toBeVisible();
+});
+
+test('test connection works before the first save', async ({ page }) => {
+  const state = await asAdmin(page, { settings: emptySettings });
+  await page.goto('/#/admin/assistant');
+  // The form starts on Anthropic by default, so the three fields below are the whole config.
+  await page.getByLabel(/base url/i).fill('https://api.anthropic.com');
+  await page.getByLabel(/model/i).fill('claude-opus-5-5');
+  await page.getByLabel(/api key/i).fill('sk-ant-unsaved');
+  const posted = page.waitForRequest(
+    (request) => request.method() === 'POST' && request.url().endsWith('/admin/assistant/test'),
+  );
+  await page.getByRole('button', { name: /test connection/i }).click();
+  const body = JSON.parse((await posted).postData() || '{}');
+  expect(body.api_key).toBe('sk-ant-unsaved');
+  expect(body.model).toBe('claude-opus-5-5');
+  expect(state.puts.length).toBe(0);
+  await expect(page.getByText(/connection works/i)).toBeVisible();
 });
 
 test('a first save requires a key', async ({ page }) => {

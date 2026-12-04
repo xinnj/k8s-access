@@ -61,7 +61,9 @@ export default function ProviderForm({ initial, onSaved }: ProviderFormProps) {
         method: 'PUT',
         body: JSON.stringify(payload),
       });
-      setForm((current) => ({ ...current, baseUrl: saved.base_url }));
+      // Drop the typed key from component state once it is stored; the field falls back to
+      // the "A key is stored" placeholder.
+      setForm((current) => ({ ...current, baseUrl: saved.base_url, apiKey: undefined }));
       setKeyTouched(false);
       onSaved(saved);
       message.success('AI provider saved.');
@@ -76,8 +78,12 @@ export default function ProviderForm({ initial, onSaved }: ProviderFormProps) {
     setTesting(true);
     setTestResult(null);
     try {
+      // Send the form's current values, saved or not: the admin must be able to test before
+      // the first save and to test an edit without saving it. The server falls back to the
+      // stored key when api_key is omitted.
       const result = await api<{ ok: boolean; error?: string }>('/api/v1/admin/assistant/test', {
         method: 'POST',
+        body: JSON.stringify(toSavePayload(form, keyTouched)),
       });
       setTestResult(
         result.ok
@@ -130,13 +136,15 @@ export default function ProviderForm({ initial, onSaved }: ProviderFormProps) {
           onChange={(event) => setForm((current) => ({ ...current, model: event.target.value }))}
         />
       </Form.Item>
-      <Form.Item
-        label="API key"
-        extra={storedKey ? 'A key is stored. Leave blank to keep it.' : 'Required on the first save.'}
-      >
+      <Form.Item label="API key">
         <Input.Password
           aria-label="API key"
           autoComplete="new-password"
+          // The key is never rendered again, so the empty field itself must say one is
+          // stored. A blank box with the hint elsewhere reads as a lost key.
+          placeholder={
+            storedKey ? 'A key is stored. Leave blank to keep it.' : 'Required on the first save.'
+          }
           value={form.apiKey ?? ''}
           onChange={(event) => {
             setKeyTouched(true);

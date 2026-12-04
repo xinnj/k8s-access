@@ -346,7 +346,8 @@ func (s *Server) heartbeat(w http.ResponseWriter, flusher http.Flusher, writeMu 
 	}
 }
 
-// assistantProvider builds the provider from settings or the injected fake.
+// assistantProvider builds the provider from the stored settings. It refuses when the
+// provider is disabled, because that gate is about chat, not connectivity.
 func (s *Server) assistantProvider(ctx context.Context) (provider.Provider, error) {
 	settings, err := s.db.GetLLMSettings(ctx)
 	if err != nil {
@@ -355,16 +356,39 @@ func (s *Server) assistantProvider(ctx context.Context) (provider.Provider, erro
 	if !settings.Enabled {
 		return nil, errors.New("assistant is disabled")
 	}
+	// Check the test hook before decrypting: an injected fake needs no usable key.
 	if s.assistantProviderFunc != nil {
 		return s.assistantProviderFunc(*settings)
 	}
-	apiKey, err := s.cipher.Decrypt(settings.APIKeyEnc)
+	apiKey, err := s.decryptAPIKey(settings.APIKeyEnc)
 	if err != nil {
 		return nil, err
 	}
+	return s.providerFromSettings(*settings, apiKey)
+}
+
+// decryptAPIKey turns the stored ciphertext into the plaintext key.
+func (s *Server) decryptAPIKey(encrypted string) (string, error) {
+	if s.cipher == nil {
+		return "", errors.New("encryption is not configured")
+	}
+	apiKey, err := s.cipher.Decrypt(encrypted)
+	if err != nil {
+		return "", err
+	}
+	return string(apiKey), nil
+}
+
+// providerFromSettings builds a provider from explicit values. It does not consult the
+// database, so "Test connection" can build one from unsaved form values and from a
+// disabled provider — enabling is the last step of configuration, not the first.
+func (s *Server) providerFromSettings(settings store.LLMSettings, apiKey string) (provider.Provider, error) {
+	if s.assistantProviderFunc != nil {
+		return s.assistantProviderFunc(settings)
+	}
 	cfg := provider.Config{
 		BaseURL: settings.BaseURL,
-		APIKey:  string(apiKey),
+		APIKey:  apiKey,
 		Model:   settings.Model,
 		Timeout: time.Duration(settings.TimeoutSeconds) * time.Second,
 	}

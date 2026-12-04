@@ -1,8 +1,11 @@
 package portal
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/url"
 	"strings"
@@ -132,12 +135,18 @@ func (s *Server) handlePutAssistantSettings(w http.ResponseWriter, r *http.Reque
 	s.handleGetAssistantSettings(w, r)
 }
 
+// handleTestAssistantSettings checks one provider configuration with a minimal request.
+// The body is optional: when present it is the form's current values, saved or not, so an
+// administrator can test before the first save and can test an edit without saving it.
+// A body-less POST tests the stored settings. The AI on/off switch is ignored: it gates
+// chat, and an administrator configures and tests before enabling.
 func (s *Server) handleTestAssistantSettings(w http.ResponseWriter, r *http.Request) {
-	if _, err := s.db.GetLLMSettings(r.Context()); err != nil {
-		writeJSON(w, http.StatusOK, map[string]any{"ok": false, "error": "assistant is not configured"})
+	settings, apiKey, errText := s.testableSettings(w, r)
+	if errText != "" {
+		writeJSON(w, http.StatusOK, map[string]any{"ok": false, "error": errText})
 		return
 	}
-	providerImpl, err := s.assistantProvider(r.Context())
+	providerImpl, err := s.providerFromSettings(settings, apiKey)
 	if err != nil {
 		writeJSON(w, http.StatusOK, map[string]any{"ok": false, "error": "could not build the provider"})
 		return
@@ -149,4 +158,70 @@ func (s *Server) handleTestAssistantSettings(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+// testableSettings resolves the configuration to test: the request body when one was sent,
+// otherwise the stored row. An empty api_key in the body means "keep the stored key", the
+// same rule the save endpoint uses. The returned error text is meant for the administrator.
+func (s *Server) testableSettings(w http.ResponseWriter, r *http.Request) (store.LLMSettings, string, string) {
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBodyBytes))
+	if err != nil {
+		return store.LLMSettings{}, "", "could not read the request"
+	}
+	if len(bytes.TrimSpace(body)) == 0 {
+		stored, err := s.db.GetLLMSettings(r.Context())
+		if err != nil {
+			if errors.Is(err, store.ErrNotFound) {
+				return store.LLMSettings{}, "", "assistant is not configured"
+			}
+			return store.LLMSettings{}, "", "could not load assistant settings"
+		}
+		apiKey, err := s.decryptAPIKey(stored.APIKeyEnc)
+		if err != nil {
+			return store.LLMSettings{}, "", "could not decrypt the stored api key"
+		}
+		return *stored, apiKey, ""
+	}
+
+	var request assistantSettingsRequest
+	decoder := json.NewDecoder(bytes.NewReader(body))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&request); err != nil {
+		return store.LLMSettings{}, "", "invalid request body"
+	}
+	// The form always sends these; supply defaults so a script can test with only the
+	// fields that affect connectivity.
+	if request.MaxOutputTokens <= 0 {
+		request.MaxOutputTokens = 4096
+	}
+	if request.TimeoutSeconds <= 0 {
+		request.TimeoutSeconds = 120
+	}
+	if err := validateAssistantSettings(request); err != nil {
+		return store.LLMSettings{}, "", err.Error()
+	}
+	apiKey := strings.TrimSpace(request.APIKey)
+	if apiKey == "" {
+		// The key is write-only; a blank field keeps whatever is stored.
+		existing, err := s.db.GetLLMSettings(r.Context())
+		if err == nil {
+			apiKey, err = s.decryptAPIKey(existing.APIKeyEnc)
+			if err != nil {
+				return store.LLMSettings{}, "", "could not decrypt the stored api key"
+			}
+		} else if !errors.Is(err, store.ErrNotFound) {
+			return store.LLMSettings{}, "", "could not load assistant settings"
+		}
+	}
+	if apiKey == "" {
+		return store.LLMSettings{}, "", "api_key is required to test the connection"
+	}
+	return store.LLMSettings{
+		Provider:        request.Provider,
+		BaseURL:         strings.TrimRight(strings.TrimSpace(request.BaseURL), "/"),
+		Model:           strings.TrimSpace(request.Model),
+		MaxOutputTokens: request.MaxOutputTokens,
+		TimeoutSeconds:  request.TimeoutSeconds,
+		Enabled:         true,
+	}, apiKey, ""
 }
