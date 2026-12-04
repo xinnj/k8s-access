@@ -662,15 +662,17 @@ func replay(onEvent func(assistant.ExecEvent), events []assistant.ExecEvent) {
 	}
 }
 
-// isUnauthorized matches the two places a rejected chat token is reported: the API
-// server (an "Error from server (Unauthorized)" line) and the gateway, which answers
-// before the API server is reached with a bare "invalid or expired token". Application
-// log lines are never matched: only a failed command's stderr tail is checked.
+// isUnauthorized matches the three places a rejected chat token is reported: the API
+// server (an "Error from server (Unauthorized)" line), the gateway, which answers before
+// the API server is reached with a bare "invalid or expired token", and kubectl's generic
+// rendering of any 401 with a non-JSON body. Application log lines are never matched: only
+// a failed command's stderr tail is checked.
 func isUnauthorized(stderr string) bool {
 	if strings.Contains(stderr, "(Unauthorized)") && strings.Contains(stderr, "Error from server") {
 		return true
 	}
-	return strings.Contains(stderr, "invalid or expired token")
+	return strings.Contains(stderr, "invalid or expired token") ||
+		strings.Contains(stderr, "the server has asked for the client to provide credentials")
 }
 
 // runConfirmer waits for the user's click on a mutation.

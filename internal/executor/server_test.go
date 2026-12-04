@@ -86,6 +86,27 @@ func TestServerRejectsUnknownToolAndMethods(t *testing.T) {
 	}
 }
 
+func TestServerRejectsMissingKubeconfig(t *testing.T) {
+	// kubectl falls back to the in-cluster configuration when the kubeconfig file is
+	// empty, which authenticates as the pod's (absent) service account and turns a missing
+	// credential into an opaque "you must be logged in" 401. Refuse the request instead.
+	dir := t.TempDir()
+	script := filepath.Join(dir, "fake-kubectl")
+	if err := os.WriteFile(script, []byte("#!/bin/sh\necho SHOULD-NOT-RUN\n"), 0o755); err != nil {
+		t.Fatalf("write script: %v", err)
+	}
+	server := NewServer(Config{KubectlPath: script, HelmPath: script, MaxOutputBytes: 1024})
+	recorder := httptest.NewRecorder()
+	payload := `{"argv":["kubectl","version"],"kubeconfig":"   ","timeout_seconds":60,"idle_timeout_seconds":300}`
+	server.Handler().ServeHTTP(recorder, httptest.NewRequest(http.MethodPost, "/execute", strings.NewReader(payload)))
+	if recorder.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d body = %q, want 400", recorder.Code, recorder.Body.String())
+	}
+	if strings.Contains(recorder.Body.String(), "SHOULD-NOT-RUN") {
+		t.Fatal("the command ran without credentials")
+	}
+}
+
 func TestServerPassesKubeconfigAndCleanEnvironment(t *testing.T) {
 	dir := t.TempDir()
 	script := filepath.Join(dir, "fake-kubectl")

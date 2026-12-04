@@ -82,6 +82,15 @@ func (s *Server) handleExecute(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
+	// An empty kubeconfig file makes kubectl fall back to the in-cluster configuration,
+	// which authenticates as a service account the executor does not have. That turns a
+	// missing credential into an opaque "you must be logged in" 401 on the first API call.
+	if strings.TrimSpace(request.Kubeconfig) == "" {
+		http.Error(w, "kubeconfig is required", http.StatusBadRequest)
+		return
+	}
+	// The kubeconfig also carries the token; only the server line is ever logged.
+	s.logger.Info("executor running command", "tool", tool, "server", kubeconfigServer(request.Kubeconfig))
 
 	dir, err := os.MkdirTemp("", "k8s-executor-")
 	if err != nil {
@@ -286,6 +295,18 @@ func watchIdle(idle time.Duration, mu *sync.Mutex, lastSeen *time.Time, stop <-c
 			}
 		}
 	}
+}
+
+// kubeconfigServer extracts the first "server:" value for logs. The kubeconfig also holds
+// a token, so only this one line is ever read.
+func kubeconfigServer(config string) string {
+	for _, line := range strings.Split(config, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if strings.HasPrefix(trimmed, "server:") {
+			return strings.TrimSpace(strings.TrimPrefix(trimmed, "server:"))
+		}
+	}
+	return ""
 }
 
 // cleanEnv returns a minimal environment without proxies or injected credentials.

@@ -264,6 +264,27 @@ func TestRunRetriesGatewayPlaintextUnauthorized(t *testing.T) {
 	}
 }
 
+func TestRunRetriesClientCredentialsUnauthorized(t *testing.T) {
+	// kubectl reports a 401 with a non-JSON body (the gateway's or the API server's) as
+	// "the server has asked for the client to provide credentials". That is exactly the
+	// text the live ci deployment produced, and it must trigger the same one retry.
+	ts, login, _, executorFake, conversationID := setupAssistantRun(t,
+		[]provider.Response{toolTurn("kubectl version"), textTurn("done")},
+		[]assistant.ExecResult{
+			{ExitCode: 1, StderrTail: "error: You must be logged in to the server (the server has asked for the client to provide credentials)"},
+			{ExitCode: 0},
+		})
+
+	resp := startAssistantRun(t, ts, login, conversationID, "check the cluster")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d", resp.StatusCode)
+	}
+	_ = readBody(t, resp)
+	if executorFake.count() != 2 {
+		t.Fatalf("executor calls = %d, want a retry after the credentials 401", executorFake.count())
+	}
+}
+
 func TestRunStopsAfterSecondUnauthorized(t *testing.T) {
 	// A retry that fails with the same 401 ends the command; it must not loop.
 	ts, login, _, executorFake, conversationID := setupAssistantRun(t,

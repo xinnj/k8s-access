@@ -9,15 +9,23 @@ test.skip(
   'set E2E_BASE_URL, E2E_EMAIL and E2E_PASSWORD to run the live smoke test',
 );
 
-/** Logs in through the local form and waits for the landing page. */
+/**
+ * Signs in through whichever login the deployment offers: the portal's own form when it
+ * is on the page, or the identity provider's form after the redirect.
+ */
 async function signIn(page: Page) {
   await page.goto(baseURL!);
-  if (!page.url().startsWith(baseURL!)) {
-    test.skip(true, 'the portal redirected to an identity provider; live SSO is not automated');
+  if (page.url().startsWith(baseURL!)) {
+    await page.getByLabel('Email').fill(email!);
+    await page.getByLabel('Password').fill(password!);
+  } else {
+    // Keycloak's login form; the deployment enables OIDC, which disables local login.
+    // Address the inputs by id: getByLabel('Password') also matches the "Show password"
+    // toggle button.
+    await page.locator('input#username').fill(email!);
+    await page.locator('input#password').fill(password!);
   }
-  await page.getByLabel('Email').fill(email!);
-  await page.getByLabel('Password').fill(password!);
-  await page.getByRole('button', { name: 'Sign in' }).click();
+  await page.getByRole('button', { name: /^sign in$/i }).click();
   await expect(page.getByRole('heading', { name: 'My access' })).toBeVisible({
     timeout: 30_000,
   });
