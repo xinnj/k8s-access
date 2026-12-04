@@ -10,9 +10,13 @@ import {
   PlusOutlined,
   SearchOutlined,
 } from '@ant-design/icons';
-import type { ConsoleConversation } from '../api';
+import type { ConsoleCluster, ConsoleConversation, ConsoleStatus } from '../api';
+import AIFlag from './AIFlag';
 
 interface TitleBarProps {
+  /** The cluster whose console is open; it is named once, here (D36). */
+  cluster: ConsoleCluster | null;
+  status: ConsoleStatus | null;
   conversation: ConsoleConversation | null;
   listVisible: boolean;
   onToggleList: () => void;
@@ -27,8 +31,12 @@ interface TitleBarProps {
  * One title bar for the console. It holds the single "New conversation" control, the list
  * toggle, and one menu for the open conversation, so there is never a second button doing
  * the same job or an unlabelled arrow standing in for "archive".
+ *
+ * Order follows the mockup: list toggle, cluster, AI flag, divider, conversation title.
  */
 export default function TitleBar({
+  cluster,
+  status,
   conversation,
   listVisible,
   onToggleList,
@@ -63,6 +71,14 @@ export default function TitleBar({
         icon={listVisible ? <MenuFoldOutlined /> : <MenuUnfoldOutlined />}
         onClick={onToggleList}
       />
+      {cluster ? (
+        <span className="console-tb-cluster">
+          <span className="console-tb-dot" aria-hidden="true" />
+          {cluster.name}
+        </span>
+      ) : null}
+      <AIFlag status={status} />
+      <span className="console-tb-divider" aria-hidden="true" />
       <span className="console-tb-title">{conversation?.title || 'Cluster console'}</span>
       <span className="console-tb-actions">
         <Button type="primary" size="small" icon={<PlusOutlined />} onClick={onNew}>

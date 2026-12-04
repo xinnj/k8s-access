@@ -17,7 +17,6 @@ import {
   type ToolRunDTO,
 } from '../api';
 import Composer from '../console/Composer';
-import AIFlag from '../console/AIFlag';
 import SearchBar from '../console/SearchBar';
 import Transcript, { transcriptSearchItems } from '../console/Transcript';
 import TitleBar from '../console/TitleBar';
@@ -179,15 +178,48 @@ export default function ConsolePage({ onSessionExpired, isAdmin = false }: Conso
     };
   }, [activeConversation, handleError]);
 
-  const onStreamEvent = useCallback((event: ConsoleEvent) => {
-    if (event.type === 'run_finished' || event.type === 'command_finished') {
-      setStreamNotice('');
-      return;
+  // Reloads the open conversation, or finds the one a typed command auto-created (D32).
+  // Without this the page never shows the result of what was just sent.
+  const refreshAfterRun = useCallback(async () => {
+    try {
+      if (activeConversation) {
+        const response = await fetchConversation(activeConversation);
+        setMessages(response.messages ?? []);
+        setToolRuns(response.tool_runs ?? []);
+        return;
+      }
+      if (!activeId) return;
+      const list = await fetchConversations(activeId);
+      setConversations(list.conversations);
+      const newest = list.conversations[0];
+      if (!newest) return;
+      setActiveConversation(newest.id);
+      setHash(activeId, newest.id);
+      const response = await fetchConversation(newest.id);
+      setMessages(response.messages ?? []);
+      setToolRuns(response.tool_runs ?? []);
+    } catch (err) {
+      handleError(err);
     }
-    if (event.type === 'error') {
-      setStreamNotice(event.reason ?? 'the run failed');
-    }
-  }, []);
+  }, [activeConversation, activeId, handleError]);
+
+  const onStreamEvent = useCallback(
+    (event: ConsoleEvent) => {
+      if (
+        event.type === 'run_finished' ||
+        event.type === 'command_finished' ||
+        event.type === 'command_denied'
+      ) {
+        setStreamNotice('');
+        void refreshAfterRun();
+        return;
+      }
+      if (event.type === 'error') {
+        setStreamNotice(event.reason ?? 'the run failed');
+      }
+    },
+    [refreshAfterRun],
+  );
 
   // Sends one tool run's output to the model with the user's explicit consent (D37, D39).
   // The stored run is untouched; the output arrives as a new turn in this conversation.
@@ -330,10 +362,9 @@ export default function ConsolePage({ onSessionExpired, isAdmin = false }: Conso
 
   return (
     <div className="console-page">
-      <div className="console-page-head">
-        <AIFlag status={status} />
-      </div>
       <TitleBar
+        cluster={activeCluster ?? null}
+        status={status}
         conversation={activeConversationMeta}
         listVisible={listVisible}
         onToggleList={toggleList}
@@ -369,9 +400,7 @@ export default function ConsolePage({ onSessionExpired, isAdmin = false }: Conso
         <div className="console-body">
           {listVisible ? (
             <aside className="console-list" aria-label="Conversations">
-              <div className="console-list-label">
-                {activeCluster ? `${activeCluster.name} · conversations` : 'Conversations'}
-              </div>
+              <div className="console-list-label">Conversations</div>
               {conversations.length === 0 ? (
                 <div className="console-list-empty">No conversations yet</div>
               ) : (

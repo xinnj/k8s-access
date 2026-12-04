@@ -132,6 +132,10 @@ func (s *Server) serveHTTP(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		if errors.Is(err, ErrUnauthorized) {
 			s.metrics.Unauthorized.Add(1)
+			// A rejected token is the hardest live failure to diagnose: kubectl reports only
+			// "the server has asked for the client to provide credentials", and the reason
+			// has to be recovered from the gateway. The reason carries no token material.
+			s.logger.Warn("gateway rejected token", "cluster", clusterName, "path", targetPath, "reason", err.Error())
 			w.Header().Set("WWW-Authenticate", "Bearer")
 			http.Error(w, "invalid or expired token", http.StatusUnauthorized)
 			return
@@ -317,22 +321,22 @@ func (s *Server) loadToken(ctx context.Context, plaintext string) (*tokenState, 
 	config, err := s.db.GetKubeconfigByHash(ctx, hash)
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
-			return nil, ErrUnauthorized
+			return nil, fmt.Errorf("%w: token is not in the database", ErrUnauthorized)
 		}
 		return nil, err
 	}
 	if config.ExpiresAt != nil && !config.ExpiresAt.After(s.now()) {
-		return nil, ErrUnauthorized
+		return nil, fmt.Errorf("%w: token expired at %s", ErrUnauthorized, config.ExpiresAt.Format(time.RFC3339))
 	}
 	user, err := s.db.GetUserByID(ctx, config.UserID)
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
-			return nil, ErrUnauthorized
+			return nil, fmt.Errorf("%w: the token's user no longer exists", ErrUnauthorized)
 		}
 		return nil, err
 	}
 	if !user.Enabled {
-		return nil, ErrUnauthorized
+		return nil, fmt.Errorf("%w: the token's user is disabled", ErrUnauthorized)
 	}
 	groups, err := s.db.ListUserGroups(ctx, user.ID)
 	if err != nil {
@@ -345,10 +349,10 @@ func (s *Server) loadToken(ctx context.Context, plaintext string) (*tokenState, 
 
 func validateTokenState(state *tokenState, now time.Time) error {
 	if state.config.ExpiresAt != nil && !state.config.ExpiresAt.After(now) {
-		return ErrUnauthorized
+		return fmt.Errorf("%w: cached token expired at %s", ErrUnauthorized, state.config.ExpiresAt.Format(time.RFC3339))
 	}
 	if !state.user.Enabled {
-		return ErrUnauthorized
+		return fmt.Errorf("%w: cached token's user is disabled", ErrUnauthorized)
 	}
 	return nil
 }

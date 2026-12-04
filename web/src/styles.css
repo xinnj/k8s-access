@@ -908,12 +908,6 @@ body {
   margin-left: auto;
 }
 
-.console-page-head {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-
 .ai-flag {
   display: inline-flex;
   align-items: center;
@@ -1123,6 +1117,33 @@ body {
   border-bottom: 1px solid #d5dee8;
 }
 
+.console-tb-cluster {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  flex: 0 0 auto;
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  color: #0f172a;
+  white-space: nowrap;
+}
+
+.console-tb-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #0891b2;
+  flex: 0 0 auto;
+}
+
+.console-tb-divider {
+  width: 1px;
+  height: 20px;
+  background: #d5dee8;
+  flex: 0 0 auto;
+}
+
 .console-tb-title {
   flex: 1 1 auto;
   min-width: 0;
@@ -1132,6 +1153,14 @@ body {
   font-size: 14px;
   font-weight: 600;
   color: #0f172a;
+}
+
+/* On a phone the conversation title is the first thing to give up its space, like the
+   mockup: the cluster and the AI flag identify the page. */
+@media (max-width: 640px) {
+  .console-tb-title {
+    display: none;
+  }
 }
 
 .console-tb-actions {

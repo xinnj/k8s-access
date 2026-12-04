@@ -240,3 +240,139 @@ test('the mode chip follows the input', async ({ page }) => {
   await expect(page.getByText(/Ask the AI/)).toBeVisible();
   await expect(page.getByRole('button', { name: 'Send' })).toBeVisible();
 });
+
+// ---- the title bar matches the mockup: cluster, AI flag, then the conversation ----
+
+test('the title bar holds the cluster name and the AI flag', async ({ page }) => {
+  await signedIn(page);
+  await page.goto('/#/console?cluster=c1');
+  const bar = page.locator('.console-titlebar');
+  await expect(bar.getByText('prod', { exact: true })).toBeVisible();
+  await expect(bar.getByText('AI on')).toBeVisible();
+});
+
+test('the title bar shows the open conversation after a divider', async ({ page }) => {
+  await signedIn(page, {
+    '/api/v1/me/assistant/conversations': {
+      conversations: [
+        {
+          id: 'conv1',
+          cluster_id: 'c1',
+          cluster_name: 'prod',
+          title: 'existing chat',
+          status: 'active',
+          last_activity_at: '2026-12-04T10:00:00Z',
+        },
+      ],
+    },
+    '/api/v1/me/assistant/conversations/conv1': {
+      conversation: {
+        id: 'conv1',
+        cluster_id: 'c1',
+        cluster_name: 'prod',
+        title: 'existing chat',
+        status: 'active',
+        last_activity_at: '2026-12-04T10:00:00Z',
+      },
+      messages: [],
+      tool_runs: [],
+    },
+  });
+  await page.goto('/#/console?cluster=c1&conversation=conv1');
+  const bar = page.locator('.console-titlebar');
+  await expect(bar.getByText('prod', { exact: true })).toBeVisible();
+  await expect(bar.getByText('AI on')).toBeVisible();
+  await expect(bar.getByText('existing chat', { exact: true })).toBeVisible();
+});
+
+// ---- a run the server finishes must appear without a manual reload ----
+
+const conv1 = {
+  id: 'conv1',
+  cluster_id: 'c1',
+  cluster_name: 'prod',
+  title: 'existing chat',
+  status: 'active',
+  last_activity_at: '2026-12-04T10:00:00Z',
+};
+
+const storedRun = {
+  ID: 'run1',
+  Command: 'kubectl get pods',
+  Classification: 'read_only',
+  Mode: 'display',
+  Initiator: 'user',
+  Status: 'finished',
+  ExitCode: 0,
+  Output: 'NAME READY\napi-1 1/1',
+  OutputBytes: 20,
+  OutputLines: 2,
+  Sensitive: false,
+};
+
+test('shows the finished command in the transcript', async ({ page }) => {
+  // The reported bug: the command ran, the server stored it, and the page never reloaded,
+  // so it looked as if the input had not been sent at all.
+  await signedIn(page, { '/api/v1/me/assistant/conversations': { conversations: [conv1] } });
+  let detailCalls = 0;
+  await page.route('**/k8s-access/api/v1/me/assistant/conversations/conv1', (route) => {
+    detailCalls += 1;
+    return route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        conversation: conv1,
+        messages: [],
+        tool_runs: detailCalls > 1 ? [storedRun] : [],
+      }),
+    });
+  });
+  await page.route('**/k8s-access/api/v1/me/assistant/console/messages', (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: 'text/event-stream',
+      body: 'data: {"type":"command_finished","exit_code":0}\n\n',
+    }),
+  );
+
+  await page.goto('/#/console?cluster=c1');
+  await page.getByRole('textbox', { name: /command or question/i }).fill('kubectl get pods');
+  await page.getByRole('button', { name: 'Run' }).click();
+  await expect(page.locator('.cmd')).toHaveCount(1);
+  await expect(page.getByText('NAME READY')).toBeVisible();
+  expect(detailCalls).toBeGreaterThan(1);
+});
+
+test('opens the conversation a first command created', async ({ page }) => {
+  // With no conversation open the server auto-creates one (D32); the page has to find it.
+  await signedIn(page, { '/api/v1/me/assistant/conversations': { conversations: [] } });
+  let created = false;
+  await page.route(/assistant\/conversations\?cluster_id=/, (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ conversations: created ? [conv1] : [] }),
+    }),
+  );
+  await page.route('**/k8s-access/api/v1/me/assistant/conversations/conv1', (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ conversation: conv1, messages: [], tool_runs: [storedRun] }),
+    }),
+  );
+  await page.route('**/k8s-access/api/v1/me/assistant/console/messages', (route) => {
+    created = true;
+    return route.fulfill({
+      status: 200,
+      contentType: 'text/event-stream',
+      body: 'data: {"type":"command_finished","exit_code":0}\n\n',
+    });
+  });
+
+  await page.goto('/#/console?cluster=c1');
+  await page.getByRole('textbox', { name: /command or question/i }).fill('kubectl get pods');
+  await page.getByRole('button', { name: 'Run' }).click();
+  await expect(page).toHaveURL(/conversation=conv1/);
+  await expect(page.locator('.cmd')).toHaveCount(1);
+});
