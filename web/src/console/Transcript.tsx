@@ -8,6 +8,9 @@ interface TranscriptProps {
   toolRuns: ToolRunDTO[];
   /** Lower-case search text; a card that contains it is forced open. */
   query?: string;
+  /** Whether the conversation can reach the model, so analysis is possible. */
+  aiEnabled?: boolean;
+  onAnalyze?: (run: ToolRunDTO) => void;
 }
 
 /** The stored content of a message is a provider Block array or a plain text object. */
@@ -54,7 +57,13 @@ export function transcriptSearchItems(
  * The stored conversation: messages in order, with each tool run rendered as a command
  * card.
  */
-export default function Transcript({ messages, toolRuns, query = '' }: TranscriptProps) {
+export default function Transcript({
+  messages,
+  toolRuns,
+  query = '',
+  aiEnabled = false,
+  onAnalyze,
+}: TranscriptProps) {
   const sorted = [...messages].sort((left, right) => left.Seq - right.Seq);
   const needle = query.trim().toLowerCase();
   return (
@@ -85,6 +94,8 @@ export default function Transcript({ messages, toolRuns, query = '' }: Transcrip
             run={run}
             forceOpen={hit}
             highlight={hit ? query.trim() : ''}
+            aiEnabled={aiEnabled}
+            onAnalyze={onAnalyze}
           />
         );
       })}

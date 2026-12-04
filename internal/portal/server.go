@@ -191,6 +191,7 @@ func (s *Server) routes() {
 	s.mux.Handle("POST "+base+"/api/v1/me/assistant/console/messages", s.requireAuth(s.handleConsoleMessage))
 	s.mux.Handle("GET "+base+"/api/v1/me/assistant/conversations/{id}/stream", s.requireAuth(s.handleAssistantStream))
 	s.mux.Handle("POST "+base+"/api/v1/me/assistant/conversations/{id}/tool-runs/{runID}/decision", s.requireAuth(s.handleAssistantDecision))
+	s.mux.Handle("POST "+base+"/api/v1/me/assistant/conversations/{id}/tool-runs/{runID}/analyze", s.requireAuth(s.handleAssistantAnalyze))
 	s.mux.Handle("POST "+base+"/api/v1/me/assistant/conversations/{id}/streams/{runID}/stop", s.requireAuth(s.handleAssistantStop))
 
 	s.mux.Handle("GET "+base+"/api/v1/admin/assistant/settings", s.requireAdmin(s.handleGetAssistantSettings))

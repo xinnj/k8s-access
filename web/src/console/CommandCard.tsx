@@ -10,6 +10,10 @@ interface CommandCardProps {
   forceOpen?: boolean;
   /** The search term to mark inside the output, already trimmed. */
   highlight?: string;
+  /** The conversation can reach the model, so analysis is possible at all. */
+  aiEnabled?: boolean;
+  /** Called with the run when the user asks the AI about the output. */
+  onAnalyze?: (run: ToolRunDTO) => void;
 }
 
 /** Wraps every case-insensitive match of `term` in a <mark>, splitting the text only. */
@@ -47,12 +51,23 @@ export default function CommandCard({
   running = false,
   forceOpen = false,
   highlight = '',
+  aiEnabled = false,
+  onAnalyze,
 }: CommandCardProps) {
   const [open, setOpen] = useState(false);
   useEffect(() => {
     if (forceOpen) setOpen(true);
   }, [forceOpen]);
   const output = liveOutput ?? run.Output;
+  // D40: any finished typed command the user can see offers analysis, not only failures.
+  // D41: sensitive output is never offered. A model-initiated run needs no offer, because
+  // the model already saw its own output under the normal rules.
+  const canAnalyze =
+    aiEnabled &&
+    Boolean(onAnalyze) &&
+    run.Initiator === 'user' &&
+    run.Sensitive === false &&
+    run.Status === 'finished';
   const badgeClass =
     run.Status === 'finished'
       ? 'done'
@@ -94,6 +109,11 @@ export default function CommandCard({
           {run.Sensitive ? ' · not sent to AI' : ''}
         </span>
         <span className="cmd-acts">
+          {canAnalyze ? (
+            <Button size="small" type="link" onClick={() => onAnalyze?.(run)}>
+              Ask the AI about this
+            </Button>
+          ) : null}
           <Button
             size="small"
             type="link"

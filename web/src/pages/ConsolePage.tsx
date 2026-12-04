@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Alert, Spin } from 'antd';
 import {
   ApiError,
+  BASE_PATH,
   createConversation,
   deleteConversation,
   fetchConsoleClusters,
@@ -21,7 +22,7 @@ import SearchBar from '../console/SearchBar';
 import Transcript, { transcriptSearchItems } from '../console/Transcript';
 import TitleBar from '../console/TitleBar';
 import { useTranscriptSearch } from '../console/useTranscriptSearch';
-import type { ConsoleEvent } from '../console/sse';
+import { streamAssistant, type ConsoleEvent } from '../console/sse';
 
 const LIST_COLLAPSED_KEY = 'console.list.collapsed';
 
@@ -187,6 +188,29 @@ export default function ConsolePage({ onSessionExpired, isAdmin = false }: Conso
       setStreamNotice(event.reason ?? 'the run failed');
     }
   }, []);
+
+  // Sends one tool run's output to the model with the user's explicit consent (D37, D39).
+  // The stored run is untouched; the output arrives as a new turn in this conversation.
+  const analyzeRun = useCallback(
+    async (run: ToolRunDTO) => {
+      if (!activeConversation) return;
+      try {
+        await streamAssistant(
+          BASE_PATH,
+          `/api/v1/me/assistant/conversations/${activeConversation}/tool-runs/${run.ID}/analyze`,
+          {},
+          onStreamEvent,
+          new AbortController().signal,
+        );
+        const refreshed = await fetchConversation(activeConversation);
+        setMessages(refreshed.messages ?? []);
+        setToolRuns(refreshed.tool_runs ?? []);
+      } catch (err) {
+        handleError(err);
+      }
+    },
+    [activeConversation, handleError, onStreamEvent],
+  );
 
   const selectCluster = (id: string) => {
     if (id === activeId) return;
@@ -383,7 +407,13 @@ export default function ConsolePage({ onSessionExpired, isAdmin = false }: Conso
                 <Alert type="warning" showIcon message={`Connection lost: ${streamNotice}`} />
               ) : null}
               {activeConversation ? (
-                <Transcript messages={messages} toolRuns={toolRuns} query={search.query} />
+                <Transcript
+                  messages={messages}
+                  toolRuns={toolRuns}
+                  query={search.query}
+                  aiEnabled={Boolean(status?.ai_enabled)}
+                  onAnalyze={(run) => void analyzeRun(run)}
+                />
               ) : (
                 <div className="console-placeholder">No conversation open yet.</div>
               )}

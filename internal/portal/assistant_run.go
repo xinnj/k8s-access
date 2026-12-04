@@ -87,6 +87,17 @@ func (s *Server) handleAssistantSendMessage(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
+	s.startChatRun(w, r, conversation, user, content, providerImpl)
+}
+
+// startChatRun claims the run slot, opens the SSE stream, stores the user turn and runs the
+// agent. The caller has already checked ownership and provider availability. It is shared by
+// the chat handler and the analyze handler so both obey the same slot and streaming rules.
+func (s *Server) startChatRun(w http.ResponseWriter, r *http.Request,
+	conversation *store.Conversation, user *store.User, content string,
+	providerImpl provider.Provider) {
+	conversationID := conversation.ID
+
 	handle := &runHandle{Stream: assistant.NewStream(1 << 20), pending: map[string]chan bool{}}
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
