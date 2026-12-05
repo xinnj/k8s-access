@@ -89,6 +89,23 @@ test('live console: a question is refused while AI is off, commands still run', 
   await expect(page.getByRole('button', { name: 'Run' })).toBeEnabled();
 });
 
+test('live console: a question reaches the model and the answer is stored', async ({ page }) => {
+  test.setTimeout(180_000);
+  await openConsole(page);
+  const chip = (await page.locator('.ai-flag').innerText()).trim();
+  test.skip(chip === 'AI off', 'AI is disabled on this deployment; chat is refused by design');
+
+  const assistantTurns = page.locator('.console-who', { hasText: 'Assistant' });
+  const before = await assistantTurns.count();
+  await page.getByRole('textbox', { name: /command or question/i }).fill('Reply with the single word: pong');
+  await page.getByRole('button', { name: 'Send' }).click();
+
+  // The answer is stored when the stream closes and then loaded into the transcript.
+  await expect(assistantTurns).toHaveCount(before + 1, { timeout: 120_000 });
+  await expect(page.locator('.console-bubble').last()).not.toBeEmpty();
+  await expect(page.getByText(/Connection lost/i)).toHaveCount(0);
+});
+
 test('live console: results are not credential failures for an ordinary read', async ({ page }) => {
   test.setTimeout(120_000);
   await openConsole(page);
