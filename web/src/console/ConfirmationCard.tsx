@@ -1,0 +1,35 @@
+import { Button } from 'antd';
+
+interface ConfirmationCardProps {
+  command: string;
+  reason?: string;
+  busy?: boolean;
+  onDecision: (approved: boolean) => void;
+}
+
+/**
+ * A mutation waiting for the user's click (D1, D2, D14). Nothing runs until one of these
+ * buttons is pressed, so the exact command is shown, not a summary of it.
+ */
+export default function ConfirmationCard({
+  command,
+  reason,
+  busy = false,
+  onDecision,
+}: ConfirmationCardProps) {
+  return (
+    <div className="console-confirm" role="alertdialog" aria-label="Confirm command">
+      <div className="console-confirm-title">Approve this command?</div>
+      <pre className="console-confirm-cmd">{command}</pre>
+      {reason ? <div className="console-confirm-reason">{reason}</div> : null}
+      <div className="console-confirm-actions">
+        <Button danger type="primary" loading={busy} onClick={() => onDecision(true)}>
+          Approve
+        </Button>
+        <Button loading={busy} onClick={() => onDecision(false)}>
+          Deny
+        </Button>
+      </div>
+    </div>
+  );
+}

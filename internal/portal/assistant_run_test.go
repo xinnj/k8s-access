@@ -365,6 +365,11 @@ func TestConfirmationExpires(t *testing.T) {
 	if !strings.Contains(body, "confirmation_required") || !strings.Contains(body, "command_denied") {
 		t.Fatalf("sse = %s", body)
 	}
+	// The UI must be able to post the decision even when the command auto-created the
+	// conversation, so the event has to name the conversation it belongs to.
+	if !strings.Contains(body, `"conversation_id":"`+conversationID+`"`) {
+		t.Fatalf("confirmation event is missing the conversation id: %s", body)
+	}
 	if executorFake.count() != 0 {
 		t.Fatalf("executed %d commands, want 0", executorFake.count())
 	}

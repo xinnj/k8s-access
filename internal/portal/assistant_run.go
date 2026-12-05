@@ -708,7 +708,7 @@ func (c *runConfirmer) Confirm(ctx context.Context, req assistant.ConfirmRequest
 	toolRunID := run.ID.String()
 	c.emit(assistant.Event{
 		Type: "confirmation_required", ToolRunID: toolRunID, Command: req.Command,
-		Kind: "mutation", Reason: req.Reason,
+		Kind: "mutation", Reason: req.Reason, ConversationID: c.conversationID.String(),
 	})
 	channel := c.handle.registerPending(req.ToolCallID)
 	defer c.handle.unregisterPending(req.ToolCallID)

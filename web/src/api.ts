@@ -341,3 +341,18 @@ export async function deleteConversation(id: string): Promise<void> {
   await api<void>(`/api/v1/me/assistant/conversations/${id}`, { method: 'DELETE' });
 }
 
+/** Approves or denies a mutation that is waiting for the user's click. */
+export async function sendToolRunDecision(
+  conversationId: string,
+  runId: string,
+  approved: boolean,
+): Promise<void> {
+  await api<void>(
+    `/api/v1/me/assistant/conversations/${conversationId}/tool-runs/${runId}/decision`,
+    {
+      method: 'POST',
+      body: JSON.stringify({ decision: approved ? 'approve' : 'deny' }),
+    },
+  );
+}
+

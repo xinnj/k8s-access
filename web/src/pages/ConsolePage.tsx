@@ -10,6 +10,7 @@ import {
   fetchConversation,
   fetchConversations,
   patchConversation,
+  sendToolRunDecision,
   type ConsoleCluster,
   type ConsoleConversation,
   type ConsoleMessage,
@@ -17,6 +18,7 @@ import {
   type ToolRunDTO,
 } from '../api';
 import Composer from '../console/Composer';
+import ConfirmationCard from '../console/ConfirmationCard';
 import SearchBar from '../console/SearchBar';
 import Transcript, { transcriptSearchItems } from '../console/Transcript';
 import TitleBar from '../console/TitleBar';
@@ -78,6 +80,14 @@ export default function ConsolePage({ onSessionExpired, isAdmin = false }: Conso
   const [listVisible, setListVisible] = useState(() => !readListCollapsed());
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  // A mutation the server is holding until the user approves or denies it (D1, D2, D14).
+  const [confirmation, setConfirmation] = useState<{
+    conversationId: string;
+    runId: string;
+    command: string;
+    reason: string;
+  } | null>(null);
+  const [deciding, setDeciding] = useState(false);
 
   const handleError = useCallback(
     (err: unknown) => {
@@ -205,6 +215,27 @@ export default function ConsolePage({ onSessionExpired, isAdmin = false }: Conso
 
   const onStreamEvent = useCallback(
     (event: ConsoleEvent) => {
+      if (event.type === 'confirmation_required') {
+        // The command may have auto-created the conversation (D32), so the event carries
+        // the id the decision has to be posted to.
+        const conversationId = event.conversation_id || activeConversation;
+        if (!conversationId) return;
+        if (event.conversation_id && event.conversation_id !== activeConversation) {
+          setActiveConversation(event.conversation_id);
+          setHash(activeId, event.conversation_id);
+        }
+        setConfirmation({
+          conversationId,
+          runId: event.tool_run_id ?? '',
+          command: event.command ?? '',
+          reason: event.reason ?? '',
+        });
+        return;
+      }
+      if (event.type === 'command_started' || event.type === 'command_denied' || event.type === 'error') {
+        // Approved, denied, or expired: the card has done its job.
+        setConfirmation(null);
+      }
       if (
         event.type === 'run_finished' ||
         event.type === 'command_finished' ||
@@ -218,7 +249,23 @@ export default function ConsolePage({ onSessionExpired, isAdmin = false }: Conso
         setStreamNotice(event.reason ?? 'the run failed');
       }
     },
-    [refreshAfterRun],
+    [activeConversation, activeId, refreshAfterRun],
+  );
+
+  const decide = useCallback(
+    async (approved: boolean) => {
+      if (!confirmation) return;
+      setDeciding(true);
+      try {
+        await sendToolRunDecision(confirmation.conversationId, confirmation.runId, approved);
+        setConfirmation(null);
+      } catch (err) {
+        handleError(err);
+      } finally {
+        setDeciding(false);
+      }
+    },
+    [confirmation, handleError],
   );
 
   // Sends one tool run's output to the model with the user's explicit consent (D37, D39).
@@ -447,6 +494,14 @@ export default function ConsolePage({ onSessionExpired, isAdmin = false }: Conso
                 <div className="console-placeholder">No conversation open yet.</div>
               )}
             </div>
+            {confirmation ? (
+              <ConfirmationCard
+                command={confirmation.command}
+                reason={confirmation.reason}
+                busy={deciding}
+                onDecision={(approved) => void decide(approved)}
+              />
+            ) : null}
             <Composer
               clusterId={activeId}
               conversationId={activeConversation || null}

@@ -9,6 +9,8 @@ test.skip(
   'set E2E_BASE_URL, E2E_EMAIL and E2E_PASSWORD to run the live smoke test',
 );
 
+const basePath = new URL(baseURL ?? 'http://127.0.0.1').pathname.replace(/\/$/, '');
+
 /**
  * Signs in through whichever login the deployment offers: the portal's own form when it
  * is on the page, or the identity provider's form after the redirect.
@@ -157,4 +159,130 @@ test('live console: hiding the conversation list survives a reload', async ({ pa
   await expect(page.getByRole('complementary', { name: /conversations/i })).toHaveCount(0);
   // Leave the browser-wide preference the way a user would expect to find it.
   await page.getByRole('button', { name: /show conversation list/i }).click();
+});
+
+// ---- mutations confirm before anything runs (D1, D2, D14) ----
+
+const harmlessMutation = 'kubectl delete pod k8s-access-live-test-does-not-exist -n default';
+
+test('live console: a mutation asks for confirmation and Deny runs nothing', async ({ page }) => {
+  test.setTimeout(180_000);
+  await openConsole(page);
+  await page.getByRole('textbox', { name: /command or question/i }).fill(harmlessMutation);
+  await page.getByRole('button', { name: 'Run' }).click();
+
+  const card = page.getByRole('alertdialog', { name: /confirm command/i });
+  await expect(card).toBeVisible({ timeout: 30_000 });
+  await expect(card).toContainText('k8s-access-live-test-does-not-exist');
+  await card.getByRole('button', { name: 'Deny' }).click();
+  await expect(card).toHaveCount(0);
+  // The transcript reloads when the denial arrives, which also proves the run was stored.
+  await expect(page.locator('.cmd').last()).toContainText('k8s-access-live-test-does-not-exist', {
+    timeout: 60_000,
+  });
+
+  const run = await page.evaluate(async ({ basePath, needle }) => {
+    const conversations = await (
+      await fetch(`${basePath}/api/v1/me/assistant/conversations`)
+    ).json();
+    for (const conversation of conversations.conversations) {
+      const detail = await (
+        await fetch(`${basePath}/api/v1/me/assistant/conversations/${conversation.id}`)
+      ).json();
+      const hit = (detail.tool_runs ?? []).find((r: { Command: string }) => r.Command.includes(needle));
+      if (hit) return hit;
+    }
+    return null;
+  }, { basePath, needle: 'k8s-access-live-test-does-not-exist' });
+
+  expect(run).not.toBeNull();
+  expect(run.Status).toBe('denied');
+  expect(run.Output).toBe('');
+});
+
+test('live console: approving a harmless mutation runs it', async ({ page }) => {
+  test.setTimeout(180_000);
+  await openConsole(page);
+  const before = await page.locator('.cmd').count();
+  await page.getByRole('textbox', { name: /command or question/i }).fill(harmlessMutation);
+  await page.getByRole('button', { name: 'Run' }).click();
+
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Approve' }).click();
+  await expect(page.locator('.cmd')).toHaveCount(before + 1, { timeout: 60_000 });
+  const card = page.locator('.cmd').last();
+  await expect(card).toContainText('k8s-access-live-test-does-not-exist', { timeout: 60_000 });
+  // The pod never existed, so kubectl reports NotFound and nothing is deleted.
+  await expect(card).toContainText('NotFound', { timeout: 60_000 });
+  await expect(card).toContainText('exit 1');
+});
+
+test('live console: exec and identity flags are rejected before running', async ({ page }) => {
+  test.setTimeout(120_000);
+  await openConsole(page);
+  const before = await page.locator('.cmd').count();
+  const box = page.getByRole('textbox', { name: /command or question/i });
+
+  await box.fill('kubectl exec web-0 -- ls');
+  await page.getByRole('button', { name: 'Run' }).click();
+  await expect(page.getByText(/command is not allowed/i)).toBeVisible({ timeout: 30_000 });
+
+  await box.fill('kubectl get pods --token=abc');
+  await page.getByRole('button', { name: 'Run' }).click();
+  await expect(page.getByText(/flag is not allowed/i)).toBeVisible({ timeout: 30_000 });
+
+  // Rejected input never becomes a command card.
+  await expect(page.locator('.cmd')).toHaveCount(before);
+});
+
+test('live console: Ask the AI about this analyzes one run without changing its mode', async ({ page }) => {
+  test.setTimeout(180_000);
+  await openConsole(page);
+  const chip = (await page.locator('.ai-flag').innerText()).trim();
+  test.skip(chip === 'AI off', 'AI is disabled on this deployment; the offer is hidden by design');
+
+  const card = await runCommand(page, 'kubectl version');
+  await expect(card).toContainText('exit 0', { timeout: 60_000 });
+
+  const assistantTurns = page.locator('.console-who', { hasText: 'Assistant' });
+  const before = await assistantTurns.count();
+  await card.getByRole('button', { name: /ask the ai about this/i }).click();
+  await expect(assistantTurns).toHaveCount(before + 1, { timeout: 120_000 });
+
+  // D39: the excerpt enters the conversation once; the stored run stays in display mode.
+  const run = await page.evaluate(async ({ basePath }) => {
+    const conversations = await (
+      await fetch(`${basePath}/api/v1/me/assistant/conversations`)
+    ).json();
+    for (const conversation of conversations.conversations) {
+      const detail = await (
+        await fetch(`${basePath}/api/v1/me/assistant/conversations/${conversation.id}`)
+      ).json();
+      const hit = (detail.tool_runs ?? []).find(
+        (r: { Command: string }) => r.Command === 'kubectl version' && r.Status === 'finished',
+      );
+      if (hit) return hit;
+    }
+    return null;
+  }, { basePath });
+  expect(run).not.toBeNull();
+  expect(run.Mode).toBe('display');
+});
+
+// ---- the admin provider page, read-only (§5) ----
+
+test('live admin: the provider page loads and tests the connection', async ({ page }) => {
+  test.setTimeout(120_000);
+  await signIn(page);
+  await page.goto(`${baseURL!}/#/admin/assistant`);
+  await expect(page.getByRole('heading', { name: /ai provider/i })).toBeVisible({
+    timeout: 30_000,
+  });
+
+  const key = page.getByLabel(/api key/i);
+  await expect(key).toHaveValue('');
+  const placeholder = await key.getAttribute('placeholder');
+  test.skip(!/a key is stored/i.test(placeholder ?? ''), 'no provider is saved on this deployment');
+
+  await page.getByRole('button', { name: /test connection/i }).click();
+  await expect(page.getByText(/connection works/i)).toBeVisible({ timeout: 60_000 });
 });

@@ -6,6 +6,7 @@ export type ConsoleEvent = {
   seq?: number;
   text?: string;
   tool_run_id?: string;
+  conversation_id?: string;
   command?: string;
   kind?: string;
   reason?: string;

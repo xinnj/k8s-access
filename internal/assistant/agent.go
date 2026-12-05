@@ -17,7 +17,10 @@ type Event struct {
 	Seq       int64  `json:"seq,omitempty"`
 	Text      string `json:"text,omitempty"`
 	ToolRunID string `json:"tool_run_id,omitempty"`
-	Command   string `json:"command,omitempty"`
+	// ConversationID lets the client post a confirmation decision even when the command
+	// created the conversation and the page has not learned its id yet.
+	ConversationID string `json:"conversation_id,omitempty"`
+	Command        string `json:"command,omitempty"`
 	Kind      string `json:"kind,omitempty"`
 	Reason    string `json:"reason,omitempty"`
 	Stream    string `json:"stream,omitempty"`
