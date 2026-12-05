@@ -104,7 +104,16 @@ export default function TitleBar({
             onClick: ({ key }) => {
               if (key === 'rename') openRename();
               if (key === 'archive') void onArchive().then(() => message.success('Archived.'));
-              if (key === 'delete') onDelete();
+              if (key === 'delete') {
+                // A hard delete cannot be undone, so it never fires from one click.
+                Modal.confirm({
+                  title: 'Delete this conversation?',
+                  content: 'The conversation, its messages and its command history are permanently removed.',
+                  okText: 'Delete',
+                  okButtonProps: { danger: true },
+                  onOk: () => onDelete(),
+                });
+              }
             },
           }}
         >

@@ -96,6 +96,36 @@ test('renames the open conversation from the menu', async ({ page }) => {
   expect(body.title).toBe('new title');
 });
 
+test('deleting asks for confirmation first', async ({ page }) => {
+  await signedIn(page);
+  await page.goto('/#/console?cluster=c1&conversation=conv1');
+  let deleted = 0;
+  await page.route('**/k8s-access/api/v1/me/assistant/conversations/conv1', (route) => {
+    if (route.request().method() === 'DELETE') deleted += 1;
+    return route.fulfill({ status: 200, contentType: 'application/json', body: '{}' });
+  });
+  await page.getByRole('button', { name: /conversation actions/i }).click();
+  await page.getByRole('menuitem', { name: /delete conversation/i }).click();
+  // A hard delete is irreversible, so it must never fire from one click.
+  await expect(page.getByRole('dialog')).toBeVisible();
+  await page.getByRole('button', { name: /cancel/i }).click();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  expect(deleted).toBe(0);
+  await expect(page).toHaveURL(/conversation=conv1/);
+});
+
+test('confirming the delete removes the conversation', async ({ page }) => {
+  await signedIn(page);
+  await page.goto('/#/console?cluster=c1&conversation=conv1');
+  const request = page.waitForRequest(
+    (req) => req.method() === 'DELETE' && req.url().includes('/conversations/conv1'),
+  );
+  await page.getByRole('button', { name: /conversation actions/i }).click();
+  await page.getByRole('menuitem', { name: /delete conversation/i }).click();
+  await page.getByRole('dialog').getByRole('button', { name: /^delete$/i }).click();
+  await request;
+});
+
 test('there is exactly one new-conversation control', async ({ page }) => {
   await signedIn(page);
   await page.goto('/#/console?cluster=c1&conversation=conv1');
