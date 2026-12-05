@@ -183,7 +183,10 @@ scenario_assistant_sidecar() {
   assert_contains "executor gets the socket" "EXECUTOR_SOCKET" "$executor_env"
   portal_env=$(yq 'select(.kind=="Deployment" and .metadata.name=="k8s-access-portal") | .spec.template.spec.containers[] | select(.name=="portal") | .env[] | .name + "=" + (.value // "")' "$d/manifest.yaml" | tr '\n' ' ')
   assert_contains "portal knows the executor socket" "ASSISTANT_EXECUTOR_SOCKET=/var/run/k8s-access-executor/executor.sock" "$portal_env"
-  assert_contains "portal knows the internal gateway URL" "ASSISTANT_GATEWAY_URL=http://k8s-access-gateway:8080/k8s-access/c" "$portal_env"
+  # kubectl never sends a bearer token to a plain http server, so the sidecar must reach
+  # the gateway through the same https address user kubeconfigs use.
+  assert_contains "portal reaches the gateway over https" "ASSISTANT_GATEWAY_URL=https://platform.example.test/k8s-access/c" "$portal_env"
+  assert_not_contains "gateway URL is not plain http" "ASSISTANT_GATEWAY_URL=http://" "$portal_env"
 }
 
 scenario_portal_single_replica_guard() {
