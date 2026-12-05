@@ -29,7 +29,8 @@ async function signIn(page: Page) {
   }
   await page.getByRole('button', { name: /^sign in$/i }).click();
   await expect(page.getByRole('heading', { name: 'My access' })).toBeVisible({
-    timeout: 30_000,
+    // The first visit of a run can be slow (cold ingress, cold provider session).
+    timeout: 60_000,
   });
 }
 
