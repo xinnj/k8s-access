@@ -116,7 +116,8 @@ test('live console: results are not credential failures for an ordinary read', a
   // the command must reach the cluster with the user's identity either way.
   await expect(card).not.toContainText('provide credentials');
   await expect(card).not.toContainText('You must be logged in');
-  await expect(card.locator('.badge.done, .badge.mut').first()).toBeVisible();
+  await expect(card).toContainText(/exit \d+/);
+  await expect(card).toContainText('read-only');
 });
 
 test('live console: a new conversation can be created and deleted', async ({ page }) => {
