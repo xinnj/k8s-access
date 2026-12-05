@@ -29,8 +29,10 @@ type anthropicBlock struct {
 	Name      string          `json:"name,omitempty"`
 	Input     json.RawMessage `json:"input,omitempty"`
 	ToolUseID string          `json:"tool_use_id,omitempty"`
-	Content   string          `json:"content,omitempty"`
-	IsError   bool            `json:"is_error,omitempty"`
+	// Content is a pointer so a tool_result with empty output still serializes
+	// "content":"" instead of dropping the field the provider requires.
+	Content *string `json:"content,omitempty"`
+	IsError bool    `json:"is_error,omitempty"`
 }
 
 type anthropicMessage struct {
@@ -120,15 +122,21 @@ func (a *Anthropic) request(req Request, stream bool) anthropicRequest {
 		for _, block := range message.Content {
 			switch block.Type {
 			case "text":
+				// A stored tool-only turn can carry an empty text block. Sending it would
+				// omit `text` and the provider rejects the whole conversation.
+				if block.Text == "" {
+					continue
+				}
 				blocks = append(blocks, anthropicBlock{Type: "text", Text: block.Text})
 			case "tool_call":
 				blocks = append(blocks, anthropicBlock{
 					Type: "tool_use", ID: block.ToolCallID, Name: block.ToolName, Input: block.Input,
 				})
 			case "tool_result":
+				content := block.Text
 				blocks = append(blocks, anthropicBlock{
 					Type: "tool_result", ToolUseID: block.ToolCallID,
-					Content: block.Text,
+					Content: &content,
 					// A withheld result carries no content and must not look failed.
 					IsError: block.IsError && !isWithheld(block.Text),
 				})
@@ -246,6 +254,11 @@ func readAnthropicStream(body io.Reader, onText func(string)) (*Response, error)
 			build = append(build, Block{
 				Type: "tool_call", ToolCallID: s.tool.id, ToolName: s.tool.name, Input: input,
 			})
+			continue
+		}
+		// A provider may open a text block and send no deltas for it. Storing that empty
+		// block makes every later turn unserializable, so it never enters the transcript.
+		if s.text == "" {
 			continue
 		}
 		build = append(build, Block{Type: "text", Text: s.text})

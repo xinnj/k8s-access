@@ -211,15 +211,17 @@ test('live console: approving a harmless mutation runs it', async ({ page }) => 
   await expect(page.locator('.cmd')).toHaveCount(before + 1, { timeout: 60_000 });
   const card = page.locator('.cmd').last();
   await expect(card).toContainText('k8s-access-live-test-does-not-exist', { timeout: 60_000 });
-  // The pod never existed, so kubectl reports NotFound and nothing is deleted.
-  await expect(card).toContainText('NotFound', { timeout: 60_000 });
+  // The command really ran: the API answered with NotFound (no such pod) or Forbidden
+  // (this user cannot delete pods there). Either way it is an API-server answer, not a
+  // credential failure, and nothing was deleted.
+  await expect(card).toContainText(/NotFound|Forbidden/, { timeout: 60_000 });
   await expect(card).toContainText('exit 1');
+  await expect(card).not.toContainText('provide credentials');
 });
 
 test('live console: exec and identity flags are rejected before running', async ({ page }) => {
   test.setTimeout(120_000);
   await openConsole(page);
-  const before = await page.locator('.cmd').count();
   const box = page.getByRole('textbox', { name: /command or question/i });
 
   await box.fill('kubectl exec web-0 -- ls');
@@ -230,8 +232,10 @@ test('live console: exec and identity flags are rejected before running', async 
   await page.getByRole('button', { name: 'Run' }).click();
   await expect(page.getByText(/flag is not allowed/i)).toBeVisible({ timeout: 30_000 });
 
-  // Rejected input never becomes a command card.
-  await expect(page.locator('.cmd')).toHaveCount(before);
+  // Rejected input never becomes a command card. Assert by text, not by count: the
+  // transcript can refresh while the assertions run.
+  await expect(page.locator('.cmd', { hasText: 'exec web-0' })).toHaveCount(0);
+  await expect(page.locator('.cmd', { hasText: '--token=abc' })).toHaveCount(0);
 });
 
 test('live console: Ask the AI about this analyzes one run without changing its mode', async ({ page }) => {
