@@ -111,6 +111,53 @@ test('shows a typed command as initiated by you', async ({ page }) => {
   await expect(page.getByText('you', { exact: true })).toBeVisible();
 });
 
+/** The visible and full heights of the first command card's output box. */
+function outputMetrics(page: Page) {
+  return page.locator('.cmd-out').first().evaluate((el) => ({
+    clientHeight: el.clientHeight,
+    scrollHeight: el.scrollHeight,
+  }));
+}
+
+test('a medium output fits without a scrollbar', async ({ page }) => {
+  // 15 lines overflow the old 96px cap. They should still fit: a scrollbar is for very
+  // long output, not for an ordinary pod list.
+  const output = Array.from({ length: 15 }, (_, index) => `pod-${index}   1/1   Running`).join('\n');
+  await signedIn(page, {
+    '/api/v1/me/assistant/conversations/conv1': {
+      ...detail,
+      tool_runs: [{ ...toolRun, Output: output, OutputLines: 15 }],
+    },
+  });
+  await page.goto('/#/console?cluster=c1&conversation=conv1');
+  const metrics = await outputMetrics(page);
+  expect(metrics.scrollHeight).toBeLessThanOrEqual(metrics.clientHeight + 1);
+});
+
+test('a very long output clamps, and Expand reveals more of it', async ({ page }) => {
+  const output = Array.from(
+    { length: 300 },
+    (_, index) => `${String(index).padStart(3, '0')}  2026-12-04T10:00:00Z  a fairly long log line for the pod`,
+  ).join('\n');
+  await signedIn(page, {
+    '/api/v1/me/assistant/conversations/conv1': {
+      ...detail,
+      tool_runs: [{ ...toolRun, Output: output, OutputLines: 300 }],
+    },
+  });
+  await page.goto('/#/console?cluster=c1&conversation=conv1');
+
+  const before = await outputMetrics(page);
+  // Long output still has its own scrollbar, inside a generous cap (~half the window).
+  expect(before.scrollHeight).toBeGreaterThan(before.clientHeight);
+  expect(before.clientHeight).toBeGreaterThan(200);
+
+  await page.getByRole('button', { name: 'Expand' }).click();
+  await expect.poll(() => outputMetrics(page).then((m) => m.clientHeight)).toBeGreaterThan(
+    before.clientHeight,
+  );
+});
+
 test('survives a truncated stream without hanging on working', async ({ page }) => {
   await signedIn(page);
   await page.route('**/k8s-access/api/v1/me/assistant/console/messages', (route) =>

@@ -1167,17 +1167,20 @@ body {
 
 .cmd-line .prompt { color: #94a3b8; }
 
+/* The box grows with its output and only clamps when the output is very long — about
+   20 lines on a 720px window, half a tall screen. The shell around it is fixed, so a
+   long card never scrolls the page; Expand then shows nearly all of it. */
 .cmd-out {
   margin: 6px 10px 0;
   border: 1px solid #e2e8f0;
   border-radius: 6px;
   background: #fbfcfd;
-  max-height: 96px;
+  max-height: min(45vh, 420px);
   overflow: auto;
 }
 
 .cmd-out.open {
-  max-height: 340px;
+  max-height: min(80vh, 900px);
 }
 
 .cmd-out pre {
