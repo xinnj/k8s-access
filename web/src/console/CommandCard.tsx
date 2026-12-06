@@ -1,44 +1,23 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { Button, message } from 'antd';
 import { copyText, type ToolRunDTO } from '../api';
+import { countOccurrences } from './highlight';
+import MarkedText from './MarkedText';
 
 interface CommandCardProps {
   run: ToolRunDTO;
   liveOutput?: string;
   running?: boolean;
-  /** Search forced this card open; collapsing it by hand still works. */
+  /** Search forces a matching card open; the toggle collapses it again by hand. */
   forceOpen?: boolean;
-  /** The search term to mark inside the output, already trimmed. */
+  /** The search term to mark inside the command and output, already trimmed. */
   highlight?: string;
+  /** The occurrence to focus, counting the command's hits before the output's. */
+  activeOccurrence?: number | null;
   /** The conversation can reach the model, so analysis is possible at all. */
   aiEnabled?: boolean;
   /** Called with the run when the user asks the AI about the output. */
   onAnalyze?: (run: ToolRunDTO) => void;
-}
-
-/** Wraps every case-insensitive match of `term` in a <mark>, splitting the text only. */
-function highlightText(text: string, term: string) {
-  if (term === '') return text;
-  const needle = term.toLowerCase();
-  const parts: Array<string | { hit: string }> = [];
-  let rest = text;
-  let at = rest.toLowerCase().indexOf(needle);
-  while (at !== -1) {
-    if (at > 0) parts.push(rest.slice(0, at));
-    parts.push({ hit: rest.slice(at, at + needle.length) });
-    rest = rest.slice(at + needle.length);
-    at = rest.toLowerCase().indexOf(needle);
-  }
-  parts.push(rest);
-  return parts.map((part, index) =>
-    typeof part === 'string' ? (
-      part
-    ) : (
-      <mark key={index} className="search-hit">
-        {part.hit}
-      </mark>
-    ),
-  );
 }
 
 /**
@@ -51,14 +30,24 @@ export default function CommandCard({
   running = false,
   forceOpen = false,
   highlight = '',
+  activeOccurrence = null,
   aiEnabled = false,
   onAnalyze,
 }: CommandCardProps) {
   const [open, setOpen] = useState(false);
-  useEffect(() => {
-    if (forceOpen) setOpen(true);
-  }, [forceOpen]);
+  // Search forces a matching card open in the same render, so its mark is in the DOM
+  // before the transcript tries to scroll to it.
+  const expanded = open || forceOpen;
   const output = liveOutput ?? run.Output;
+  // Hits are numbered command first, then output, matching the search item's text.
+  const term = highlight.trim();
+  const commandHits = countOccurrences(run.Command, term);
+  const activeInCommand =
+    activeOccurrence !== null && activeOccurrence < commandHits ? activeOccurrence : null;
+  const activeInOutput =
+    activeOccurrence !== null && activeOccurrence >= commandHits
+      ? activeOccurrence - commandHits
+      : null;
   // D40: any finished typed command the user can see offers analysis, not only failures.
   // D41: sensitive output is never offered. A model-initiated run needs no offer, because
   // the model already saw its own output under the normal rules.
@@ -94,13 +83,29 @@ export default function CommandCard({
       </div>
       <div className="cmd-line">
         <span className="prompt">$ </span>
-        {run.Command}
+        <MarkedText
+          text={run.Command}
+          term={term}
+          firstOccurrence={0}
+          active={activeInCommand}
+        />
       </div>
       {run.Sensitive ? (
         <div className="cmd-out withheld">Output is not sent to AI because it may contain Secrets.</div>
       ) : (
-        <div className={`cmd-out${open ? ' open' : ''}`}>
-          <pre>{output ? highlightText(output, highlight) : 'No output yet.'}</pre>
+        <div className={`cmd-out${expanded ? ' open' : ''}`}>
+          <pre>
+            {output ? (
+              <MarkedText
+                text={output}
+                term={term}
+                firstOccurrence={commandHits}
+                active={activeInOutput}
+              />
+            ) : (
+              'No output yet.'
+            )}
+          </pre>
         </div>
       )}
       <div className="cmd-foot">
@@ -125,7 +130,7 @@ export default function CommandCard({
           </Button>
           {run.Sensitive ? null : (
             <Button size="small" type="link" onClick={() => setOpen((value) => !value)}>
-              {open ? 'Collapse' : 'Expand'}
+              {expanded ? 'Collapse' : 'Expand'}
             </Button>
           )}
         </span>

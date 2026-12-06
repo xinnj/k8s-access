@@ -1304,6 +1304,12 @@ mark.search-hit {
   color: inherit;
 }
 
+/* The hit the arrows are pointing at stands out from the other hits. */
+mark.search-hit.search-current {
+  background: #fbbf24;
+  box-shadow: 0 0 0 2px rgba(180, 83, 9, 0.45);
+}
+
 .console-bubble.search-hit {
   border-color: #f1d9a8;
   box-shadow: 0 0 0 2px rgba(253, 230, 138, 0.5);

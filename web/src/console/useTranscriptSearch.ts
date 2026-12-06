@@ -1,4 +1,5 @@
 import { useCallback, useMemo, useState } from 'react';
+import { countOccurrences } from './highlight';
 
 export interface SearchItem {
   kind: 'message' | 'output';
@@ -6,12 +7,19 @@ export interface SearchItem {
   text: string;
 }
 
+/** One occurrence of the query: the item it is in and its index within that item. */
+export interface SearchMatch {
+  itemId: string;
+  occurrence: number;
+}
+
 interface SearchState {
   query: string;
   setQuery: (query: string) => void;
-  /** Ordered matching item ids, so next/previous can walk the transcript. */
-  hits: string[];
+  /** Every occurrence, in transcript order, so next/previous walk individual matches. */
+  matches: SearchMatch[];
   current: number;
+  currentMatch: SearchMatch | null;
   next: () => void;
   previous: () => void;
   isOpen: boolean;
@@ -19,11 +27,21 @@ interface SearchState {
   close: () => void;
 }
 
-/** Returns every item whose text contains the query, in transcript order. */
-export function findHits(items: SearchItem[], query: string): string[] {
-  const needle = query.trim().toLowerCase();
+/**
+ * Every occurrence of the query, item by item, in the order the transcript shows them.
+ * One card with five hits contributes five matches, not one.
+ */
+export function findMatches(items: SearchItem[], query: string): SearchMatch[] {
+  const needle = query.trim();
   if (needle === '') return [];
-  return items.filter((item) => item.text.toLowerCase().includes(needle)).map((item) => item.id);
+  const matches: SearchMatch[] = [];
+  for (const item of items) {
+    const total = countOccurrences(item.text, needle);
+    for (let occurrence = 0; occurrence < total; occurrence += 1) {
+      matches.push({ itemId: item.id, occurrence });
+    }
+  }
+  return matches;
 }
 
 /**
@@ -35,28 +53,32 @@ export function useTranscriptSearch(items: SearchItem[]): SearchState {
   const [index, setIndex] = useState(0);
   const [isOpen, setIsOpen] = useState(false);
 
-  const hits = useMemo(() => findHits(items, query), [items, query]);
+  const matches = useMemo(() => findMatches(items, query), [items, query]);
 
   const setQuery = useCallback((value: string) => {
     setQueryRaw(value);
     setIndex(0);
   }, []);
 
+  // The transcript can shrink while the query stays; keep the cursor in range.
+  const current = index < matches.length ? index : 0;
+
   const next = useCallback(() => {
-    setIndex((current) => (hits.length === 0 ? 0 : (current + 1) % hits.length));
-  }, [hits.length]);
+    setIndex((value) => (matches.length === 0 ? 0 : (value + 1) % matches.length));
+  }, [matches.length]);
 
   const previous = useCallback(() => {
-    setIndex((current) =>
-      hits.length === 0 ? 0 : (current - 1 + hits.length) % hits.length,
+    setIndex((value) =>
+      matches.length === 0 ? 0 : (value - 1 + matches.length) % matches.length,
     );
-  }, [hits.length]);
+  }, [matches.length]);
 
   return {
     query,
     setQuery,
-    hits,
-    current: index,
+    matches,
+    current,
+    currentMatch: matches[current] ?? null,
     next,
     previous,
     isOpen,

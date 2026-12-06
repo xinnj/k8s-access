@@ -114,6 +114,92 @@ test('counts matches in prose and inside command output', async ({ page }) => {
   await expect(page.getByText('2 / 2')).toBeVisible();
 });
 
+test('counts every occurrence, not every matching card', async ({ page }) => {
+  // The reported bug: the total counted matching cards, so one long output with five
+  // hits reported "1 / 1" instead of five results.
+  await signedIn(page, {
+    '/api/v1/me/assistant/conversations/conv1': {
+      conversation,
+      messages: [
+        {
+          ID: 'm1',
+          Role: 'assistant',
+          Seq: 1,
+          CreatedAt: '2026-12-04T10:00:00Z',
+          Content: [{ type: 'text', Text: 'OOMKilled twice: OOMKilled, OOMKilled.' }],
+        },
+      ],
+      tool_runs: [
+        {
+          ...detail.tool_runs[0],
+          Output: 'Reason: OOMKilled\nOOMKilled\nOOMKilled',
+          OutputBytes: 50,
+          OutputLines: 3,
+        },
+      ],
+    },
+  });
+  await page.goto('/#/console?cluster=c1&conversation=conv1');
+  await page.getByRole('button', { name: /search this conversation/i }).click();
+  await page.getByRole('textbox', { name: /search this conversation/i }).fill('oomkilled');
+
+  await expect(page.getByText('1 / 6')).toBeVisible();
+  await expect(page.locator('mark.search-hit')).toHaveCount(6);
+  await expect(page.locator('mark.search-current')).toHaveCount(1);
+
+  await page.getByRole('button', { name: /next match/i }).click();
+  await expect(page.getByText('2 / 6')).toBeVisible();
+  await page.getByRole('button', { name: /next match/i }).click();
+  await expect(page.getByText('3 / 6')).toBeVisible();
+  await page.getByRole('button', { name: /previous match/i }).click();
+  await expect(page.getByText('2 / 6')).toBeVisible();
+});
+
+/** Whether the active match is inside the transcript's visible window. */
+async function currentMarkVisible(page: Page) {
+  const mark = await page.locator('mark.search-current').boundingBox();
+  const scroller = await page.locator('.console-thread-scroll').boundingBox();
+  if (!mark || !scroller) return false;
+  return mark.y >= scroller.y && mark.y + mark.height <= scroller.y + scroller.height;
+}
+
+test('next and previous scroll to the active occurrence', async ({ page }) => {
+  const messages = Array.from({ length: 30 }, (_, index) => ({
+    ID: `m${index}`,
+    Role: 'assistant',
+    Seq: index + 1,
+    CreatedAt: new Date(Date.UTC(2026, 11, 4, 10, 0, index)).toISOString(),
+    Content: [
+      {
+        type: 'text',
+        Text:
+          index === 0 || index === 29
+            ? `needle is here in message ${index}.`
+            : `filler ${index}: ${'a line of filler text that takes space. '.repeat(4)}`,
+      },
+    ],
+  }));
+  await signedIn(page, {
+    '/api/v1/me/assistant/conversations/conv1': { conversation, messages, tool_runs: [] },
+  });
+  await page.goto('/#/console?cluster=c1&conversation=conv1');
+  await expect(page.locator('.console-msg')).toHaveCount(30);
+
+  await page.getByRole('button', { name: /search this conversation/i }).click();
+  await page.getByRole('textbox', { name: /search this conversation/i }).fill('needle');
+  await expect(page.getByText('1 / 2')).toBeVisible();
+  await expect(page.locator('mark.search-current')).toHaveCount(1);
+  await expect.poll(() => currentMarkVisible(page)).toBe(true);
+
+  await page.getByRole('button', { name: /next match/i }).click();
+  await expect(page.getByText('2 / 2')).toBeVisible();
+  await expect.poll(() => currentMarkVisible(page)).toBe(true);
+
+  await page.getByRole('button', { name: /previous match/i }).click();
+  await expect(page.getByText('1 / 2')).toBeVisible();
+  await expect.poll(() => currentMarkVisible(page)).toBe(true);
+});
+
 test('expands a collapsed card that holds a match', async ({ page }) => {
   await signedIn(page);
   await page.goto('/#/console?cluster=c1&conversation=conv1');

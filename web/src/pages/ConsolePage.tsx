@@ -21,7 +21,8 @@ import Composer from '../console/Composer';
 import ConfirmationCard from '../console/ConfirmationCard';
 import ConversationList from '../console/ConversationList';
 import SearchBar from '../console/SearchBar';
-import Transcript, { transcriptSearchItems } from '../console/Transcript';
+import Transcript from '../console/Transcript';
+import { transcriptSearchItems } from '../console/transcriptModel';
 import TitleBar from '../console/TitleBar';
 import { useTranscriptSearch } from '../console/useTranscriptSearch';
 import { streamAssistant, type ConsoleEvent } from '../console/sse';
@@ -496,7 +497,7 @@ export default function ConsolePage({
                 query={search.query}
                 onQuery={search.setQuery}
                 current={search.current}
-                total={search.hits.length}
+                total={search.matches.length}
                 onNext={search.next}
                 onPrevious={search.previous}
                 onClose={search.close}
@@ -516,6 +517,7 @@ export default function ConsolePage({
                     messages={messages}
                     toolRuns={toolRuns}
                     query={search.query}
+                    activeMatch={search.currentMatch}
                     aiEnabled={Boolean(status?.ai_enabled)}
                     onAnalyze={(run) => void analyzeRun(run)}
                   />

@@ -1,41 +1,85 @@
-import { useMemo } from 'react';
+import { useMemo, type ReactNode } from 'react';
 import { Button, message } from 'antd';
 import { parseInline, parseMarkdown, type MdBlock, type MdInline } from './markdown';
+import { countOccurrences } from './highlight';
+import MarkedText from './MarkedText';
+
+interface MarkdownProps {
+  source: string;
+  /** Search term to mark inside the prose, or ''. */
+  highlight?: string;
+  /** The occurrence of the term to mark as active, if it is in this message. */
+  activeOccurrence?: number | null;
+}
+
+/**
+ * Walks the rendered text in order so each hit gets its global occurrence number. The
+ * numbering must match the message text the search index counted, which is the blocks in
+ * order; headings, list items and code all advance the cursor.
+ */
+class MarkCursor {
+  private index = 0;
+
+  constructor(
+    private readonly term: string,
+    private readonly active: number | null,
+  ) {}
+
+  render(text: string): ReactNode {
+    if (this.term.trim() === '') return text;
+    const first = this.index;
+    this.index += countOccurrences(text, this.term);
+    return (
+      <MarkedText
+        text={text}
+        term={this.term}
+        firstOccurrence={first}
+        active={this.active}
+      />
+    );
+  }
+}
 
 /**
  * Renders assistant prose from the restricted-markdown token list. It never builds an HTML
  * string and never uses dangerouslySetInnerHTML, so model output cannot inject markup; a
  * `<img onerror=…>` arrives as text and React escapes it.
  */
-export default function Markdown({ source }: { source: string }) {
+export default function Markdown({
+  source,
+  highlight = '',
+  activeOccurrence = null,
+}: MarkdownProps) {
   const blocks = useMemo(() => parseMarkdown(source), [source]);
+  // A fresh cursor each render: it counts hits in render order, so it must not persist.
+  const cursor = new MarkCursor(highlight, activeOccurrence);
 
   return (
     <div className="md">
       {blocks.map((block, index) => (
-        <Block key={index} block={block} />
+        <Block key={index} block={block} cursor={cursor} />
       ))}
     </div>
   );
 }
 
-function Block({ block }: { block: MdBlock }) {
+function Block({ block, cursor }: { block: MdBlock; cursor: MarkCursor }) {
   switch (block.kind) {
     case 'heading':
-      return <h4 className="md-heading">{inline(block.text)}</h4>;
+      return <h4 className="md-heading">{cursor.render(block.text ?? '')}</h4>;
     case 'ul':
       return (
         <ul className="md-list">
-          {block.items.map((item, index) => (
-            <li key={index}>{inline(item)}</li>
+          {block.items?.map((item, index) => (
+            <li key={index}>{inline(item, cursor)}</li>
           ))}
         </ul>
       );
     case 'ol':
       return (
         <ol className="md-list">
-          {block.items.map((item, index) => (
-            <li key={index}>{inline(item)}</li>
+          {block.items?.map((item, index) => (
+            <li key={index}>{inline(item, cursor)}</li>
           ))}
         </ol>
       );
@@ -49,7 +93,7 @@ function Block({ block }: { block: MdBlock }) {
               type="link"
               onClick={() => {
                 void navigator.clipboard
-                  .writeText(block.text)
+                  .writeText(block.text ?? '')
                   .then(() => message.success('Copied.'))
                   .catch(() => undefined);
               }}
@@ -58,20 +102,20 @@ function Block({ block }: { block: MdBlock }) {
             </Button>
           </div>
           <pre>
-            <code>{block.text}</code>
+            <code>{cursor.render(block.text ?? '')}</code>
           </pre>
         </div>
       );
     default:
-      return <p className="md-para">{inline(block.text)}</p>;
+      return <p className="md-para">{inline(block.text ?? '', cursor)}</p>;
   }
 }
 
-function inline(text: string) {
+function inline(text: string, cursor: MarkCursor) {
   return parseInline(text).map((part: MdInline, index: number) => {
-    if (part.kind === 'code') return <code key={index}>{part.text}</code>;
-    if (part.kind === 'strong') return <strong key={index}>{part.text}</strong>;
-    if (part.kind === 'em') return <em key={index}>{part.text}</em>;
-    return <span key={index}>{part.text}</span>;
+    if (part.kind === 'code') return <code key={index}>{cursor.render(part.text)}</code>;
+    if (part.kind === 'strong') return <strong key={index}>{cursor.render(part.text)}</strong>;
+    if (part.kind === 'em') return <em key={index}>{cursor.render(part.text)}</em>;
+    return <span key={index}>{cursor.render(part.text)}</span>;
   });
 }
