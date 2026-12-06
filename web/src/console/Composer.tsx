@@ -7,8 +7,6 @@ interface ComposerProps {
   clusterId: string;
   conversationId: string | null;
   aiEnabled: boolean;
-  /** Whether this user's groups grant AI at all; false changes the explanation. */
-  aiAllowed: boolean;
   onEvent: (event: ConsoleEvent) => void;
   /**
    * Called after the stream closes. The server returns from the handler only once the run
@@ -27,7 +25,6 @@ export default function Composer({
   clusterId,
   conversationId,
   aiEnabled,
-  aiAllowed,
   onEvent,
   onFinished,
 }: ComposerProps) {
@@ -38,14 +35,19 @@ export default function Composer({
   const command = isTypedCommand(text);
   const trimmed = text.trim();
   const questionWithoutAI = trimmed !== '' && !command && !aiEnabled;
-  const questionHint = aiAllowed
-    ? 'AI is not available on this deployment, so questions cannot be answered here. Commands still run.'
-    : 'AI is not enabled for your groups, so questions cannot be answered here. Commands still run.';
 
   const placeholder = useMemo(() => {
     if (aiEnabled) return 'Ask, or run a command…';
     return 'Run a command — kubectl … or helm …';
   }, [aiEnabled]);
+
+  // The mode chip: a command runs directly. When AI is off, the chip must not invite a
+  // question the Send button cannot send.
+  const modeLabel = command
+    ? 'Command · runs directly, no AI'
+    : aiEnabled
+      ? 'Ask the AI'
+      : 'AI off — commands only';
 
   const send = async () => {
     if (trimmed === '') return;
@@ -57,10 +59,8 @@ export default function Composer({
       );
       return;
     }
-    if (!aiEnabled) {
-      setNotice(questionHint);
-      return;
-    }
+    // The Send button is disabled and the mode chip names the state; no extra hint.
+    if (!aiEnabled) return;
     if (!conversationId) {
       setNotice('Start a conversation before asking a question.');
       return;
@@ -115,11 +115,8 @@ export default function Composer({
         }}
       />
       {notice ? <Alert type="info" showIcon message={notice} /> : null}
-      {questionWithoutAI ? <Alert type="info" showIcon message={questionHint} /> : null}
       <div className="console-composer-row">
-        <span className={`console-mode${command ? ' cmd' : ''}`}>
-          {command ? 'Command · runs directly, no AI' : 'Ask the AI'}
-        </span>
+        <span className={`console-mode${command ? ' cmd' : ''}`}>{modeLabel}</span>
         <Button
           type="primary"
           loading={busy}

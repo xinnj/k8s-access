@@ -83,6 +83,26 @@ test('switching clusters in the sidebar re-queries that cluster and updates the 
   await expect(page).toHaveURL(/cluster=c2/);
 });
 
+test('a narrow window does not leave the cluster list floating as a popup', async ({ page }) => {
+  // Opening the console in a narrow window collapses the sider to width 0. The force-open
+  // submenu must not then float over the page as a popup: its trigger is gone, so there is
+  // no way to close it and it covers the conversation.
+  await signedIn(page);
+  await page.setViewportSize({ width: 800, height: 800 });
+  await page.goto('/#/console?cluster=c1');
+  await expect(page.locator('.ant-layout-sider')).toHaveClass(/ant-layout-sider-collapsed/);
+  // Wait until the cluster data has rendered; before that there is nothing to pop up.
+  await expect(page.locator('.console-titlebar').getByText('prod', { exact: true })).toBeVisible();
+
+  const submenu = page.locator('.sider-menu .ant-menu-submenu', { hasText: 'Cluster console' });
+  await expect(submenu).not.toHaveClass(/ant-menu-submenu-open/);
+  await expect(page.locator('.ant-menu-submenu-popup:visible')).toHaveCount(0);
+
+  // The mobile bar's toggle still opens the sidebar, with the cluster list inside it.
+  await page.locator('.mobile-bar').getByRole('button').first().click();
+  await expect(submenu.getByRole('menuitem', { name: /prod/i })).toBeVisible();
+});
+
 test('the sidebar counts the active conversations of each cluster', async ({ page }) => {
   const conv = {
     cluster_name: 'prod',
@@ -220,7 +240,7 @@ test('routes a question to the chat endpoint', async ({ page }) => {
   expect(consoleCalled).toBe(false);
 });
 
-test('explains when AI is off instead of sending a question', async ({ page }) => {
+test('disables Send for a question while AI is off', async ({ page }) => {
   await signedIn(page, {
     '/api/v1/me/assistant/status': {
       enabled: false,
@@ -247,14 +267,35 @@ test('explains when AI is off instead of sending a question', async ({ page }) =
     return route.fulfill({ status: 500, body: 'should not be called' });
   });
   await page.goto('/#/console?cluster=c1');
-  await page.getByRole('textbox', { name: /command or question/i }).fill('why is it crashing?');
-  // The hint appears as soon as the input is a question, not on click.
-  await expect(page.getByText(/AI is not available on this deployment/i)).toBeVisible();
+  const box = page.getByRole('textbox', { name: /command or question/i });
+  await box.fill('why is it crashing?');
+  // The chip already says AI is off; a long hint under the box is noise.
+  await expect(page.locator('.console-composer .ant-alert')).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Send' })).toBeDisabled();
   expect(posted).toBe(false);
   // A command is still accepted in the same box.
   await page.getByRole('textbox', { name: /command or question/i }).fill('kubectl get pods');
   await expect(page.getByRole('button', { name: 'Run' })).toBeEnabled();
+});
+
+test('the mode chip says AI is off when questions cannot be sent', async ({ page }) => {
+  await signedIn(page, {
+    '/api/v1/me/assistant/status': {
+      enabled: false,
+      configured: true,
+      console_available: true,
+      ai_enabled: false,
+    },
+  });
+  await page.goto('/#/console?cluster=c1');
+  const box = page.getByRole('textbox', { name: /command or question/i });
+  // With AI off, the chip must not invite a question it cannot send.
+  await expect(page.getByText('AI off — commands only')).toBeVisible();
+  await box.fill('why is it crashing?');
+  await expect(page.getByText('AI off — commands only')).toBeVisible();
+  // A typed command still gets the command mode.
+  await box.fill('kubectl get pods');
+  await expect(page.getByText(/Command · runs directly, no AI/)).toBeVisible();
 });
 
 test('the mode chip follows the input', async ({ page }) => {

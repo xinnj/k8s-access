@@ -93,9 +93,8 @@ test('shows AI off with the group-permission cause', async ({ page }) => {
 
   const box = page.getByRole('textbox', { name: /command or question/i });
   await box.fill('why is it crashing?');
-  await expect(
-    page.getByText(/AI is not enabled for your groups, so questions cannot be answered here/i),
-  ).toBeVisible();
+  // The flag tooltip gives the cause; the composer does not repeat it.
+  await expect(page.locator('.console-composer .ant-alert')).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Send' })).toBeDisabled();
 
   await box.fill('kubectl get pods');
@@ -116,11 +115,10 @@ test('shows AI off with the not-configured cause and never blames a person', asy
   await expect(chip).toBeVisible();
   await chip.hover();
   await expect(page.getByText(/No AI provider is configured/i)).toBeVisible();
-  // The hint inside the composer must describe the state, not a person's decision.
+  // The tooltip describes the state, not a person's decision; the composer stays quiet.
   await page
     .getByRole('textbox', { name: /command or question/i })
     .fill('why is it crashing?');
-  const hint = page.locator('.ant-alert-message', { hasText: /AI is not available/i });
-  await expect(hint).toBeVisible();
-  await expect(hint).not.toContainText(/administrator/i);
+  await expect(page.locator('.console-composer .ant-alert')).toHaveCount(0);
+  await expect(page.getByText(/administrator/i)).toHaveCount(0);
 });

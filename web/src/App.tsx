@@ -295,7 +295,10 @@ export default function App() {
           theme="dark"
           mode="inline"
           selectedKeys={selectedKeys}
-          openKeys={route === '/console' ? ['/console'] : []}
+          // Keep the cluster list open while the sidebar is visible. When the sidebar has
+          // collapsed to width 0, antd renders an open submenu as a floating popup with
+          // no visible trigger to close it, so the list must be closed then.
+          openKeys={!collapsed && route === '/console' ? ['/console'] : []}
           items={menuItems}
           onClick={({ key }) => {
             window.location.hash = `#${key}`;

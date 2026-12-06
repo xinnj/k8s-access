@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Button, message } from 'antd';
 import { copyText, type ToolRunDTO } from '../api';
 import { countOccurrences } from './highlight';
@@ -39,6 +39,22 @@ export default function CommandCard({
   // before the transcript tries to scroll to it.
   const expanded = open || forceOpen;
   const output = liveOutput ?? run.Output;
+  const outRef = useRef<HTMLDivElement | null>(null);
+  const [clipped, setClipped] = useState(false);
+
+  // Expand is only useful when the collapsed box actually hides part of the output.
+  // Measure while collapsed and keep the last result while open, so the link stays
+  // available as Collapse.
+  useEffect(() => {
+    if (expanded || run.Sensitive) return;
+    const box = outRef.current;
+    if (!box) return;
+    const measure = () => setClipped(box.scrollHeight > box.clientHeight + 1);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(box);
+    return () => observer.disconnect();
+  }, [expanded, output, run.Sensitive]);
   // Hits are numbered command first, then output, matching the search item's text.
   const term = highlight.trim();
   const commandHits = countOccurrences(run.Command, term);
@@ -93,7 +109,7 @@ export default function CommandCard({
       {run.Sensitive ? (
         <div className="cmd-out withheld">Output is not sent to AI because it may contain Secrets.</div>
       ) : (
-        <div className={`cmd-out${expanded ? ' open' : ''}`}>
+        <div className={`cmd-out${expanded ? ' open' : ''}`} ref={outRef}>
           <pre>
             {output ? (
               <MarkedText
@@ -128,7 +144,7 @@ export default function CommandCard({
           >
             Copy
           </Button>
-          {run.Sensitive ? null : (
+          {run.Sensitive || !clipped ? null : (
             <Button size="small" type="link" onClick={() => setOpen((value) => !value)}>
               {expanded ? 'Collapse' : 'Expand'}
             </Button>

@@ -84,8 +84,10 @@ test('live console: a question is refused while AI is off, commands still run', 
   test.skip(chip === 'AI on', 'AI is enabled on this deployment; the off state is not exercised');
 
   const box = page.getByRole('textbox', { name: /command or question/i });
+  await expect(page.locator('.console-mode')).toHaveText('AI off — commands only');
   await box.fill('why is the api pod restarting?');
-  await expect(page.getByText(/AI is not available on this deployment/i)).toBeVisible();
+  // The chip carries the state; the composer must not add a long hint.
+  await expect(page.locator('.console-composer .ant-alert')).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Send' })).toBeDisabled();
 
   // The same box still accepts a command.

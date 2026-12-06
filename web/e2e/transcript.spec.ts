@@ -245,6 +245,8 @@ test('a medium output fits without a scrollbar', async ({ page }) => {
   await page.goto('/#/console?cluster=c1&conversation=conv1');
   const metrics = await outputMetrics(page);
   expect(metrics.scrollHeight).toBeLessThanOrEqual(metrics.clientHeight + 1);
+  // Nothing is hidden, so there is nothing to expand.
+  await expect(page.getByRole('button', { name: 'Expand' })).toHaveCount(0);
 });
 
 test('a very long output clamps, and Expand reveals more of it', async ({ page }) => {
@@ -260,6 +262,8 @@ test('a very long output clamps, and Expand reveals more of it', async ({ page }
   });
   await page.goto('/#/console?cluster=c1&conversation=conv1');
 
+  // The link appears only because this output is clamped.
+  await expect(page.getByRole('button', { name: 'Expand' })).toBeVisible();
   const before = await outputMetrics(page);
   // Long output still has its own scrollbar, inside a generous cap (~half the window).
   expect(before.scrollHeight).toBeGreaterThan(before.clientHeight);

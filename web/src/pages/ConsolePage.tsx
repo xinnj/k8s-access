@@ -548,7 +548,6 @@ export default function ConsolePage({
               clusterId={activeId}
               conversationId={activeConversation || null}
               aiEnabled={Boolean(status?.ai_enabled)}
-              aiAllowed={status?.ai_allowed !== false}
               onEvent={onStreamEvent}
               onFinished={() => void refreshAfterRun()}
             />
