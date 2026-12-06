@@ -100,6 +100,29 @@ test('marks sensitive output as not sent to AI', async ({ page }) => {
   await expect(page.locator('.cmd-out.withheld')).toBeVisible();
 });
 
+test('a tool-only assistant turn leaves no empty bubble', async ({ page }) => {
+  // A model turn that only calls a tool has no text. It must not render an "Assistant"
+  // bubble with nothing in it — the command card already represents that turn.
+  const toolOnly = {
+    ID: 'm3',
+    Role: 'assistant',
+    Seq: 3,
+    CreatedAt: '2026-12-04T10:00:02Z',
+    Content: [
+      { type: 'tool_use', ID: 'tu1', Name: 'run_command', Input: { command: 'kubectl get pods' } },
+    ],
+  };
+  await signedIn(page, {
+    '/api/v1/me/assistant/conversations/conv1': {
+      ...detail,
+      messages: [...detail.messages, toolOnly],
+    },
+  });
+  await page.goto('/#/console?cluster=c1&conversation=conv1');
+  // One real assistant message (m2); the tool-only turn adds no bubble.
+  await expect(page.locator('.console-who', { hasText: 'Assistant' })).toHaveCount(1);
+});
+
 test('shows a typed command as initiated by you', async ({ page }) => {
   await signedIn(page, {
     '/api/v1/me/assistant/conversations/conv1': {

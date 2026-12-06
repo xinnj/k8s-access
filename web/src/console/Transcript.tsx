@@ -71,6 +71,9 @@ export default function Transcript({
       {sorted.map((message) => {
         if (message.Role === 'tool') return null;
         const text = messageText(message.Content);
+        // A model turn that only called tools has no text; the command card for that run
+        // already represents it, so an empty "Assistant" bubble would be pure noise.
+        if (text.trim() === '') return null;
         const hit = needle !== '' && text.toLowerCase().includes(needle);
         return (
           <div
