@@ -8,6 +8,7 @@ import {
   Popconfirm,
   Select,
   Space,
+  Switch,
   Table,
   message,
 } from 'antd';
@@ -28,6 +29,7 @@ export default function GroupsPage({ onSessionExpired }: GroupsPageProps) {
   const [membersFor, setMembersFor] = useState<Group | null>(null);
   const [members, setMembers] = useState<User[]>([]);
   const [memberLoading, setMemberLoading] = useState(false);
+  const [savingGroup, setSavingGroup] = useState('');
   const [createForm] = Form.useForm();
   const [memberForm] = Form.useForm();
 
@@ -139,11 +141,38 @@ export default function GroupsPage({ onSessionExpired }: GroupsPageProps) {
     }
   };
 
+  const toggleAI = async (group: Group, allowed: boolean) => {
+    setSavingGroup(group.id);
+    try {
+      const updated = await api<Group>(`/api/v1/admin/groups/${group.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ ai_access: allowed }),
+      });
+      setGroups((current) => current.map((item) => (item.id === updated.id ? updated : item)));
+    } catch (err) {
+      handleError(err);
+    } finally {
+      setSavingGroup('');
+    }
+  };
+
   const columns: ColumnsType<Group> = [
     {
       title: 'Group',
       dataIndex: 'name',
       render: (value: string) => <span className="strong">{value}</span>,
+    },
+    {
+      title: 'AI assistant',
+      key: 'ai_access',
+      render: (_: unknown, group) => (
+        <Switch
+          aria-label={`AI access for ${group.name}`}
+          checked={Boolean(group.ai_access)}
+          loading={savingGroup === group.id}
+          onChange={(checked) => void toggleAI(group, checked)}
+        />
+      ),
     },
     {
       title: '',

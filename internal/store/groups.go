@@ -16,6 +16,7 @@ import (
 type Group struct {
 	ID        uuid.UUID
 	Name      string
+	AIAccess  bool
 	CreatedAt time.Time
 	UpdatedAt time.Time
 }
@@ -30,10 +31,10 @@ func (db *DB) CreateGroup(ctx context.Context, name string) (*Group, error) {
 	row := db.Pool.QueryRow(ctx, `
 		INSERT INTO groups (id, name)
 		VALUES ($1, $2)
-		RETURNING id, name, created_at, updated_at`, uuid.New(), name)
+		RETURNING id, name, ai_access, created_at, updated_at`, uuid.New(), name)
 
 	var group Group
-	if err := row.Scan(&group.ID, &group.Name, &group.CreatedAt, &group.UpdatedAt); err != nil {
+	if err := row.Scan(&group.ID, &group.Name, &group.AIAccess, &group.CreatedAt, &group.UpdatedAt); err != nil {
 		return nil, fmt.Errorf("create group: %w", err)
 	}
 	return &group, nil
@@ -42,12 +43,12 @@ func (db *DB) CreateGroup(ctx context.Context, name string) (*Group, error) {
 // GetGroupByName returns a group by case-insensitive name or ErrNotFound.
 func (db *DB) GetGroupByName(ctx context.Context, name string) (*Group, error) {
 	row := db.Pool.QueryRow(ctx, `
-		SELECT id, name, created_at, updated_at
+		SELECT id, name, ai_access, created_at, updated_at
 		FROM groups
 		WHERE name = $1`, normalizeGroupName(name))
 
 	var group Group
-	if err := row.Scan(&group.ID, &group.Name, &group.CreatedAt, &group.UpdatedAt); err != nil {
+	if err := row.Scan(&group.ID, &group.Name, &group.AIAccess, &group.CreatedAt, &group.UpdatedAt); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, ErrNotFound
 		}
@@ -59,7 +60,7 @@ func (db *DB) GetGroupByName(ctx context.Context, name string) (*Group, error) {
 // ListGroups returns all groups ordered by name.
 func (db *DB) ListGroups(ctx context.Context) ([]Group, error) {
 	rows, err := db.Pool.Query(ctx, `
-		SELECT id, name, created_at, updated_at
+		SELECT id, name, ai_access, created_at, updated_at
 		FROM groups
 		ORDER BY name`)
 	if err != nil {
@@ -70,7 +71,7 @@ func (db *DB) ListGroups(ctx context.Context) ([]Group, error) {
 	var groups []Group
 	for rows.Next() {
 		var group Group
-		if err := rows.Scan(&group.ID, &group.Name, &group.CreatedAt, &group.UpdatedAt); err != nil {
+		if err := rows.Scan(&group.ID, &group.Name, &group.AIAccess, &group.CreatedAt, &group.UpdatedAt); err != nil {
 			return nil, fmt.Errorf("scan group: %w", err)
 		}
 		groups = append(groups, group)
@@ -79,6 +80,38 @@ func (db *DB) ListGroups(ctx context.Context) ([]Group, error) {
 		return nil, fmt.Errorf("list groups: %w", err)
 	}
 	return groups, nil
+}
+
+// SetGroupAIAccess turns the group's AI permission on or off.
+func (db *DB) SetGroupAIAccess(ctx context.Context, id uuid.UUID, allowed bool) (*Group, error) {
+	row := db.Pool.QueryRow(ctx, `
+		UPDATE groups
+		SET ai_access = $2, updated_at = now()
+		WHERE id = $1
+		RETURNING id, name, ai_access, created_at, updated_at`, id, allowed)
+
+	var group Group
+	if err := row.Scan(&group.ID, &group.Name, &group.AIAccess, &group.CreatedAt, &group.UpdatedAt); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, ErrNotFound
+		}
+		return nil, fmt.Errorf("set group AI access: %w", err)
+	}
+	return &group, nil
+}
+
+// UserHasGroupAIAccess reports whether any of the user's groups allows AI.
+func (db *DB) UserHasGroupAIAccess(ctx context.Context, userID uuid.UUID) (bool, error) {
+	var allowed bool
+	if err := db.Pool.QueryRow(ctx, `
+		SELECT EXISTS (
+			SELECT 1 FROM group_members gm
+			JOIN groups g ON g.id = gm.group_id
+			WHERE gm.user_id = $1 AND g.ai_access
+		)`, userID).Scan(&allowed); err != nil {
+		return false, fmt.Errorf("check group AI access: %w", err)
+	}
+	return allowed, nil
 }
 
 // DeleteGroup removes a group and its memberships.

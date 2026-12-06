@@ -71,6 +71,7 @@ export interface Me {
 export interface Group {
   id: string;
   name: string;
+  ai_access: boolean;
 }
 
 export interface UserProfile {
@@ -246,6 +247,8 @@ export interface ConsoleStatus {
   configured: boolean;
   console_available: boolean;
   ai_enabled: boolean;
+  /** Admins, or a member of a group with AI access. Older payloads omit it (allowed). */
+  ai_allowed?: boolean;
 }
 
 export interface ConsoleCluster {

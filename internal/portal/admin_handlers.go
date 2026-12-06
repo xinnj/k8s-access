@@ -204,7 +204,7 @@ func (s *Server) handleListGroups(w http.ResponseWriter, r *http.Request) {
 	}
 	result := make([]groupResponse, 0, len(groups))
 	for _, group := range groups {
-		result = append(result, groupResponse{ID: group.ID.String(), Name: group.Name})
+		result = append(result, groupResponse{ID: group.ID.String(), Name: group.Name, AIAccess: group.AIAccess})
 	}
 	writeJSON(w, http.StatusOK, groupsResponse{Groups: result})
 }
@@ -226,7 +226,40 @@ func (s *Server) handleCreateGroup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.audit(r.Context(), "group.create", "group", group.ID.String(), map[string]any{"name": group.Name})
-	writeJSON(w, http.StatusCreated, groupResponse{ID: group.ID.String(), Name: group.Name})
+	writeJSON(w, http.StatusCreated, groupResponse{ID: group.ID.String(), Name: group.Name, AIAccess: group.AIAccess})
+}
+
+// handleUpdateGroup changes the group's AI permission. It is the only mutable field today;
+// a PATCH without it is rejected rather than treated as a no-op.
+func (s *Server) handleUpdateGroup(w http.ResponseWriter, r *http.Request) {
+	id, ok := parseUUID(w, r, "id")
+	if !ok {
+		return
+	}
+	var request struct {
+		AIAccess *bool `json:"ai_access"`
+	}
+	if !readJSON(w, r, &request) {
+		return
+	}
+	if request.AIAccess == nil {
+		writeError(w, http.StatusBadRequest, "ai_access is required")
+		return
+	}
+	group, err := s.db.SetGroupAIAccess(r.Context(), id, *request.AIAccess)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			writeError(w, http.StatusNotFound, "group not found")
+			return
+		}
+		writeError(w, http.StatusInternalServerError, "could not update group")
+		return
+	}
+	s.audit(r.Context(), "group.ai_access", "group", group.ID.String(),
+		map[string]any{"name": group.Name, "ai_access": *request.AIAccess})
+	writeJSON(w, http.StatusOK, groupResponse{
+		ID: group.ID.String(), Name: group.Name, AIAccess: group.AIAccess,
+	})
 }
 
 func (s *Server) handleDeleteGroup(w http.ResponseWriter, r *http.Request) {

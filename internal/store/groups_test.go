@@ -5,6 +5,7 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/google/uuid"
 	"github.com/xinnj/k8s-access/internal/store"
 )
 
@@ -96,6 +97,66 @@ func TestGroupNameIsUniqueCaseInsensitive(t *testing.T) {
 	}
 	if _, err := db.CreateGroup(ctx, "Platform"); err == nil {
 		t.Fatal("second CreateGroup with the same name succeeded")
+	}
+}
+
+func TestGroupAIAccess(t *testing.T) {
+	db := testDB(t)
+	ctx := context.Background()
+
+	group, err := db.CreateGroup(ctx, "ai-team")
+	if err != nil {
+		t.Fatalf("CreateGroup: %v", err)
+	}
+	if group.AIAccess {
+		t.Fatal("a new group must not allow AI")
+	}
+
+	user, err := db.CreateUser(ctx, store.CreateUserParams{Email: "ai-member@example.com"})
+	if err != nil {
+		t.Fatalf("CreateUser: %v", err)
+	}
+	allowed, err := db.UserHasGroupAIAccess(ctx, user.ID)
+	if err != nil || allowed {
+		t.Fatalf("AI access before membership = %v, %v; want false", allowed, err)
+	}
+
+	if err := db.AddGroupMember(ctx, group.ID, user.ID); err != nil {
+		t.Fatalf("AddGroupMember: %v", err)
+	}
+	allowed, err = db.UserHasGroupAIAccess(ctx, user.ID)
+	if err != nil || allowed {
+		t.Fatalf("AI access with the switch off = %v, %v; want false", allowed, err)
+	}
+
+	updated, err := db.SetGroupAIAccess(ctx, group.ID, true)
+	if err != nil || !updated.AIAccess {
+		t.Fatalf("SetGroupAIAccess = %+v, %v", updated, err)
+	}
+	allowed, err = db.UserHasGroupAIAccess(ctx, user.ID)
+	if err != nil || !allowed {
+		t.Fatalf("AI access with the switch on = %v, %v; want true", allowed, err)
+	}
+
+	list, err := db.ListGroups(ctx)
+	if err != nil || len(list) != 1 || !list[0].AIAccess {
+		t.Fatalf("ListGroups = %+v, %v", list, err)
+	}
+	found, err := db.GetGroupByName(ctx, "ai-team")
+	if err != nil || !found.AIAccess {
+		t.Fatalf("GetGroupByName = %+v, %v", found, err)
+	}
+
+	if err := db.RemoveGroupMember(ctx, group.ID, user.ID); err != nil {
+		t.Fatalf("RemoveGroupMember: %v", err)
+	}
+	allowed, _ = db.UserHasGroupAIAccess(ctx, user.ID)
+	if allowed {
+		t.Fatal("removing the membership must revoke AI access")
+	}
+
+	if _, err := db.SetGroupAIAccess(ctx, uuid.New(), true); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("SetGroupAIAccess on a missing group = %v, want ErrNotFound", err)
 	}
 }
 

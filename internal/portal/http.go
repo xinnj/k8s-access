@@ -54,8 +54,9 @@ type userProfileResponse struct {
 }
 
 type groupResponse struct {
-	ID   string `json:"id"`
-	Name string `json:"name"`
+	ID       string `json:"id"`
+	Name     string `json:"name"`
+	AIAccess bool   `json:"ai_access"`
 }
 
 type groupsResponse struct {

@@ -226,13 +226,14 @@ func TestAssistantConversationRequiresConfigurationAndAccess(t *testing.T) {
 	ctx := context.Background()
 	admin, _ := ts.db.GetUserByEmail(ctx, ts.cfg.DefaultAdminEmail)
 
-	// No settings: creating is rejected with 409.
+	// No provider settings: creating is allowed, because a conversation is where typed
+	// commands live and it needs only the console (D50).
 	cluster := seedAssistantCluster(t, ts, admin.ID, "assistant-unconfigured")
 	create := ts.doJSON(t, http.MethodPost, "/api/v1/me/assistant/conversations", map[string]any{
 		"cluster_id": cluster.ID.String(),
 	}, login.CSRFToken)
-	if create.StatusCode != http.StatusConflict {
-		t.Fatalf("unconfigured create status = %d, want 409", create.StatusCode)
+	if create.StatusCode != http.StatusCreated {
+		t.Fatalf("create without a provider status = %d, want 201", create.StatusCode)
 	}
 
 	enableAssistant(t, ts)
@@ -251,6 +252,23 @@ func TestAssistantConversationRequiresConfigurationAndAccess(t *testing.T) {
 	}, login.CSRFToken)
 	if forbidden.StatusCode != http.StatusForbidden {
 		t.Fatalf("no-grant create status = %d, want 403", forbidden.StatusCode)
+	}
+}
+
+func TestAssistantConversationRequiresConsole(t *testing.T) {
+	ts := newAPITestServer(t, func(cfg *Config) {
+		cfg.AssistantGatewayURL = ""
+		cfg.AssistantExecutorSocket = "/tmp/exec.sock"
+	})
+	login := loginAdmin(t, ts.testServer)
+	admin, _ := ts.db.GetUserByEmail(context.Background(), ts.cfg.DefaultAdminEmail)
+	cluster := seedAssistantCluster(t, ts, admin.ID, "assistant-no-console")
+
+	create := ts.doJSON(t, http.MethodPost, "/api/v1/me/assistant/conversations", map[string]any{
+		"cluster_id": cluster.ID.String(),
+	}, login.CSRFToken)
+	if create.StatusCode != http.StatusConflict {
+		t.Fatalf("create without a console status = %d, want 409", create.StatusCode)
 	}
 }
 

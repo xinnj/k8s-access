@@ -75,6 +75,33 @@ test('shows AI off with the disabled cause', async ({ page }) => {
   await expect(page.getByText(/AI provider is switched off/i)).toBeVisible();
 });
 
+test('shows AI off with the group-permission cause', async ({ page }) => {
+  await signedIn(page, {
+    '/api/v1/me/assistant/status': {
+      enabled: false,
+      configured: true,
+      console_available: true,
+      ai_enabled: false,
+      ai_allowed: false,
+    },
+  });
+  await page.goto('/#/console?cluster=c1');
+  const chip = page.getByText('AI off').first();
+  await expect(chip).toBeVisible();
+  await chip.hover();
+  await expect(page.getByText(/AI is not enabled for your groups/i)).toBeVisible();
+
+  const box = page.getByRole('textbox', { name: /command or question/i });
+  await box.fill('why is it crashing?');
+  await expect(
+    page.getByText(/AI is not enabled for your groups, so questions cannot be answered here/i),
+  ).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Send' })).toBeDisabled();
+
+  await box.fill('kubectl get pods');
+  await expect(page.getByRole('button', { name: 'Run' })).toBeEnabled();
+});
+
 test('shows AI off with the not-configured cause and never blames a person', async ({ page }) => {
   await signedIn(page, {
     '/api/v1/me/assistant/status': {

@@ -7,6 +7,8 @@ interface ComposerProps {
   clusterId: string;
   conversationId: string | null;
   aiEnabled: boolean;
+  /** Whether this user's groups grant AI at all; false changes the explanation. */
+  aiAllowed: boolean;
   onEvent: (event: ConsoleEvent) => void;
   /**
    * Called after the stream closes. The server returns from the handler only once the run
@@ -25,6 +27,7 @@ export default function Composer({
   clusterId,
   conversationId,
   aiEnabled,
+  aiAllowed,
   onEvent,
   onFinished,
 }: ComposerProps) {
@@ -35,6 +38,9 @@ export default function Composer({
   const command = isTypedCommand(text);
   const trimmed = text.trim();
   const questionWithoutAI = trimmed !== '' && !command && !aiEnabled;
+  const questionHint = aiAllowed
+    ? 'AI is not available on this deployment, so questions cannot be answered here. Commands still run.'
+    : 'AI is not enabled for your groups, so questions cannot be answered here. Commands still run.';
 
   const placeholder = useMemo(() => {
     if (aiEnabled) return 'Ask, or run a command…';
@@ -52,9 +58,7 @@ export default function Composer({
       return;
     }
     if (!aiEnabled) {
-      setNotice(
-        'AI is not available on this deployment, so questions cannot be answered here. Commands still run.',
-      );
+      setNotice(questionHint);
       return;
     }
     if (!conversationId) {
@@ -111,13 +115,7 @@ export default function Composer({
         }}
       />
       {notice ? <Alert type="info" showIcon message={notice} /> : null}
-      {questionWithoutAI ? (
-        <Alert
-          type="info"
-          showIcon
-          message="AI is not available on this deployment, so questions cannot be answered here. Commands still run."
-        />
-      ) : null}
+      {questionWithoutAI ? <Alert type="info" showIcon message={questionHint} /> : null}
       <div className="console-composer-row">
         <span className={`console-mode${command ? ' cmd' : ''}`}>
           {command ? 'Command · runs directly, no AI' : 'Ask the AI'}

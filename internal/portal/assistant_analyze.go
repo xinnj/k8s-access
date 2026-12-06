@@ -74,6 +74,15 @@ func (s *Server) handleAssistantAnalyze(w http.ResponseWriter, r *http.Request) 
 		writeError(w, http.StatusConflict, "AI is disabled by an administrator")
 		return
 	}
+	allowed, err := s.aiAllowedFor(r.Context(), user)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "could not load assistant settings")
+		return
+	}
+	if !allowed {
+		writeError(w, http.StatusForbidden, "AI is not enabled for your groups")
+		return
+	}
 	conversation, err := s.db.GetConversationForUser(r.Context(), conversationID, user.ID)
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {

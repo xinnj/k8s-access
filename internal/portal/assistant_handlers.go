@@ -32,6 +32,27 @@ func (s *Server) aiEnabled(ctx context.Context) (bool, error) {
 	return settings.Enabled, nil
 }
 
+// aiAllowedFor reports whether this user may use AI at all. Administrators always may;
+// everyone else needs a group with ai_access (D44, D45).
+func (s *Server) aiAllowedFor(ctx context.Context, user *store.User) (bool, error) {
+	if user == nil {
+		return false, nil
+	}
+	if s.effectiveAdmin(user, sessionFrom(ctx)) {
+		return true, nil
+	}
+	return s.db.UserHasGroupAIAccess(ctx, user.ID)
+}
+
+// aiEnabledFor combines the deployment-wide switch with the user's group permission.
+func (s *Server) aiEnabledFor(ctx context.Context, user *store.User) (bool, error) {
+	enabled, err := s.aiEnabled(ctx)
+	if err != nil || !enabled {
+		return false, err
+	}
+	return s.aiAllowedFor(ctx, user)
+}
+
 // requireAssistant wraps a handler with the AI-enabled check.
 func (s *Server) requireAssistant(next http.HandlerFunc) http.Handler {
 	return s.requireAuth(func(w http.ResponseWriter, r *http.Request) {
@@ -53,6 +74,32 @@ func (s *Server) requireAssistant(next http.HandlerFunc) http.Handler {
 			writeError(w, http.StatusConflict, "AI is disabled by an administrator")
 			return
 		}
+		allowed, err := s.aiAllowedFor(r.Context(), userFrom(r.Context()))
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "could not load assistant settings")
+			return
+		}
+		if !allowed {
+			writeError(w, http.StatusForbidden, "AI is not enabled for your groups")
+			return
+		}
+		next(w, r)
+	})
+}
+
+// requireConsole wraps a handler with the console-availability check only. Conversation
+// creation needs a place to keep typed commands; it does not need the model (D50).
+func (s *Server) requireConsole(next http.HandlerFunc) http.Handler {
+	return s.requireAuth(func(w http.ResponseWriter, r *http.Request) {
+		console, err := s.consoleAvailable(r.Context())
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "could not load assistant settings")
+			return
+		}
+		if !console {
+			writeError(w, http.StatusConflict, "the cluster console is not configured")
+			return
+		}
 		next(w, r)
 	})
 }
@@ -69,15 +116,19 @@ func (s *Server) handleAssistantStatus(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "could not load assistant settings")
 		return
 	}
-	aiOn, err := s.aiEnabled(r.Context())
+	allowed, err := s.aiAllowedFor(r.Context(), userFrom(r.Context()))
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "could not load assistant settings")
 		return
 	}
+	// An inaccessible provider row is still "configured"; the chip distinguishes "switched
+	// off" from "not set up" (D48).
+	aiOn := console && configured && allowed && settings.Enabled
 	writeJSON(w, http.StatusOK, map[string]any{
 		"enabled":           aiOn,
-		"configured":        configured && settings.Enabled,
+		"configured":        configured,
 		"console_available": console,
+		"ai_allowed":        allowed,
 		"ai_enabled":        aiOn,
 	})
 }

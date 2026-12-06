@@ -192,7 +192,7 @@ func (s *Server) routes() {
 	s.mux.Handle("GET "+base+"/api/v1/me/assistant/status", s.requireAuth(s.handleAssistantStatus))
 	s.mux.Handle("GET "+base+"/api/v1/me/assistant/clusters", s.requireAuth(s.handleAssistantClusters))
 	s.mux.Handle("GET "+base+"/api/v1/me/assistant/conversations", s.requireAuth(s.handleAssistantListConversations))
-	s.mux.Handle("POST "+base+"/api/v1/me/assistant/conversations", s.requireAssistant(s.handleAssistantCreateConversation))
+	s.mux.Handle("POST "+base+"/api/v1/me/assistant/conversations", s.requireConsole(s.handleAssistantCreateConversation))
 	s.mux.Handle("GET "+base+"/api/v1/me/assistant/conversations/{id}", s.requireAuth(s.handleAssistantGetConversation))
 	s.mux.Handle("PATCH "+base+"/api/v1/me/assistant/conversations/{id}", s.requireAuth(s.handleAssistantUpdateConversation))
 	s.mux.Handle("DELETE "+base+"/api/v1/me/assistant/conversations/{id}", s.requireAuth(s.handleAssistantDeleteConversation))
@@ -212,6 +212,7 @@ func (s *Server) routes() {
 
 	s.mux.Handle("GET "+base+"/api/v1/admin/groups", s.requireAdmin(s.handleListGroups))
 	s.mux.Handle("POST "+base+"/api/v1/admin/groups", s.requireAdmin(s.handleCreateGroup))
+	s.mux.Handle("PATCH "+base+"/api/v1/admin/groups/{id}", s.requireAdmin(s.handleUpdateGroup))
 	s.mux.Handle("DELETE "+base+"/api/v1/admin/groups/{id}", s.requireAdmin(s.handleDeleteGroup))
 	s.mux.Handle("GET "+base+"/api/v1/admin/groups/{id}/members", s.requireAdmin(s.handleListGroupMembers))
 	s.mux.Handle("POST "+base+"/api/v1/admin/groups/{id}/members", s.requireAdmin(s.handleAddGroupMember))

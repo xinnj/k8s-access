@@ -32,8 +32,8 @@ func setupTypedConsole(t *testing.T, results []assistant.ExecResult) (*apiTestSe
 	return ts, login, fakeProvider, fakeExecutor, cluster
 }
 
-// setupAssistantRunWithoutLLM creates a conversation directly in the store, because the
-// create endpoint is gated on AI being enabled.
+// setupAssistantRunWithoutLLM creates a conversation directly in the store, so the test
+// does not depend on the create endpoint's console check.
 func setupAssistantRunWithoutLLM(t *testing.T) (*apiTestServer, loginResponse, string) {
 	t.Helper()
 	fakeProvider := &scriptedProvider{responses: []provider.Response{textTurn("unused")}}
