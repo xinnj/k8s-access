@@ -32,6 +32,7 @@ export default function AssistantSettingsPage({ onSessionExpired }: AssistantSet
             timeout_seconds: loaded.timeout_seconds ?? 120,
             enabled: loaded.enabled ?? true,
             has_api_key: loaded.has_api_key ?? false,
+            api_key_hint: loaded.api_key_hint,
             configured: loaded.configured ?? false,
             updated_at: loaded.updated_at,
           });
@@ -57,7 +58,7 @@ export default function AssistantSettingsPage({ onSessionExpired }: AssistantSet
       <PageHeader
         kicker="Administration"
         title="AI provider"
-        subtitle="One provider is shared by everyone. The key is stored encrypted and is never shown again after saving."
+        subtitle="One provider is shared by everyone. The key is stored encrypted; only a masked hint is shown."
       />
       {loading ? (
         <div className="centered-loading">

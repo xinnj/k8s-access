@@ -11,6 +11,8 @@ export interface AdminSettings {
   timeout_seconds: number;
   enabled: boolean;
   has_api_key: boolean;
+  /** A masked form of the stored key, enough to tell keys apart. Never the key itself. */
+  api_key_hint?: string;
   configured: boolean;
   updated_at?: string;
 }
@@ -21,9 +23,9 @@ interface ProviderFormProps {
 }
 
 /**
- * The AI provider form. The key is write-only: it is never prefilled, and it is omitted
- * from the save payload unless the field was edited, so saving other fields keeps the
- * stored key.
+ * The AI provider form. The key is never prefilled; a masked hint tells the admin which
+ * key is stored. The key is omitted from the save payload unless the field was edited, so
+ * saving other fields keeps the stored key.
  */
 export default function ProviderForm({ initial, onSaved }: ProviderFormProps) {
   const [form, setForm] = useState<AdminSettingsForm>({
@@ -34,7 +36,6 @@ export default function ProviderForm({ initial, onSaved }: ProviderFormProps) {
     timeout: 120,
     enabled: true,
   });
-  const [keyTouched, setKeyTouched] = useState(false);
   const [saving, setSaving] = useState(false);
   const [testing, setTesting] = useState(false);
   const [saveError, setSaveError] = useState('');
@@ -52,6 +53,10 @@ export default function ProviderForm({ initial, onSaved }: ProviderFormProps) {
     });
   }, [initial]);
 
+  // The key being edited, if any. Undefined means "not editing": the box shows the
+  // stored key's mask (or stays empty when nothing is stored).
+  const keyTouched = Boolean(form.apiKey);
+
   const save = async () => {
     setSaveError('');
     setSaving(true);
@@ -61,10 +66,9 @@ export default function ProviderForm({ initial, onSaved }: ProviderFormProps) {
         method: 'PUT',
         body: JSON.stringify(payload),
       });
-      // Drop the typed key from component state once it is stored; the field falls back to
-      // the "A key is stored" placeholder.
+      // Drop the typed key from component state once it is stored; the field falls back
+      // to the mask from the save response.
       setForm((current) => ({ ...current, baseUrl: saved.base_url, apiKey: undefined }));
-      setKeyTouched(false);
       onSaved(saved);
       message.success('AI provider saved.');
     } catch (err) {
@@ -98,6 +102,9 @@ export default function ProviderForm({ initial, onSaved }: ProviderFormProps) {
   };
 
   const storedKey = Boolean(initial?.has_api_key);
+  // A stored key is shown as a mask. The mask is not a key: focusing the box clears it,
+  // and an empty draft on blur restores it.
+  const keyValue = form.apiKey ?? (storedKey ? (initial?.api_key_hint ?? '') : '');
 
   return (
     <Form layout="vertical" requiredMark={false} className="admin-provider-form">
@@ -137,19 +144,30 @@ export default function ProviderForm({ initial, onSaved }: ProviderFormProps) {
         />
       </Form.Item>
       <Form.Item label="API key">
-        <Input.Password
+        <Input
           aria-label="API key"
           autoComplete="new-password"
-          // The key is never rendered again, so the empty field itself must say one is
-          // stored. A blank box with the hint elsewhere reads as a lost key.
+          // No password dots or eye: a typed key is meant to be readable before saving,
+          // and a stored key is represented by its mask.
           placeholder={
-            storedKey ? 'A key is stored. Leave blank to keep it.' : 'Required on the first save.'
+            storedKey
+              ? 'Enter a new key, or leave blank to keep the stored one.'
+              : 'Required on the first save.'
           }
-          value={form.apiKey ?? ''}
-          onChange={(event) => {
-            setKeyTouched(true);
-            setForm((current) => ({ ...current, apiKey: event.target.value }));
+          value={keyValue}
+          onFocus={() => {
+            if (form.apiKey === undefined) {
+              setForm((current) => ({ ...current, apiKey: '' }));
+            }
           }}
+          onBlur={() => {
+            if (!form.apiKey) {
+              setForm((current) => ({ ...current, apiKey: undefined }));
+            }
+          }}
+          onChange={(event) =>
+            setForm((current) => ({ ...current, apiKey: event.target.value }))
+          }
         />
       </Form.Item>
       <div className="admin-provider-row">

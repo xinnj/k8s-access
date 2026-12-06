@@ -38,6 +38,7 @@ const storedSettings = {
   timeout_seconds: 120,
   enabled: true,
   has_api_key: true,
+  api_key_hint: 'sk-ant***1234',
   configured: true,
   updated_at: '2026-12-04T10:00:00Z',
 };
@@ -149,11 +150,23 @@ test('loads the stored settings without revealing the key', async ({ page }) => 
   await page.goto('/#/admin/assistant');
   await expect(page.getByLabel(/model/i)).toHaveValue('claude-opus-5-5');
   const key = page.getByLabel(/api key/i);
+  // The stored key is represented by its mask, shown as plain text in the box.
+  await expect(key).toHaveValue('sk-ant***1234');
+  await expect(key).toHaveAttribute('type', 'text');
+  await expect(page.locator('.ant-input-password-icon')).toHaveCount(0);
+  await expect(page.getByText(/sk-ant-api03-/)).toHaveCount(0);
+});
+
+test('focusing the mask clears it, and an empty blur restores it', async ({ page }) => {
+  // The mask is not a key: typing must replace it, and looking at it must not risk
+  // saving it as the key.
+  await asAdmin(page);
+  await page.goto('/#/admin/assistant');
+  const key = page.getByLabel(/api key/i);
+  await key.focus();
   await expect(key).toHaveValue('');
-  // The empty field itself must say the key is stored: an empty box with a hint elsewhere
-  // reads as "the key was lost".
-  await expect(key).toHaveAttribute('placeholder', /a key is stored/i);
-  await expect(page.getByText(/sk-/)).toHaveCount(0);
+  await key.blur();
+  await expect(key).toHaveValue('sk-ant***1234');
 });
 
 test('after save the key field says a key is stored', async ({ page }) => {
@@ -163,18 +176,20 @@ test('after save the key field says a key is stored', async ({ page }) => {
   await page.goto('/#/admin/assistant');
   await page.getByLabel(/base url/i).fill('https://api.anthropic.com');
   await page.getByLabel(/model/i).fill('claude-opus-5-5');
-  await page.getByLabel(/api key/i).fill('sk-ant-secret');
+  const key = page.getByLabel(/api key/i);
+  await key.fill('sk-ant-secret');
+  // Before the save the full key is readable: no password dots, no eye icon.
+  await expect(key).toHaveValue('sk-ant-secret');
   await page.getByRole('button', { name: /^save$/i }).click();
 
-  const key = page.getByLabel(/api key/i);
-  await expect(key).toHaveValue('');
-  await expect(key).toHaveAttribute('placeholder', /a key is stored/i);
+  // The save response carries the mask, so the box now shows which key is stored.
+  await expect(key).toHaveValue('sk-ant***1234');
 
-  // Coming back later: the hint survives a reload, and saving again keeps the key.
+  // Coming back later: the mask survives a reload, and saving again keeps the key.
   // (Reload instead of a second immediate click: antd's loading icon lingers in the
   // accessibility tree just after a save, which makes an anchored button name flaky.)
   await page.reload();
-  await expect(key).toHaveAttribute('placeholder', /a key is stored/i);
+  await expect(key).toHaveValue('sk-ant***1234');
   const put = page.waitForRequest((r) => r.method() === 'PUT');
   await page.getByRole('button', { name: /^save$/i }).click();
   const body = JSON.parse((await put).postData() || '{}');

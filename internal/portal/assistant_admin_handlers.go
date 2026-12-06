@@ -22,8 +22,25 @@ type assistantSettingsResponse struct {
 	TimeoutSeconds  int       `json:"timeout_seconds"`
 	Enabled         bool      `json:"enabled"`
 	HasAPIKey       bool      `json:"has_api_key"`
-	Configured      bool      `json:"configured"`
-	UpdatedAt       time.Time `json:"updated_at"`
+	// APIKeyHint masks the stored key so an administrator can tell which key is in use
+	// without the API returning the key itself.
+	APIKeyHint string    `json:"api_key_hint,omitempty"`
+	Configured bool      `json:"configured"`
+	UpdatedAt  time.Time `json:"updated_at"`
+}
+
+// apiKeyHint masks a stored key. A long key keeps its provider prefix and its last four
+// characters; a shorter key shows only the suffix; a very short key shows nothing.
+func apiKeyHint(key string) string {
+	key = strings.TrimSpace(key)
+	switch {
+	case len(key) >= 20:
+		return key[:6] + "***" + key[len(key)-4:]
+	case len(key) >= 8:
+		return "***" + key[len(key)-4:]
+	default:
+		return ""
+	}
 }
 
 func (s *Server) handleGetAssistantSettings(w http.ResponseWriter, r *http.Request) {
@@ -36,6 +53,12 @@ func (s *Server) handleGetAssistantSettings(w http.ResponseWriter, r *http.Reque
 		writeError(w, http.StatusInternalServerError, "could not load assistant settings")
 		return
 	}
+	hint := ""
+	if settings.APIKeyEnc != "" {
+		if key, err := s.decryptAPIKey(settings.APIKeyEnc); err == nil {
+			hint = apiKeyHint(key)
+		}
+	}
 	writeJSON(w, http.StatusOK, assistantSettingsResponse{
 		Provider:        settings.Provider,
 		BaseURL:         settings.BaseURL,
@@ -44,6 +67,7 @@ func (s *Server) handleGetAssistantSettings(w http.ResponseWriter, r *http.Reque
 		TimeoutSeconds:  settings.TimeoutSeconds,
 		Enabled:         settings.Enabled,
 		HasAPIKey:       settings.APIKeyEnc != "",
+		APIKeyHint:      hint,
 		Configured:      true,
 		UpdatedAt:       settings.UpdatedAt,
 	})

@@ -291,9 +291,9 @@ test('live admin: the provider page loads and tests the connection', async ({ pa
   });
 
   const key = page.getByLabel(/api key/i);
-  await expect(key).toHaveValue('');
-  const placeholder = await key.getAttribute('placeholder');
-  test.skip(!/a key is stored/i.test(placeholder ?? ''), 'no provider is saved on this deployment');
+  // A saved key is shown as a mask in the box; no provider means an empty box.
+  const shown = await key.inputValue();
+  test.skip(!/\*{3}\w{4}/.test(shown), 'no provider is saved on this deployment');
 
   await page.getByRole('button', { name: /test connection/i }).click();
   await expect(page.getByText(/connection works/i)).toBeVisible({ timeout: 60_000 });
