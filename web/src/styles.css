@@ -1060,8 +1060,9 @@ body {
 /* Shown only when the reader has scrolled away from the newest turn. */
 .console-jump {
   position: absolute;
-  right: 12px;
+  left: 50%;
   bottom: 10px;
+  transform: translateX(-50%);
   box-shadow: 0 6px 16px rgba(15, 23, 42, 0.18);
 }
 

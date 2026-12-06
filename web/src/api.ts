@@ -278,6 +278,8 @@ export interface ToolRunDTO {
   Output: string;
   OutputBytes: number;
   OutputLines: number;
+  /** When the run started, used to place its card between the right messages. */
+  CreatedAt?: string;
 }
 
 export interface ConsoleMessage {

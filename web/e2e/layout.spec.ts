@@ -115,6 +115,27 @@ test('scrolling up offers a jump back to the latest message', async ({ page }) =
   await expect(jump).toHaveCount(0);
 });
 
+test('the jump-to-latest button sits in the centre of the transcript', async ({ page }) => {
+  await signedIn(page, {
+    '/api/v1/me/assistant/conversations/conv1': longConversation(),
+  });
+  await page.goto('/#/console?cluster=c1&conversation=conv1');
+  await expect(page.locator('.console-msg')).toHaveCount(60);
+  await page.locator('.console-thread-scroll').evaluate((el) => {
+    el.scrollTop = 0;
+  });
+
+  const jump = page.getByRole('button', { name: /jump to (the )?latest/i });
+  await expect(jump).toBeVisible();
+  const button = await jump.boundingBox();
+  const region = await page.locator('.console-thread-wrap').boundingBox();
+  expect(button).not.toBeNull();
+  expect(region).not.toBeNull();
+  const buttonCentre = button!.x + button!.width / 2;
+  const regionCentre = region!.x + region!.width / 2;
+  expect(Math.abs(buttonCentre - regionCentre)).toBeLessThan(2);
+});
+
 test('only the transcript scrolls; title, list and composer stay in place', async ({ page }) => {
   await signedIn(page, {
     '/api/v1/me/assistant/conversations/conv1': longConversation(),

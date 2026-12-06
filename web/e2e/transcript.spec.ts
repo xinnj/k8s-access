@@ -123,6 +123,69 @@ test('a tool-only assistant turn leaves no empty bubble', async ({ page }) => {
   await expect(page.locator('.console-who', { hasText: 'Assistant' })).toHaveCount(1);
 });
 
+test('command cards stay beside the turn that produced them', async ({ page }) => {
+  // The reported bug: after the user asked a follow-up question, the first command card
+  // moved below the new messages (all messages rendered before all cards), so it looked
+  // as if its output had disappeared and the follow-up's output had doubled.
+  const messages = [
+    {
+      ID: 'm1', Role: 'user', Seq: 1, CreatedAt: '2026-12-04T10:00:01Z',
+      Content: [{ type: 'text', text: 'kubectl get pod -n my' }],
+    },
+    {
+      ID: 'm2', Role: 'user', Seq: 2, CreatedAt: '2026-12-04T10:00:03Z',
+      Content: [{ type: 'text', text: 'show all pods of my ns' }],
+    },
+    {
+      ID: 'm3', Role: 'assistant', Seq: 3, CreatedAt: '2026-12-04T10:00:04Z',
+      Content: [{ Text: '', Type: 'tool_call', ToolCallID: 'call_1' }],
+    },
+    {
+      ID: 'm4', Role: 'user', Seq: 4, CreatedAt: '2026-12-04T10:00:05Z',
+      Content: [{ Text: '[output withheld: contains Secret data or was display-only]', Type: 'tool_result', ToolCallID: 'call_1' }],
+    },
+    {
+      ID: 'm5', Role: 'assistant', Seq: 5, CreatedAt: '2026-12-04T10:00:06Z',
+      Content: [{ Text: 'The pod list is displayed above.', Type: 'text' }],
+    },
+  ];
+  const runs = [
+    { ...toolRun, ID: 'run-you', Initiator: 'user', CreatedAt: '2026-12-04T10:00:02Z' },
+    { ...toolRun, ID: 'run-assistant', Initiator: 'assistant', CreatedAt: '2026-12-04T10:00:04.500Z' },
+  ];
+  await signedIn(page, {
+    '/api/v1/me/assistant/conversations/conv1': {
+      conversation,
+      messages,
+      tool_runs: runs,
+    },
+  });
+  await page.goto('/#/console?cluster=c1&conversation=conv1');
+  // Wait for both turns and both cards; the fetches are async.
+  await expect(page.locator('.cmd')).toHaveCount(2);
+  await expect(page.getByText('The pod list is displayed above.')).toBeVisible();
+
+  const order = await page.locator('.console-thread > *').evaluateAll((elements) =>
+    elements.map((element) => {
+      if (element.classList.contains('cmd')) {
+        return `cmd:${element.querySelector('.badge.init')?.textContent ?? ''}`;
+      }
+      const who = element.querySelector('.console-who')?.textContent ?? '';
+      const text = element.querySelector('p, .md-para')?.textContent ?? '';
+      return `msg:${who} ${text.slice(0, 40)}`;
+    }),
+  );
+  expect(order).toEqual([
+    'msg:You kubectl get pod -n my',
+    'cmd:you',
+    'msg:You show all pods of my ns',
+    'cmd:assistant',
+    'msg:Assistant The pod list is displayed above.',
+  ]);
+  // A tool result is conversation plumbing, not something the user said.
+  await expect(page.getByText(/output withheld/)).toHaveCount(0);
+});
+
 test('shows a typed command as initiated by you', async ({ page }) => {
   await signedIn(page, {
     '/api/v1/me/assistant/conversations/conv1': {

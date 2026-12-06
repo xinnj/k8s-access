@@ -13,27 +13,31 @@ interface TranscriptProps {
   onAnalyze?: (run: ToolRunDTO) => void;
 }
 
+/** The block type, whichever spelling the store used: user text is `{type,text}`,
+ * model blocks are `{Type,Text}`, and a plain `{text}` object has no type at all. */
+function blockType(block: Record<string, unknown>): string {
+  return String(block.type ?? block.Type ?? '').toLowerCase();
+}
+
+function blockText(block: unknown): string {
+  if (!block || typeof block !== 'object') return '';
+  const record = block as Record<string, unknown>;
+  const type = blockType(record);
+  // Tool calls and tool results are conversation plumbing, not prose. Rendering their
+  // text would turn "[output withheld…]" into a bubble the user never wrote.
+  if (type !== '' && type !== 'text') return '';
+  if ('Text' in record) return String(record.Text ?? '');
+  if ('text' in record) return String(record.text ?? '');
+  return '';
+}
+
 /** The stored content of a message is a provider Block array or a plain text object. */
 function messageText(content: unknown): string {
   if (typeof content === 'string') return content;
   if (!Array.isArray(content)) {
-    if (content && typeof content === 'object' && 'text' in content) {
-      return String((content as { text: unknown }).text ?? '');
-    }
-    return '';
+    return content && typeof content === 'object' ? blockText(content) : '';
   }
-  return content
-    .map((block) => {
-      if (block && typeof block === 'object' && 'Text' in block) {
-        return String((block as { Text: unknown }).Text ?? '');
-      }
-      if (block && typeof block === 'object' && 'text' in block) {
-        return String((block as { text: unknown }).text ?? '');
-      }
-      return '';
-    })
-    .filter(Boolean)
-    .join('\n');
+  return content.map(blockText).filter(Boolean).join('\n');
 }
 
 /** The searchable text an item contributes, used to build the search index. */
@@ -53,9 +57,50 @@ export function transcriptSearchItems(
   return items;
 }
 
+type ThreadItem =
+  | { kind: 'message'; message: ConsoleMessage }
+  | { kind: 'run'; run: ToolRunDTO };
+
+function createdAt(value: string | undefined): number {
+  const parsed = value ? Date.parse(value) : NaN;
+  return Number.isNaN(parsed) ? Number.POSITIVE_INFINITY : parsed;
+}
+
 /**
- * The stored conversation: messages in order, with each tool run rendered as a command
- * card.
+ * Messages and tool runs in the order they happened. A run renders before the first
+ * message created after it, so each card stays beside the turn that produced it instead
+ * of every card stacking at the bottom under later messages.
+ */
+export function transcriptItems(
+  messages: ConsoleMessage[],
+  toolRuns: ToolRunDTO[],
+): ThreadItem[] {
+  const sortedMessages = [...messages].sort((left, right) => left.Seq - right.Seq);
+  const sortedRuns = [...toolRuns].sort(
+    (left, right) => createdAt(left.CreatedAt) - createdAt(right.CreatedAt),
+  );
+  const items: ThreadItem[] = [];
+  let runIndex = 0;
+  for (const message of sortedMessages) {
+    while (
+      runIndex < sortedRuns.length &&
+      createdAt(sortedRuns[runIndex].CreatedAt) < createdAt(message.CreatedAt)
+    ) {
+      items.push({ kind: 'run', run: sortedRuns[runIndex] });
+      runIndex += 1;
+    }
+    items.push({ kind: 'message', message });
+  }
+  while (runIndex < sortedRuns.length) {
+    items.push({ kind: 'run', run: sortedRuns[runIndex] });
+    runIndex += 1;
+  }
+  return items;
+}
+
+/**
+ * The stored conversation: messages and command cards interleaved in the order they
+ * happened.
  */
 export default function Transcript({
   messages,
@@ -64,11 +109,30 @@ export default function Transcript({
   aiEnabled = false,
   onAnalyze,
 }: TranscriptProps) {
-  const sorted = [...messages].sort((left, right) => left.Seq - right.Seq);
+  const items = transcriptItems(messages, toolRuns);
   const needle = query.trim().toLowerCase();
+
   return (
     <div className="console-thread">
-      {sorted.map((message) => {
+      {items.map((item) => {
+        if (item.kind === 'run') {
+          const run = item.run;
+          const hit =
+            needle !== '' &&
+            `${run.Command}\n${run.Output}`.toLowerCase().includes(needle);
+          return (
+            <CommandCard
+              key={run.ID}
+              run={run}
+              forceOpen={hit}
+              highlight={hit ? query.trim() : ''}
+              aiEnabled={aiEnabled}
+              onAnalyze={onAnalyze}
+            />
+          );
+        }
+
+        const message = item.message;
         if (message.Role === 'tool') return null;
         const text = messageText(message.Content);
         // A model turn that only called tools has no text; the command card for that run
@@ -85,21 +149,6 @@ export default function Transcript({
               {message.Role === 'assistant' ? <Markdown source={text} /> : <p>{text}</p>}
             </div>
           </div>
-        );
-      })}
-      {toolRuns.map((run) => {
-        const hit =
-          needle !== '' &&
-          `${run.Command}\n${run.Output}`.toLowerCase().includes(needle);
-        return (
-          <CommandCard
-            key={run.ID}
-            run={run}
-            forceOpen={hit}
-            highlight={hit ? query.trim() : ''}
-            aiEnabled={aiEnabled}
-            onAnalyze={onAnalyze}
-          />
         );
       })}
     </div>
