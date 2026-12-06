@@ -33,6 +33,9 @@ export default function Transcript({
   const items = transcriptItems(messages, toolRuns);
   const needle = query.trim();
   const threadRef = useRef<HTMLDivElement | null>(null);
+  // Option A: cards do not reset a sender run. Only the first assistant bubble of a run
+  // shows the icon; user bubbles never show a visible label.
+  let lastVisibleRole: string | null = null;
 
   // Follow the search cursor: whenever it moves, bring the active hit into the middle of
   // the transcript. A card that holds a match renders open (forceOpen), so its mark exists
@@ -73,13 +76,29 @@ export default function Transcript({
         const hasMatch = needle !== '' && text.toLowerCase().includes(needle);
         const activeOccurrence =
           activeMatch?.itemId === message.ID ? activeMatch.occurrence : null;
+        const showSender = message.Role === 'assistant' && lastVisibleRole !== 'assistant';
+        lastVisibleRole = message.Role;
         return (
           <div
             key={message.ID}
             className={`console-msg${message.Role === 'user' ? ' user' : ''}`}
           >
             <div className={`console-bubble${hasMatch ? ' search-hit' : ''}`}>
-              <div className="console-who">{message.Role === 'user' ? 'You' : 'Assistant'}</div>
+              {showSender ? (
+                <span className="console-sender" title="Assistant" aria-hidden="true">
+                  {/* A provider-neutral sparkle, legible at the transcript's small size. */}
+                  <svg viewBox="0 0 1024 1024" className="console-sender-glyph" focusable="false">
+                    <path
+                      fill="currentColor"
+                      d="M512 64C544 320 704 480 960 512C704 544 544 704 512 960C480 704 320 544 64 512C320 480 480 320 512 64Z"
+                    />
+                  </svg>
+                </span>
+              ) : null}
+              {/* Spoken by screen readers on every bubble; only the icon above is visible. */}
+              <span className="console-who sr-only">
+                {message.Role === 'user' ? 'You' : 'Assistant'}
+              </span>
               {message.Role === 'assistant' ? (
                 <Markdown
                   source={text}

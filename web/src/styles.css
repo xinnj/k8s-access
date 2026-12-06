@@ -19,6 +19,19 @@ body {
   background: #f4f6f8;
 }
 
+/* Present for screen readers, invisible on screen. */
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
 .app-shell {
   min-height: 100vh;
   background: #f4f6f8;
@@ -1093,13 +1106,19 @@ body {
   background: #e8f0fe;
 }
 
-.console-who {
+/* The one visible assistant mark: an icon at the start of a run. */
+.console-sender {
+  display: inline-flex;
+  align-items: center;
   margin-bottom: 2px;
-  font-size: 10px;
-  font-weight: 700;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
   color: #64748b;
+  font-size: 12px;
+}
+
+.console-sender-glyph {
+  display: block;
+  width: 1em;
+  height: 1em;
 }
 
 .console-bubble p {

@@ -186,6 +186,33 @@ test('command cards stay beside the turn that produced them', async ({ page }) =
   await expect(page.getByText(/output withheld/)).toHaveCount(0);
 });
 
+test('groups assistant turns under one icon and never labels the user', async ({ page }) => {
+  // Option A: command cards do not reset a sender run. The user never gets a visible
+  // label; the assistant gets one small icon at the start of each run. Both keep an
+  // off-screen label so screen readers still hear who is speaking.
+  const messages = [
+    { ID: 'm1', Role: 'user', Seq: 1, CreatedAt: '2026-12-04T10:00:01Z', Content: [{ type: 'text', text: 'first command' }] },
+    { ID: 'm2', Role: 'assistant', Seq: 2, CreatedAt: '2026-12-04T10:00:02Z', Content: [{ type: 'text', text: 'first answer' }] },
+    { ID: 'm3', Role: 'assistant', Seq: 3, CreatedAt: '2026-12-04T10:00:04Z', Content: [{ type: 'text', text: 'second answer' }] },
+    { ID: 'm4', Role: 'user', Seq: 4, CreatedAt: '2026-12-04T10:00:05Z', Content: [{ type: 'text', text: 'follow up' }] },
+    { ID: 'm5', Role: 'assistant', Seq: 5, CreatedAt: '2026-12-04T10:00:06Z', Content: [{ type: 'text', text: 'third answer' }] },
+  ];
+  const runs = [{ ...toolRun, ID: 'run1', CreatedAt: '2026-12-04T10:00:03Z' }];
+  await signedIn(page, {
+    '/api/v1/me/assistant/conversations/conv1': { conversation, messages, tool_runs: runs },
+  });
+  await page.goto('/#/console?cluster=c1&conversation=conv1');
+  await expect(page.locator('.console-msg')).toHaveCount(5);
+
+  // One icon for the first assistant run (m2, despite the card before m3) and one for
+  // the run after the user spoke again (m5).
+  await expect(page.locator('.console-sender')).toHaveCount(2);
+  await expect(page.locator('.console-msg.user .console-sender')).toHaveCount(0);
+  // The role text still exists for assistive tech, but visually hidden.
+  await expect(page.locator('.console-who').first()).toHaveClass(/sr-only/);
+  await expect(page.locator('.console-who', { hasText: 'Assistant' })).toHaveCount(3);
+});
+
 test('shows a typed command as initiated by you', async ({ page }) => {
   await signedIn(page, {
     '/api/v1/me/assistant/conversations/conv1': {
