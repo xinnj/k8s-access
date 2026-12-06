@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState } from 'react';
-import { Avatar, Button, Layout, Menu, Popover, Spin, Tag, message } from 'antd';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Avatar, Button, Layout, Menu, Popover, Spin, Tag, message, type MenuProps } from 'antd';
 import {
   AppstoreOutlined,
   AuditOutlined,
@@ -13,7 +13,17 @@ import {
   TeamOutlined,
   UserOutlined,
 } from '@ant-design/icons';
-import { OIDC_ENABLED, fetchConsoleStatus, fetchMe, logout, redirectToSSO, type Me } from './api';
+import {
+  OIDC_ENABLED,
+  fetchConsoleClusters,
+  fetchConsoleStatus,
+  fetchConversations,
+  fetchMe,
+  logout,
+  redirectToSSO,
+  type ConsoleCluster,
+  type Me,
+} from './api';
 import BrandMark from './components/BrandMark';
 import LoginPage from './pages/LoginPage';
 import ChangePasswordPage from './pages/ChangePasswordPage';
@@ -45,12 +55,21 @@ function currentRoute(): string {
   return hash.split('?')[0];
 }
 
+/** The cluster named in the console hash, e.g. #/console?cluster=c1. */
+function clusterFromHash(): string {
+  const query = window.location.hash.replace(/^#/, '').split('?')[1] ?? '';
+  return new URLSearchParams(query).get('cluster') ?? '';
+}
+
 export default function App() {
   const [me, setMe] = useState<Me | null>(null);
   const [loading, setLoading] = useState(true);
   const [collapsed, setCollapsed] = useState(false);
   const [route, setRoute] = useState(currentRoute());
+  const [selectedCluster, setSelectedCluster] = useState(clusterFromHash());
   const [consoleAvailable, setConsoleAvailable] = useState(false);
+  const [clusters, setClusters] = useState<ConsoleCluster[]>([]);
+  const [clusterCounts, setClusterCounts] = useState<Record<string, number>>({});
 
   const loadMe = async () => {
     try {
@@ -67,7 +86,11 @@ export default function App() {
 
   useEffect(() => {
     void loadMe();
-    const onHashChange = () => setRoute(currentRoute());
+    const onHashChange = () => {
+      setRoute(currentRoute());
+      // The route alone does not change when only the cluster does, so track it too.
+      setSelectedCluster(clusterFromHash());
+    };
     window.addEventListener('hashchange', onHashChange);
     return () => window.removeEventListener('hashchange', onHashChange);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -97,16 +120,83 @@ export default function App() {
     }
   }, [me, isAdmin, route]);
 
-  const menuItems = useMemo(
-    () => [
-      ...userItems,
-      ...(consoleAvailable
-        ? [{ key: '/console', icon: <CodeOutlined />, label: 'Cluster console' }]
-        : []),
-      ...(isAdmin ? [{ type: 'group' as const, label: 'Administration', children: adminItems }] : []),
-    ],
-    [isAdmin, consoleAvailable],
+  // The sidebar needs the clusters for the indented list (D36) and their active
+  // conversation counts. The console page refreshes this after it creates or removes a
+  // conversation, so the numbers do not go stale.
+  const loadConsoleNav = useCallback(async () => {
+    try {
+      const [clusterResponse, conversationResponse] = await Promise.all([
+        fetchConsoleClusters(),
+        fetchConversations(),
+      ]);
+      setClusters(clusterResponse.clusters);
+      const counts: Record<string, number> = {};
+      for (const conversation of conversationResponse.conversations) {
+        counts[conversation.cluster_id] = (counts[conversation.cluster_id] ?? 0) + 1;
+      }
+      setClusterCounts(counts);
+    } catch {
+      // The console page reports its own errors; the nav keeps the data it already has.
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!me || !consoleAvailable) return;
+    void loadConsoleNav();
+  }, [me, consoleAvailable, loadConsoleNav]);
+
+  const clusterItems = useMemo(
+    () =>
+      clusters.map((cluster) => ({
+        key: `/console?cluster=${cluster.id}`,
+        label: (
+          <span className="console-nav-cluster">
+            <span className="console-nav-dot" aria-hidden="true" />
+            <span className="console-nav-name">{cluster.name}</span>
+            {clusterCounts[cluster.id] ? (
+              <span className="console-nav-count">{clusterCounts[cluster.id]}</span>
+            ) : null}
+          </span>
+        ),
+      })),
+    [clusters, clusterCounts],
   );
+
+  const menuItems = useMemo(() => {
+    let consoleItem: NonNullable<MenuProps['items']>[number] | null = null;
+    if (consoleAvailable) {
+      consoleItem = {
+        key: '/console',
+        icon: <CodeOutlined />,
+        label: (
+          <span
+            className="console-nav-label"
+            onClick={() => {
+              window.location.hash = '#/console';
+            }}
+          >
+            Cluster console
+          </span>
+        ),
+        ...(clusterItems.length > 0 ? { children: clusterItems } : {}),
+      };
+    }
+    return [
+      ...userItems,
+      ...(consoleItem ? [consoleItem] : []),
+      ...(isAdmin ? [{ type: 'group' as const, label: 'Administration', children: adminItems }] : []),
+    ];
+  }, [isAdmin, consoleAvailable, clusterItems]);
+
+  // The selected cluster's own key highlights that row; the submenu title highlights
+  // too, because Ant Design marks a submenu selected when one of its children is.
+  const selectedKeys = useMemo(() => {
+    if (route !== '/console') return [route];
+    if (selectedCluster && clusters.some((cluster) => cluster.id === selectedCluster)) {
+      return [`/console?cluster=${selectedCluster}`];
+    }
+    return ['/console'];
+  }, [route, selectedCluster, clusters]);
 
   const sessionExpired = () => {
     setMe(null);
@@ -158,7 +248,14 @@ export default function App() {
       page = <AuditPage onSessionExpired={sessionExpired} />;
       break;
     case '/console':
-      page = <ConsolePage onSessionExpired={sessionExpired} isAdmin={isAdmin} />;
+      page = (
+        <ConsolePage
+          onSessionExpired={sessionExpired}
+          isAdmin={isAdmin}
+          clusters={clusters}
+          onConversationsChanged={() => void loadConsoleNav()}
+        />
+      );
       break;
     case '/admin/assistant':
       page = <AssistantSettingsPage onSessionExpired={sessionExpired} />;
@@ -197,7 +294,8 @@ export default function App() {
         <Menu
           theme="dark"
           mode="inline"
-          selectedKeys={[route]}
+          selectedKeys={selectedKeys}
+          openKeys={route === '/console' ? ['/console'] : []}
           items={menuItems}
           onClick={({ key }) => {
             window.location.hash = `#${key}`;
@@ -263,7 +361,7 @@ export default function App() {
         </div>
       </Sider>
       <Layout>
-        <Content className="app-content">
+        <Content className={`app-content${route === '/console' ? ' app-content-console' : ''}`}>
           <div className="mobile-bar">
             <Button
               type="text"

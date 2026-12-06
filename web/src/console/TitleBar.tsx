@@ -1,12 +1,7 @@
-import { useState } from 'react';
-import { Button, Dropdown, Input, Modal, message } from 'antd';
+import { Button } from 'antd';
 import {
-  DeleteOutlined,
-  EditOutlined,
-  InboxOutlined,
   MenuFoldOutlined,
   MenuUnfoldOutlined,
-  MoreOutlined,
   PlusOutlined,
   SearchOutlined,
 } from '@ant-design/icons';
@@ -22,15 +17,12 @@ interface TitleBarProps {
   onToggleList: () => void;
   onNew: () => void;
   onSearch: () => void;
-  onRename: (title: string) => Promise<void>;
-  onArchive: () => Promise<void>;
-  onDelete: () => Promise<void>;
 }
 
 /**
- * One title bar for the console. It holds the single "New conversation" control, the list
- * toggle, and one menu for the open conversation, so there is never a second button doing
- * the same job or an unlabelled arrow standing in for "archive".
+ * One title bar for the console: the list toggle, the cluster, the AI state and the open
+ * conversation, then New conversation and search. Per-conversation actions live on each
+ * row of the list, not here.
  *
  * Order follows the mockup: list toggle, cluster, AI flag, divider, conversation title.
  */
@@ -42,26 +34,7 @@ export default function TitleBar({
   onToggleList,
   onNew,
   onSearch,
-  onRename,
-  onArchive,
-  onDelete,
 }: TitleBarProps) {
-  const [renameOpen, setRenameOpen] = useState(false);
-  const [title, setTitle] = useState('');
-
-  const openRename = () => {
-    setTitle(conversation?.title ?? '');
-    setRenameOpen(true);
-  };
-
-  const submitRename = async () => {
-    const trimmed = title.trim();
-    if (trimmed === '') return;
-    await onRename(trimmed);
-    setRenameOpen(false);
-    message.success('Conversation renamed.');
-  };
-
   return (
     <div className="console-titlebar">
       <Button
@@ -91,50 +64,7 @@ export default function TitleBar({
           onClick={onSearch}
           disabled={!conversation}
         />
-        <Dropdown
-          trigger={['click']}
-          disabled={!conversation}
-          menu={{
-            items: [
-              { key: 'rename', icon: <EditOutlined />, label: 'Rename' },
-              { key: 'archive', icon: <InboxOutlined />, label: 'Archive' },
-              { type: 'divider' },
-              { key: 'delete', icon: <DeleteOutlined />, label: 'Delete conversation', danger: true },
-            ],
-            onClick: ({ key }) => {
-              if (key === 'rename') openRename();
-              if (key === 'archive') void onArchive().then(() => message.success('Archived.'));
-              if (key === 'delete') {
-                // A hard delete cannot be undone, so it never fires from one click.
-                Modal.confirm({
-                  title: 'Delete this conversation?',
-                  content: 'The conversation, its messages and its command history are permanently removed.',
-                  okText: 'Delete',
-                  okButtonProps: { danger: true },
-                  onOk: () => onDelete(),
-                });
-              }
-            },
-          }}
-        >
-          <Button aria-label="Conversation actions" icon={<MoreOutlined />} />
-        </Dropdown>
       </span>
-      <Modal
-        title="Rename conversation"
-        open={renameOpen}
-        onCancel={() => setRenameOpen(false)}
-        onOk={() => void submitRename()}
-        okText="Save"
-        destroyOnClose
-      >
-        <Input
-          aria-label="Conversation title"
-          value={title}
-          onChange={(event) => setTitle(event.target.value)}
-          onPressEnter={() => void submitRename()}
-        />
-      </Modal>
     </div>
   );
 }

@@ -49,7 +49,7 @@ async function signedIn(page: Page, fixtures: Fixtures = {}) {
   }
 }
 
-test('shows the console in the sidebar and opens the cluster from the URL', async ({ page }) => {
+test('shows clusters as indented children of the console menu item', async ({ page }) => {
   await signedIn(page);
   const conversations = page.waitForRequest(
     (request) =>
@@ -59,20 +59,50 @@ test('shows the console in the sidebar and opens the cluster from the URL', asyn
   );
   await page.goto('/#/console?cluster=c1');
   expect((await conversations).url()).toContain('cluster_id=c1');
-  await expect(page.getByRole('tab', { name: /prod/i })).toHaveAttribute('aria-selected', 'true');
-  await expect(page.getByRole('tab', { name: /staging/i })).toBeVisible();
+
+  // D36: the cluster list lives in the sidebar, indented under Cluster console.
+  const entry = page.locator('.ant-menu-submenu', { hasText: 'Cluster console' }).first();
+  await expect(entry.getByRole('menuitem', { name: /prod/i })).toBeVisible();
+  await expect(entry.getByRole('menuitem', { name: /staging/i })).toBeVisible();
+  await expect(entry.getByRole('menuitem', { name: /prod/i })).toHaveClass(
+    /ant-menu-item-selected/,
+  );
 });
 
-test('switching tabs re-queries that cluster and updates the URL', async ({ page }) => {
+test('switching clusters in the sidebar re-queries that cluster and updates the URL', async ({ page }) => {
   await signedIn(page);
   await page.goto('/#/console?cluster=c1');
-  await expect(page.getByRole('tab', { name: /prod/i })).toBeVisible();
+  const entry = page.locator('.ant-menu-submenu', { hasText: 'Cluster console' }).first();
+  const staging = entry.getByRole('menuitem', { name: /staging/i });
+  await expect(staging).toBeVisible();
   const switched = page.waitForRequest(
     (request) => request.url().includes('/conversations?cluster_id=c2'),
   );
-  await page.getByRole('tab', { name: /staging/i }).click();
+  await staging.click();
   expect((await switched).url()).toContain('cluster_id=c2');
   await expect(page).toHaveURL(/cluster=c2/);
+});
+
+test('the sidebar counts the active conversations of each cluster', async ({ page }) => {
+  const conv = {
+    cluster_name: 'prod',
+    title: 'chat',
+    status: 'active',
+    last_activity_at: '2026-12-04T10:00:00Z',
+  };
+  await signedIn(page, {
+    '/api/v1/me/assistant/conversations': {
+      conversations: [
+        { ...conv, id: 'a1', cluster_id: 'c1' },
+        { ...conv, id: 'a2', cluster_id: 'c1' },
+        { ...conv, id: 'a3', cluster_id: 'c2', cluster_name: 'staging' },
+      ],
+    },
+  });
+  await page.goto('/#/console?cluster=c1');
+  const entry = page.locator('.ant-menu-submenu', { hasText: 'Cluster console' }).first();
+  await expect(entry.getByRole('menuitem', { name: /prod/i })).toContainText('2');
+  await expect(entry.getByRole('menuitem', { name: /staging/i })).toContainText('1');
 });
 
 test('hides the console entry when the console is not configured', async ({ page }) => {

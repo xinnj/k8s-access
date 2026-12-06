@@ -23,6 +23,7 @@ const conversation = {
   status: 'active',
   last_activity_at: '2026-12-04T10:00:00Z',
 };
+const otherConversation = { ...conversation, id: 'conv2', title: 'other chat' };
 
 type Fixtures = Record<string, unknown>;
 
@@ -70,25 +71,47 @@ test('the title-bar toggle hides the list and remembers it', async ({ page }) =>
   await expect(page.getByRole('button', { name: /show conversation list/i })).toBeVisible();
 });
 
-test('archives the open conversation from the menu', async ({ page }) => {
+/** The conversation row, which holds the title button and the hover-only menu trigger. */
+function conversationRow(page: Page, title: string) {
+  return page.locator('.console-convo-row', { hasText: title });
+}
+
+test('the three-dot menu sits on the conversation row and appears on hover', async ({ page }) => {
   await signedIn(page);
   await page.goto('/#/console?cluster=c1&conversation=conv1');
+  const row = conversationRow(page, 'existing chat');
+  const actions = row.getByRole('button', { name: /conversation actions/i });
+  // It is part of the row, not the title bar, and it stays out of sight until hovered.
+  await expect(actions).toHaveCount(1);
+  await expect(actions).toHaveCSS('opacity', '0');
+  await row.hover();
+  await expect(actions).toHaveCSS('opacity', '1');
+  await expect(page.locator('.console-titlebar').getByRole('button', { name: /conversation actions/i })).toHaveCount(0);
+});
+
+test('archives a conversation from its row menu', async ({ page }) => {
+  await signedIn(page);
+  await page.goto('/#/console?cluster=c1&conversation=conv1');
+  const row = conversationRow(page, 'existing chat');
+  await row.hover();
   const patch = page.waitForRequest(
     (request) => request.method() === 'PATCH' && request.url().includes('/conversations/conv1'),
   );
-  await page.getByRole('button', { name: /conversation actions/i }).click();
+  await row.getByRole('button', { name: /conversation actions/i }).click();
   await page.getByRole('menuitem', { name: 'Archive' }).click();
   const body = JSON.parse((await patch).postData() || '{}');
   expect(body.status).toBe('archived');
 });
 
-test('renames the open conversation from the menu', async ({ page }) => {
+test('renames a conversation from its row menu', async ({ page }) => {
   await signedIn(page);
   await page.goto('/#/console?cluster=c1&conversation=conv1');
+  const row = conversationRow(page, 'existing chat');
+  await row.hover();
   const patch = page.waitForRequest(
     (request) => request.method() === 'PATCH' && request.url().includes('/conversations/conv1'),
   );
-  await page.getByRole('button', { name: /conversation actions/i }).click();
+  await row.getByRole('button', { name: /conversation actions/i }).click();
   await page.getByRole('menuitem', { name: 'Rename' }).click();
   await page.getByRole('textbox', { name: /conversation title/i }).fill('new title');
   await page.getByRole('button', { name: /^save$/i }).click();
@@ -104,7 +127,9 @@ test('deleting asks for confirmation first', async ({ page }) => {
     if (route.request().method() === 'DELETE') deleted += 1;
     return route.fulfill({ status: 200, contentType: 'application/json', body: '{}' });
   });
-  await page.getByRole('button', { name: /conversation actions/i }).click();
+  const row = conversationRow(page, 'existing chat');
+  await row.hover();
+  await row.getByRole('button', { name: /conversation actions/i }).click();
   await page.getByRole('menuitem', { name: /delete conversation/i }).click();
   // A hard delete is irreversible, so it must never fire from one click.
   await expect(page.getByRole('dialog')).toBeVisible();
@@ -120,10 +145,30 @@ test('confirming the delete removes the conversation', async ({ page }) => {
   const request = page.waitForRequest(
     (req) => req.method() === 'DELETE' && req.url().includes('/conversations/conv1'),
   );
-  await page.getByRole('button', { name: /conversation actions/i }).click();
+  const row = conversationRow(page, 'existing chat');
+  await row.hover();
+  await row.getByRole('button', { name: /conversation actions/i }).click();
   await page.getByRole('menuitem', { name: /delete conversation/i }).click();
   await page.getByRole('dialog').getByRole('button', { name: /^delete$/i }).click();
   await request;
+});
+
+test('a row menu acts on that conversation, not the open one', async ({ page }) => {
+  await signedIn(page, {
+    '/api/v1/me/assistant/conversations': { conversations: [conversation, otherConversation] },
+  });
+  await page.goto('/#/console?cluster=c1&conversation=conv1');
+  const row = conversationRow(page, 'other chat');
+  await row.hover();
+  const request = page.waitForRequest(
+    (req) => req.method() === 'DELETE' && req.url().includes('/conversations/conv2'),
+  );
+  await row.getByRole('button', { name: /conversation actions/i }).click();
+  await page.getByRole('menuitem', { name: /delete conversation/i }).click();
+  await page.getByRole('dialog').getByRole('button', { name: /^delete$/i }).click();
+  await request;
+  // The open conversation is untouched.
+  await expect(page).toHaveURL(/conversation=conv1/);
 });
 
 test('there is exactly one new-conversation control', async ({ page }) => {

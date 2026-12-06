@@ -734,6 +734,23 @@ body {
 }
 
 /* ---- Cluster console ---- */
+
+/* The console is a fixed shell: only the transcript scrolls. The route adds this class
+   to the content area so the title bar, the conversation list and the composer stay
+   pinned while long command output scrolls inside the transcript. */
+.app-content-console {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.app-content-console > .console-page {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
 .console-page {
   display: flex;
   flex-direction: column;
@@ -745,47 +762,45 @@ body {
   max-width: 640px;
 }
 
-.console-cluster-tabs {
+/* ---- Clusters as sidebar children (D36) ---- */
+.console-nav-cluster {
   display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  padding-bottom: 10px;
-  border-bottom: 1px solid #d5dee8;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  width: 100%;
 }
 
-.console-cluster-tab {
-  padding: 6px 14px;
-  border: 1px solid #d5dee8;
-  border-radius: 999px;
-  background: #fff;
+.console-nav-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.console-nav-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #475569;
+  flex: 0 0 auto;
+}
+
+.console-nav-count {
+  margin-left: auto;
+  font-size: 10.5px;
   color: #64748b;
-  font: inherit;
-  font-size: 13px;
-  font-weight: 500;
-  cursor: pointer;
+  font-variant-numeric: tabular-nums;
 }
 
-.console-cluster-tab:hover {
-  border-color: #94a3b8;
-  color: #0f172a;
-}
-
-.console-cluster-tab.active {
-  border-color: #2563eb;
-  background: #e8f0fe;
-  color: #2563eb;
-  font-weight: 600;
-}
-
-.console-cluster-tab:focus-visible {
-  outline: 2px solid #2563eb;
-  outline-offset: 2px;
+.ant-menu-dark .ant-menu-item-selected .console-nav-count {
+  color: #94a3b8;
 }
 
 .console-body {
   display: flex;
   gap: 16px;
-  min-height: 420px;
+  flex: 1 1 auto;
+  min-height: 0;
 }
 
 .console-list {
@@ -798,6 +813,8 @@ body {
   border-radius: 10px;
   background: #f7f9fc;
   min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
 }
 
 .console-list-label {
@@ -815,9 +832,21 @@ body {
   font-size: 12.5px;
 }
 
+.console-convo-row {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  border-radius: 7px;
+}
+
+.console-convo-row:hover {
+  background: #eef2f7;
+}
+
 .console-convo {
   display: block;
-  width: 100%;
+  flex: 1 1 auto;
+  min-width: 0;
   padding: 7px 9px;
   border: 0;
   border-radius: 7px;
@@ -827,8 +856,25 @@ body {
   cursor: pointer;
 }
 
-.console-convo:hover {
-  background: #eef2f7;
+/* The row menu belongs to its conversation; it appears on hover or keyboard focus and
+   stays visible where hover is not a thing (touch). */
+.console-convo-actions {
+  flex: 0 0 auto;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.console-convo-row:hover .console-convo-actions,
+.console-convo-row:focus-within .console-convo-actions {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+@media (hover: none) {
+  .console-convo-actions {
+    opacity: 1;
+    pointer-events: auto;
+  }
 }
 
 .console-convo-title {
@@ -851,6 +897,7 @@ body {
   border-radius: 10px;
   background: #fff;
   min-width: 0;
+  min-height: 0;
 }
 
 .console-placeholder {
@@ -865,10 +912,11 @@ body {
 
   .console-list {
     flex-basis: auto;
+    max-height: 30vh;
   }
 }
 
-.console-convo.selected {
+.console-convo-row.selected {
   background: #e8f0fe;
   box-shadow: inset 2px 0 0 #2563eb;
 }
@@ -991,13 +1039,30 @@ body {
   justify-content: flex-start;
 }
 
+.console-thread-wrap {
+  position: relative;
+  display: flex;
+  width: 100%;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
 .console-thread-scroll {
   display: flex;
   flex-direction: column;
   gap: 10px;
   width: 100%;
+  flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
+}
+
+/* Shown only when the reader has scrolled away from the newest turn. */
+.console-jump {
+  position: absolute;
+  right: 12px;
+  bottom: 10px;
+  box-shadow: 0 6px 16px rgba(15, 23, 42, 0.18);
 }
 
 .console-thread {

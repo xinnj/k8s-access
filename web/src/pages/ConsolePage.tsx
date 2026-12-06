@@ -1,11 +1,11 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Alert, Spin } from 'antd';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Alert, Button, Spin } from 'antd';
+import { ArrowDownOutlined } from '@ant-design/icons';
 import {
   ApiError,
   BASE_PATH,
   createConversation,
   deleteConversation,
-  fetchConsoleClusters,
   fetchConsoleStatus,
   fetchConversation,
   fetchConversations,
@@ -19,6 +19,7 @@ import {
 } from '../api';
 import Composer from '../console/Composer';
 import ConfirmationCard from '../console/ConfirmationCard';
+import ConversationList from '../console/ConversationList';
 import SearchBar from '../console/SearchBar';
 import Transcript, { transcriptSearchItems } from '../console/Transcript';
 import TitleBar from '../console/TitleBar';
@@ -46,6 +47,10 @@ function writeListCollapsed(collapsed: boolean) {
 interface ConsolePageProps {
   onSessionExpired: () => void;
   isAdmin?: boolean;
+  /** The clusters the sidebar lists for this user; the page does not fetch them again. */
+  clusters: ConsoleCluster[];
+  /** Called after a conversation is created or removed, so the sidebar counts catch up. */
+  onConversationsChanged?: () => void;
 }
 
 /** Reads the cluster id from the hash query, e.g. #/console?cluster=c1. */
@@ -68,9 +73,13 @@ function setHash(clusterId: string, conversationId: string) {
   window.location.hash = `#/console?${params.toString()}`;
 }
 
-export default function ConsolePage({ onSessionExpired, isAdmin = false }: ConsolePageProps) {
+export default function ConsolePage({
+  onSessionExpired,
+  isAdmin = false,
+  clusters,
+  onConversationsChanged,
+}: ConsolePageProps) {
   const [status, setStatus] = useState<ConsoleStatus | null>(null);
-  const [clusters, setClusters] = useState<ConsoleCluster[]>([]);
   const [conversations, setConversations] = useState<ConsoleConversation[]>([]);
   const [activeId, setActiveId] = useState(clusterFromHash());
   const [activeConversation, setActiveConversation] = useState(conversationFromHash());
@@ -88,6 +97,35 @@ export default function ConsolePage({ onSessionExpired, isAdmin = false }: Conso
     reason: string;
   } | null>(null);
   const [deciding, setDeciding] = useState(false);
+  // Follow the newest turn unless the user has scrolled up; then offer a jump back.
+  const threadRef = useRef<HTMLDivElement | null>(null);
+  const stuckToBottom = useRef(true);
+  const [showJump, setShowJump] = useState(false);
+
+  const updateJump = useCallback(() => {
+    const thread = threadRef.current;
+    if (!thread) return;
+    const distance = thread.scrollHeight - thread.clientHeight - thread.scrollTop;
+    const atBottom = distance <= 24;
+    stuckToBottom.current = atBottom;
+    setShowJump(!atBottom && thread.scrollHeight > thread.clientHeight);
+  }, []);
+
+  // A conversation opens at its latest message, and new turns follow while the user is
+  // reading the bottom. Scrolling up turns that off until they jump back.
+  useEffect(() => {
+    const thread = threadRef.current;
+    if (!thread || !stuckToBottom.current) return;
+    thread.scrollTop = thread.scrollHeight;
+  }, [messages, toolRuns]);
+
+  const jumpToLatest = () => {
+    const thread = threadRef.current;
+    if (!thread) return;
+    thread.scrollTop = thread.scrollHeight;
+    stuckToBottom.current = true;
+    setShowJump(false);
+  };
 
   const handleError = useCallback(
     (err: unknown) => {
@@ -105,18 +143,10 @@ export default function ConsolePage({ onSessionExpired, isAdmin = false }: Conso
     (async () => {
       let statusLoaded = false;
       try {
-        const [statusResponse, clusterResponse] = await Promise.all([
-          fetchConsoleStatus(),
-          fetchConsoleClusters(),
-        ]);
+        const statusResponse = await fetchConsoleStatus();
         if (cancelled) return;
         setStatus(statusResponse);
         statusLoaded = true;
-        setClusters(clusterResponse.clusters);
-        if (!activeId && clusterResponse.clusters.length > 0) {
-          setActiveId(clusterResponse.clusters[0].id);
-          setHash(clusterResponse.clusters[0].id, '');
-        }
       } catch (err) {
         if (!cancelled) handleError(err);
       } finally {
@@ -139,8 +169,23 @@ export default function ConsolePage({ onSessionExpired, isAdmin = false }: Conso
     return () => {
       cancelled = true;
     };
-    // The cluster list is fetched once; switching clusters only reloads conversations.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [handleError]);
+
+  // Open the cluster named in the URL, or the first one the user can reach.
+  useEffect(() => {
+    if (activeId || clusters.length === 0) return;
+    setActiveId(clusters[0].id);
+    setHash(clusters[0].id, conversationFromHash());
+  }, [activeId, clusters]);
+
+  // The sidebar switches clusters by changing the hash, so the page follows the hash.
+  useEffect(() => {
+    const onHashChange = () => {
+      setActiveId(clusterFromHash());
+      setActiveConversation(conversationFromHash());
+    };
+    window.addEventListener('hashchange', onHashChange);
+    return () => window.removeEventListener('hashchange', onHashChange);
   }, []);
 
   useEffect(() => {
@@ -208,10 +253,12 @@ export default function ConsolePage({ onSessionExpired, isAdmin = false }: Conso
       const response = await fetchConversation(newest.id);
       setMessages(response.messages ?? []);
       setToolRuns(response.tool_runs ?? []);
+      // The run auto-created a conversation (D32), so the sidebar count moved.
+      onConversationsChanged?.();
     } catch (err) {
       handleError(err);
     }
-  }, [activeConversation, activeId, handleError]);
+  }, [activeConversation, activeId, handleError, onConversationsChanged]);
 
   const onStreamEvent = useCallback(
     (event: ConsoleEvent) => {
@@ -291,13 +338,6 @@ export default function ConsolePage({ onSessionExpired, isAdmin = false }: Conso
     [activeConversation, handleError, onStreamEvent],
   );
 
-  const selectCluster = (id: string) => {
-    if (id === activeId) return;
-    setActiveId(id);
-    setActiveConversation('');
-    setHash(id, '');
-  };
-
   const reloadConversations = useCallback(async () => {
     if (!activeId) return;
     const response = await fetchConversations(activeId);
@@ -314,32 +354,44 @@ export default function ConsolePage({ onSessionExpired, isAdmin = false }: Conso
     const created = await createConversation(activeId);
     await reloadConversations();
     openConversation(created.conversation.id);
-  }, [activeId, reloadConversations]);
+    onConversationsChanged?.();
+  }, [activeId, reloadConversations, onConversationsChanged]);
 
-  const archiveConversation = useCallback(async () => {
-    if (!activeConversation) return;
-    await patchConversation(activeConversation, { status: 'archived' });
-    await reloadConversations();
-    setActiveConversation('');
-    setHash(activeId, '');
-  }, [activeConversation, activeId, reloadConversations]);
-
-  const renameConversation = useCallback(
-    async (title: string) => {
-      if (!activeConversation) return;
-      await patchConversation(activeConversation, { title });
+  // Each row's menu names its own conversation, so these take an id rather than acting
+  // on whichever conversation happens to be open.
+  const archiveConversation = useCallback(
+    async (id: string) => {
+      await patchConversation(id, { status: 'archived' });
       await reloadConversations();
+      if (id === activeConversation) {
+        setActiveConversation('');
+        setHash(activeId, '');
+      }
+      onConversationsChanged?.();
     },
-    [activeConversation, reloadConversations],
+    [activeConversation, activeId, reloadConversations, onConversationsChanged],
   );
 
-  const removeConversation = useCallback(async () => {
-    if (!activeConversation) return;
-    await deleteConversation(activeConversation);
-    await reloadConversations();
-    setActiveConversation('');
-    setHash(activeId, '');
-  }, [activeConversation, activeId, reloadConversations]);
+  const renameConversation = useCallback(
+    async (id: string, title: string) => {
+      await patchConversation(id, { title });
+      await reloadConversations();
+    },
+    [reloadConversations],
+  );
+
+  const removeConversation = useCallback(
+    async (id: string) => {
+      await deleteConversation(id);
+      await reloadConversations();
+      if (id === activeConversation) {
+        setActiveConversation('');
+        setHash(activeId, '');
+      }
+      onConversationsChanged?.();
+    },
+    [activeConversation, activeId, reloadConversations, onConversationsChanged],
+  );
 
   const toggleList = () => {
     setListVisible((visible) => {
@@ -417,24 +469,7 @@ export default function ConsolePage({ onSessionExpired, isAdmin = false }: Conso
         onToggleList={toggleList}
         onNew={() => void startConversation()}
         onSearch={() => search.open()}
-        onRename={renameConversation}
-        onArchive={archiveConversation}
-        onDelete={removeConversation}
       />
-      <div className="console-cluster-tabs" role="tablist" aria-label="Clusters">
-        {clusters.map((cluster) => (
-          <button
-            key={cluster.id}
-            type="button"
-            role="tab"
-            aria-selected={cluster.id === activeId}
-            className={`console-cluster-tab${cluster.id === activeId ? ' active' : ''}`}
-            onClick={() => selectCluster(cluster.id)}
-          >
-            {cluster.name}
-          </button>
-        ))}
-      </div>
       {error ? <Alert type="error" showIcon message={error} /> : null}
       {clusters.length === 0 ? (
         <Alert
@@ -446,25 +481,14 @@ export default function ConsolePage({ onSessionExpired, isAdmin = false }: Conso
       ) : (
         <div className="console-body">
           {listVisible ? (
-            <aside className="console-list" aria-label="Conversations">
-              <div className="console-list-label">Conversations</div>
-              {conversations.length === 0 ? (
-                <div className="console-list-empty">No conversations yet</div>
-              ) : (
-                conversations.map((conversation) => (
-                  <button
-                    key={conversation.id}
-                    type="button"
-                    className={`console-convo${
-                      conversation.id === activeConversation ? ' selected' : ''
-                    }`}
-                    onClick={() => openConversation(conversation.id)}
-                  >
-                    <span className="console-convo-title">{conversation.title || 'Untitled'}</span>
-                  </button>
-                ))
-              )}
-            </aside>
+            <ConversationList
+              conversations={conversations}
+              activeId={activeConversation}
+              onSelect={openConversation}
+              onRename={renameConversation}
+              onArchive={archiveConversation}
+              onDelete={removeConversation}
+            />
           ) : null}
           <main className="console-main">
             {search.isOpen ? (
@@ -478,21 +502,37 @@ export default function ConsolePage({ onSessionExpired, isAdmin = false }: Conso
                 onClose={search.close}
               />
             ) : null}
-            <div className="console-thread-scroll">
-              {streamNotice ? (
-                <Alert type="warning" showIcon message={`Connection lost: ${streamNotice}`} />
-              ) : null}
-              {activeConversation ? (
-                <Transcript
-                  messages={messages}
-                  toolRuns={toolRuns}
-                  query={search.query}
-                  aiEnabled={Boolean(status?.ai_enabled)}
-                  onAnalyze={(run) => void analyzeRun(run)}
+            <div className="console-thread-wrap">
+              <div
+                className="console-thread-scroll"
+                ref={threadRef}
+                onScroll={updateJump}
+              >
+                {streamNotice ? (
+                  <Alert type="warning" showIcon message={`Connection lost: ${streamNotice}`} />
+                ) : null}
+                {activeConversation ? (
+                  <Transcript
+                    messages={messages}
+                    toolRuns={toolRuns}
+                    query={search.query}
+                    aiEnabled={Boolean(status?.ai_enabled)}
+                    onAnalyze={(run) => void analyzeRun(run)}
+                  />
+                ) : (
+                  <div className="console-placeholder">No conversation open yet.</div>
+                )}
+              </div>
+              {showJump ? (
+                <Button
+                  className="console-jump"
+                  shape="circle"
+                  aria-label="Jump to the latest message"
+                  title="Jump to the latest message"
+                  icon={<ArrowDownOutlined />}
+                  onClick={jumpToLatest}
                 />
-              ) : (
-                <div className="console-placeholder">No conversation open yet.</div>
-              )}
+              ) : null}
             </div>
             {confirmation ? (
               <ConfirmationCard

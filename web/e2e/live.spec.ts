@@ -34,11 +34,12 @@ async function signIn(page: Page) {
   });
 }
 
-/** Signs in and opens the console, waiting for the cluster tabs and the transcript. */
+/** Signs in and opens the console, waiting for the sidebar clusters and the transcript. */
 async function openConsole(page: Page) {
   await signIn(page);
   await page.goto(`${baseURL!}/#/console`);
-  await expect(page.getByRole('tab').first()).toBeVisible({ timeout: 30_000 });
+  // D36: the clusters are indented children of the Cluster console menu item.
+  await expect(page.locator('.console-nav-cluster').first()).toBeVisible({ timeout: 30_000 });
   await expect(page.getByRole('textbox', { name: /command or question/i })).toBeVisible();
   await page.waitForLoadState('networkidle');
 }
@@ -130,7 +131,10 @@ test('live console: a new conversation can be created and deleted', async ({ pag
   const deleted = page.waitForRequest(
     (request) => request.method() === 'DELETE' && request.url().includes('/assistant/conversations/'),
   );
-  await page.getByRole('button', { name: /conversation actions/i }).click();
+  // The actions menu lives on the conversation row and appears on hover.
+  const row = page.locator('.console-convo-row.selected');
+  await row.hover();
+  await row.getByRole('button', { name: /conversation actions/i }).click();
   await page.getByRole('menuitem', { name: /delete conversation/i }).click();
   await expect(page.getByRole('dialog')).toBeVisible();
   await page.getByRole('dialog').getByRole('button', { name: /^delete$/i }).click();
