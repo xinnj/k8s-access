@@ -124,13 +124,32 @@ func (s *Server) handleAssistantStatus(w http.ResponseWriter, r *http.Request) {
 	// An inaccessible provider row is still "configured"; the chip distinguishes "switched
 	// off" from "not set up" (D48).
 	aiOn := console && configured && allowed && settings.Enabled
-	writeJSON(w, http.StatusOK, map[string]any{
+	response := map[string]any{
 		"enabled":           aiOn,
 		"configured":        configured,
 		"console_available": console,
 		"ai_allowed":        allowed,
 		"ai_enabled":        aiOn,
-	})
+	}
+	// The console shows the retention cap beside its conversation count; 0 is unlimited.
+	// A read error omits the field rather than claim a wrong number.
+	if limit, known := s.conversationLimit(r.Context()); known {
+		response["conversation_limit"] = limit
+	}
+	writeJSON(w, http.StatusOK, response)
+}
+
+// conversationLimit is the per-user, per-cluster conversation cap (0 = unlimited). Like
+// the retention worker, a missing settings row falls back to the migration default.
+func (s *Server) conversationLimit(ctx context.Context) (int, bool) {
+	settings, err := s.db.GetRetentionSettings(ctx)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return defaultConversationLimit, true
+		}
+		return 0, false
+	}
+	return settings.ConversationLimit, true
 }
 
 type assistantClusterResponse struct {

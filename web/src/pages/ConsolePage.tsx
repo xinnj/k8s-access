@@ -588,6 +588,7 @@ export default function ConsolePage({
             <ConversationList
               conversations={conversations}
               activeId={activeConversation}
+              limit={status?.conversation_limit}
               onSelect={openConversation}
               onRename={renameConversation}
               onDelete={removeConversation}

@@ -156,6 +156,56 @@ test('a missing conversation falls back to the newest without an error', async (
   await expect(page).toHaveURL(/conversation=conv1/);
 });
 
+test('the conversation list shows the retention limit and the count', async ({ page }) => {
+  const second = { ...conversation, id: 'conv2', title: 'another chat' };
+  await signedIn(page, {
+    '/api/v1/me/assistant/status': {
+      enabled: true,
+      configured: true,
+      console_available: true,
+      ai_enabled: true,
+      conversation_limit: 20,
+    },
+    '/api/v1/me/assistant/conversations': { conversations: [conversation, second] },
+  });
+  await page.goto('/#/console?cluster=c1&conversation=conv1');
+  await expect(page.locator('.console-count')).toHaveText('2 / 20');
+  await expect(page.getByText(/next new conversation deletes/i)).toHaveCount(0);
+});
+
+test('at the cap the list warns that the oldest will be deleted', async ({ page }) => {
+  const second = { ...conversation, id: 'conv2', title: 'another chat' };
+  await signedIn(page, {
+    '/api/v1/me/assistant/status': {
+      enabled: true,
+      configured: true,
+      console_available: true,
+      ai_enabled: true,
+      conversation_limit: 2,
+    },
+    '/api/v1/me/assistant/conversations': { conversations: [conversation, second] },
+  });
+  await page.goto('/#/console?cluster=c1&conversation=conv1');
+  await expect(page.locator('.console-count')).toHaveText('2 / 2');
+  await expect(page.locator('.console-count')).toHaveClass(/full/);
+  await expect(page.getByText('The next new conversation deletes the oldest one.')).toBeVisible();
+});
+
+test('an unlimited retention shows just the count', async ({ page }) => {
+  await signedIn(page, {
+    '/api/v1/me/assistant/status': {
+      enabled: true,
+      configured: true,
+      console_available: true,
+      ai_enabled: true,
+      conversation_limit: 0,
+    },
+  });
+  await page.goto('/#/console?cluster=c1&conversation=conv1');
+  await expect(page.locator('.console-count')).toHaveText('1');
+  await expect(page.getByText(/next new conversation deletes/i)).toHaveCount(0);
+});
+
 test('a tool-only assistant turn leaves no empty bubble', async ({ page }) => {
   // A model turn that only calls a tool has no text. It must not render an "Assistant"
   // bubble with nothing in it — the command card already represents that turn.

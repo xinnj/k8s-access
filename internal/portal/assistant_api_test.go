@@ -132,6 +132,30 @@ func TestStatusReportsConsoleAndAI(t *testing.T) {
 	}
 }
 
+func TestStatusReportsTheConversationLimit(t *testing.T) {
+	ts := newAPITestServer(t, func(cfg *Config) {
+		cfg.AssistantGatewayURL = "http://gateway.test/k8s-access/c"
+		cfg.AssistantExecutorSocket = "/tmp/exec.sock"
+	})
+	loginAdmin(t, ts.testServer)
+	resp := ts.doJSON(t, http.MethodGet, "/api/v1/me/assistant/status", nil, "")
+	var body struct {
+		ConversationLimit *int `json:"conversation_limit"`
+	}
+	decodeJSON(t, resp, &body)
+	if body.ConversationLimit == nil || *body.ConversationLimit != 20 {
+		t.Fatalf("conversation_limit = %v, want the 20 default", body.ConversationLimit)
+	}
+	if _, err := ts.db.UpdateRetentionSettings(context.Background(), 30, 5); err != nil {
+		t.Fatalf("UpdateRetentionSettings: %v", err)
+	}
+	resp = ts.doJSON(t, http.MethodGet, "/api/v1/me/assistant/status", nil, "")
+	decodeJSON(t, resp, &body)
+	if body.ConversationLimit == nil || *body.ConversationLimit != 5 {
+		t.Fatalf("conversation_limit = %v, want 5", body.ConversationLimit)
+	}
+}
+
 func TestAssistantConversationAPI(t *testing.T) {
 	ts := newAPITestServer(t, func(cfg *Config) {
 		cfg.AssistantGatewayURL = "http://gateway.test/k8s-access/c"

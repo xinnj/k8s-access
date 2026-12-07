@@ -261,6 +261,8 @@ export interface ConsoleStatus {
   ai_enabled: boolean;
   /** Admins, or a member of a group with AI access. Older payloads omit it (allowed). */
   ai_allowed?: boolean;
+  /** Conversations kept per user per cluster; 0 means unlimited. Omitted when unknown. */
+  conversation_limit?: number;
 }
 
 export interface ConsoleCluster {

@@ -1,11 +1,15 @@
 import { useState } from 'react';
-import { Button, Dropdown, Input, Modal, message } from 'antd';
+import { Button, Dropdown, Input, Modal, Tooltip, message } from 'antd';
 import { DeleteOutlined, EditOutlined, MoreOutlined } from '@ant-design/icons';
 import type { ConsoleConversation } from '../api';
 
 interface ConversationListProps {
   conversations: ConsoleConversation[];
   activeId: string;
+  /** Conversations kept per user per cluster from Settings → Retention; 0 or absent
+   * means no cap. The count is the list length because retention counts rows, including
+   * conversations whose only content is a canceled command. */
+  limit?: number;
   onSelect: (id: string) => void;
   onRename: (id: string, title: string) => Promise<void>;
   onDelete: (id: string) => Promise<void>;
@@ -19,6 +23,7 @@ interface ConversationListProps {
 export default function ConversationList({
   conversations,
   activeId,
+  limit,
   onSelect,
   onRename,
   onDelete,
@@ -26,6 +31,15 @@ export default function ConversationList({
   const [renameTarget, setRenameTarget] = useState<ConsoleConversation | null>(null);
   const [title, setTitle] = useState('');
   const [saving, setSaving] = useState(false);
+
+  const capped = limit !== undefined && limit > 0;
+  const atCap = capped && conversations.length >= (limit ?? 0);
+  const countLabel = capped ? `${conversations.length} / ${limit}` : `${conversations.length}`;
+  const limitNote = !capped
+    ? limit === undefined
+      ? 'Your conversations on this cluster.'
+      : 'All your conversations on this cluster are kept; there is no limit.'
+    : `Your newest ${limit} conversations on this cluster are kept. Creating another deletes the oldest one.`;
 
   const openRename = (conversation: ConsoleConversation) => {
     setTitle(conversation.title ?? '');
@@ -47,7 +61,24 @@ export default function ConversationList({
 
   return (
     <aside className="console-list" aria-label="Conversations">
-      <div className="console-list-label">Conversations</div>
+      <div className="console-list-label">
+        <span>Conversations</span>
+        <Tooltip title={limitNote}>
+          <span
+            className={`console-count${atCap ? ' full' : ''}`}
+            aria-label={
+              capped
+                ? `${conversations.length} of ${limit} conversations kept`
+                : `${conversations.length} conversations kept`
+            }
+          >
+            {countLabel}
+          </span>
+        </Tooltip>
+      </div>
+      {atCap ? (
+        <div className="console-list-hint">The next new conversation deletes the oldest one.</div>
+      ) : null}
       {conversations.length === 0 ? (
         <div className="console-list-empty">No conversations yet</div>
       ) : (
