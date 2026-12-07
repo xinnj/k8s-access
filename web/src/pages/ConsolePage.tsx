@@ -19,6 +19,7 @@ import {
 import Composer from '../console/Composer';
 import ConfirmationCard from '../console/ConfirmationCard';
 import ConversationList from '../console/ConversationList';
+import { applyLiveEvent, liveRunDTO, type LiveRun } from '../console/liveRun';
 import SearchBar from '../console/SearchBar';
 import Transcript from '../console/Transcript';
 import { messageText, transcriptSearchItems } from '../console/transcriptModel';
@@ -110,6 +111,14 @@ export default function ConsolePage({
   const stuckToBottom = useRef(true);
   const [showJump, setShowJump] = useState(false);
 
+  // The command the stream is currently running, drawn as a live card until the stored
+  // row replaces it. liveRunRef holds the full buffer; state is flushed at most every
+  // 100 ms so a noisy follow does not re-render the transcript per chunk (D75). The
+  // trailing timer keeps a lone chunk (a quiet watch) from being swallowed by the gate.
+  const [liveRun, setLiveRun] = useState<LiveRun | null>(null);
+  const liveRunRef = useRef<LiveRun | null>(null);
+  const liveFlushedAt = useRef(0);
+  const liveFlushTimer = useRef<number | null>(null);
   // The composer's Up/Down history: what the user typed in this conversation.
   const userInputs = useMemo(
     () =>
@@ -280,6 +289,25 @@ export default function ConsolePage({
     setQuotedRun(null);
   }, [activeConversation]);
 
+  // A live card belongs to the conversation whose stream produced it.
+  useEffect(() => {
+    liveRunRef.current = null;
+    setLiveRun(null);
+    if (liveFlushTimer.current !== null) {
+      window.clearTimeout(liveFlushTimer.current);
+      liveFlushTimer.current = null;
+    }
+  }, [activeConversation]);
+
+  useEffect(
+    () => () => {
+      if (liveFlushTimer.current !== null) {
+        window.clearTimeout(liveFlushTimer.current);
+      }
+    },
+    [],
+  );
+
   // Reloads the open conversation, or finds the one a typed command auto-created (D32).
   // Without this the page never shows the result of what was just sent.
   const refreshAfterRun = useCallback(async () => {
@@ -317,6 +345,26 @@ export default function ConsolePage({
 
   const onStreamEvent = useCallback(
     (event: ConsoleEvent) => {
+      const nextLive = applyLiveEvent(liveRunRef.current, event);
+      if (nextLive !== liveRunRef.current) {
+        liveRunRef.current = nextLive;
+        const flush = () => {
+          liveFlushedAt.current = Date.now();
+          setLiveRun(liveRunRef.current);
+        };
+        if (event.type !== 'output_chunk' || Date.now() - liveFlushedAt.current >= 100) {
+          if (liveFlushTimer.current !== null) {
+            window.clearTimeout(liveFlushTimer.current);
+            liveFlushTimer.current = null;
+          }
+          flush();
+        } else if (liveFlushTimer.current === null) {
+          liveFlushTimer.current = window.setTimeout(() => {
+            liveFlushTimer.current = null;
+            flush();
+          }, 100);
+        }
+      }
       if (event.type === 'confirmation_required') {
         // The command may have auto-created the conversation (D32), so the event carries
         // the id the decision has to be posted to.
@@ -434,9 +482,17 @@ export default function ConsolePage({
     [conversations, activeConversation],
   );
 
+  // A live run renders as one more card at the end of the transcript, with the same
+  // badges a stored row carries.
+  const liveDTO = useMemo(() => (liveRun ? liveRunDTO(liveRun) : null), [liveRun]);
+  const displayRuns = useMemo(
+    () => (liveDTO ? [...toolRuns, liveDTO] : toolRuns),
+    [toolRuns, liveDTO],
+  );
+
   const searchItems = useMemo(
-    () => transcriptSearchItems(messages, toolRuns),
-    [messages, toolRuns],
+    () => transcriptSearchItems(messages, displayRuns),
+    [messages, displayRuns],
   );
   const search = useTranscriptSearch(searchItems);
 
@@ -534,7 +590,7 @@ export default function ConsolePage({
                 {activeConversation ? (
                   <Transcript
                     messages={messages}
-                    toolRuns={toolRuns}
+                    toolRuns={displayRuns}
                     query={search.query}
                     activeMatch={search.currentMatch}
                     aiEnabled={Boolean(status?.ai_enabled)}

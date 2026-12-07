@@ -24,8 +24,14 @@ type Event struct {
 	Kind      string `json:"kind,omitempty"`
 	Reason    string `json:"reason,omitempty"`
 	Stream    string `json:"stream,omitempty"`
-	Data      []byte `json:"data,omitempty"`
-	ExitCode  int    `json:"exit_code,omitempty"`
+	// Data is chunk text. As []byte, encoding/json would base64 it on the wire; the
+	// client appends it to the live card verbatim.
+	Data     string `json:"data,omitempty"`
+	ExitCode int    `json:"exit_code,omitempty"`
+	// Classification and Initiator let the client draw a live card from command_started
+	// before the stored tool run exists.
+	Classification string `json:"classification,omitempty"`
+	Initiator      string `json:"initiator,omitempty"`
 }
 
 // ConfirmRequest is a mutation awaiting the user's decision.
@@ -217,7 +223,9 @@ func runOneCommand(ctx context.Context, cfg AgentConfig, call provider.Block, em
 		}
 	}
 
-	emit(Event{Type: "command_started", ToolRunID: toolRunID, Command: input.Command, Kind: parsed.Verdict.Reason})
+	emit(Event{Type: "command_started", ToolRunID: toolRunID, Command: input.Command,
+		Kind: parsed.Verdict.Reason, Classification: classificationName(parsed.Verdict.Kind),
+		Initiator: "assistant"})
 	capture := NewCapture(1 << 20)
 	follow := parsed.Follow
 	timeout := cfg.Timeout
@@ -231,9 +239,16 @@ func runOneCommand(ctx context.Context, cfg AgentConfig, call provider.Block, em
 		IdleTimeout: cfg.IdleTimeout,
 		Follow:      follow,
 	}, func(event ExecEvent) {
+		if event.Type == "reset" {
+			// A retried attempt starts clean: drop the failed attempt's bytes and tell
+			// the card to do the same.
+			capture.Reset()
+			emit(Event{Type: "output_reset"})
+			return
+		}
 		if event.Type == "stdout" || event.Type == "stderr" {
 			_, _ = capture.Write(event.Data)
-			emit(Event{Type: "output_chunk", Stream: event.Type, Data: event.Data})
+			emit(Event{Type: "output_chunk", Stream: event.Type, Data: string(event.Data)})
 		}
 	})
 	if err != nil {

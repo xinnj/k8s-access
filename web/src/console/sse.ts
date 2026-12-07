@@ -13,6 +13,9 @@ export type ConsoleEvent = {
   stream?: 'stdout' | 'stderr';
   data?: string;
   exit_code?: number;
+  /** command_started carries these so the live card needs no stored row yet. */
+  classification?: 'read_only' | 'mutation';
+  initiator?: 'user' | 'assistant';
 };
 
 /**

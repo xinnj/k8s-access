@@ -189,9 +189,16 @@ func TestRunRetriesUnauthorizedOnce(t *testing.T) {
 		body := readBody(t, resp)
 		t.Fatalf("status = %d, body = %s", resp.StatusCode, body)
 	}
-	_ = readBody(t, resp)
+	body := readBody(t, resp)
 	if executorFake.count() != 2 {
 		t.Fatalf("executor calls = %d, want 2", executorFake.count())
+	}
+	// Output streams live, so the failed attempt reaches the client before the retry;
+	// a reset between them keeps one clean execution on the card.
+	firstChunk := strings.Index(body, `"data":"NAME READY"`)
+	resetAt := strings.Index(body, `"type":"output_reset"`)
+	if firstChunk < 0 || resetAt < 0 || firstChunk > resetAt {
+		t.Fatalf("stream did not reset after the failed attempt:\n%s", body)
 	}
 	if string(executorFake.requests[0].Kubeconfig) == string(executorFake.requests[1].Kubeconfig) {
 		t.Fatal("retry reused the expired kubeconfig")

@@ -213,6 +213,53 @@ test('live console: search finds text inside a command card', async ({ page }) =
   await expect(search).toHaveCount(0);
 });
 
+test('live console: a follow streams live output and Stop marks it stopped', async ({ page }) => {
+  test.setTimeout(180_000);
+  await openConsole(page);
+  // A watch over an empty namespace prints nothing, so watch the deployment's own
+  // namespace: its pod list streams as soon as the watch starts.
+  const command = 'kubectl -n my get pods -w';
+  const box = page.getByRole('textbox', { name: /command or question/i });
+  await box.fill(command);
+  await page.getByRole('button', { name: 'Run' }).click();
+
+  // The live card exists before the stored row, and grows from the streamed chunks.
+  const live = page.locator('div.cmd');
+  await expect(live).toHaveCount(1, { timeout: 30_000 });
+  await expect(live).toContainText(command);
+  await expect(live).toContainText('running');
+  // The list header proves chunks were appended before the run finished.
+  await expect(live).toContainText('NAME', { timeout: 30_000 });
+
+  await page.getByRole('button', { name: /^stop$/i }).click();
+  // The stored row takes over: an interrupted run renders as stopped, with its output.
+  const stopped = page.locator('div.cmd.cmd-stopped');
+  await expect(stopped).toHaveCount(1, { timeout: 60_000 });
+  await expect(stopped).toContainText(command);
+  await expect(page.getByRole('button', { name: /^stop$/i })).toHaveCount(0);
+
+  const run = await page.evaluate(
+    async ({ basePath, needle }) => {
+      const conversations = await (
+        await fetch(`${basePath}/api/v1/me/assistant/conversations`)
+      ).json();
+      for (const conversation of conversations.conversations) {
+        const detail = await (
+          await fetch(`${basePath}/api/v1/me/assistant/conversations/${conversation.id}`)
+        ).json();
+        const hit = (detail.tool_runs ?? []).find(
+          (r: { Command: string }) => r.Command === needle,
+        );
+        if (hit) return hit;
+      }
+      return null;
+    },
+    { basePath, needle: command },
+  );
+  expect(run).not.toBeNull();
+  expect(run.Status).toBe('interrupted');
+});
+
 test('live console: hiding the conversation list survives a reload', async ({ page }) => {
   test.setTimeout(120_000);
   await openConsole(page);

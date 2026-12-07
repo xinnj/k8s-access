@@ -377,6 +377,13 @@ export async function deleteConversation(id: string): Promise<void> {
   await api<void>(`/api/v1/me/assistant/conversations/${id}`, { method: 'DELETE' });
 }
 
+/** Stops the active run of a conversation (a follow stream or a long chat turn). */
+export async function stopConversation(conversationId: string): Promise<void> {
+  await api<void>(`/api/v1/me/assistant/conversations/${conversationId}/stop`, {
+    method: 'POST',
+  });
+}
+
 /** Approves or denies a mutation that is waiting for the user's click. */
 export async function sendToolRunDecision(
   conversationId: string,

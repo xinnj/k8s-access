@@ -37,6 +37,15 @@ type ParsedCommand struct {
 	Follow bool
 }
 
+// classificationName is the stored name for a verdict kind; the client draws a live card
+// from command_started before the stored tool run exists.
+func classificationName(kind Kind) string {
+	if kind == KindMutation {
+		return "mutation"
+	}
+	return "read_only"
+}
+
 // forbiddenFlags may not appear anywhere in the argv: they would let the command act as
 // a different identity or reach a different server than the chat token allows.
 var forbiddenFlags = []string{

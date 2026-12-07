@@ -2,7 +2,13 @@ import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { flushSync } from 'react-dom';
 import { Alert, Button, Input } from 'antd';
 import type { TextAreaRef } from 'antd/es/input/TextArea';
-import { BASE_PATH, fetchPrediction, isTypedCommand, type ToolRunDTO } from '../api';
+import {
+  BASE_PATH,
+  fetchPrediction,
+  isTypedCommand,
+  stopConversation,
+  type ToolRunDTO,
+} from '../api';
 import { streamAssistant, type ConsoleEvent } from './sse';
 
 interface ComposerProps {
@@ -49,6 +55,7 @@ export default function Composer({
 }: ComposerProps) {
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
+  const [stopping, setStopping] = useState(false);
   const [notice, setNotice] = useState('');
   // The model's likely next message, shown as the empty box's placeholder.
   const [prediction, setPrediction] = useState('');
@@ -160,6 +167,20 @@ export default function Composer({
     await post(`/api/v1/me/assistant/conversations/${conversationId}/messages`, {
       content: trimmed,
     }, trimmed);
+  };
+
+  // Stops the run this send started: a follow stream (logs -f, get -w) or a long chat
+  // turn. The server holds one run per conversation, so the conversation is enough.
+  const stop = async () => {
+    if (!conversationId) return;
+    setStopping(true);
+    try {
+      await stopConversation(conversationId);
+    } catch (err) {
+      setNotice(err instanceof Error ? err.message : 'could not stop the run');
+    } finally {
+      setStopping(false);
+    }
   };
 
   const post = async (path: string, body: unknown, sentText: string, runId?: string) => {
@@ -286,6 +307,11 @@ export default function Composer({
       {notice ? <Alert type="info" showIcon message={notice} /> : null}
       <div className="console-composer-row">
         <span className={`console-mode${command ? ' cmd' : ''}`}>{modeLabel}</span>
+        {busy && conversationId ? (
+          <Button loading={stopping} onClick={() => void stop()}>
+            Stop
+          </Button>
+        ) : null}
         <Button
           type="primary"
           loading={busy}

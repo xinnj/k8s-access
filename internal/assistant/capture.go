@@ -44,6 +44,16 @@ func (c *Capture) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
+// Reset drops everything captured so far; a retried attempt starts clean.
+func (c *Capture) Reset() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.output = nil
+	c.bytes = 0
+	c.lines = 0
+	c.truncated = false
+}
+
 // Output returns the stored output.
 func (c *Capture) Output() string {
 	c.mu.Lock()

@@ -277,7 +277,9 @@ func (s *Server) runTypedCommand(ctx context.Context, conversation *store.Conver
 	// A mutation was already announced by Confirm: emitting command_started again here
 	// renders the card twice and overwrites the "approved" reason with the verdict text.
 	if parsed.Verdict.Kind != assistant.KindMutation {
-		emit(assistant.Event{Type: "command_started", ToolRunID: toolRunID, Command: content, Kind: parsed.Verdict.Reason})
+		emit(assistant.Event{Type: "command_started", ToolRunID: toolRunID, Command: content,
+			Kind: parsed.Verdict.Reason, Classification: classificationName(parsed.Verdict.Kind),
+			Initiator: "user"})
 	}
 	// The confirmer and the sink are separate objects; Finish records duration from
 	// started, so seed it here for the mutation path where Record was not called.
@@ -299,9 +301,16 @@ func (s *Server) runTypedCommand(ctx context.Context, conversation *store.Conver
 	result, err := executor.Execute(ctx, assistant.ExecRequest{
 		Argv: argv, Timeout: timeout, IdleTimeout: runLimits.IdleTimeout, Follow: parsed.Follow,
 	}, func(event assistant.ExecEvent) {
+		if event.Type == "reset" {
+			// A retried attempt starts clean: drop the failed attempt's bytes and tell
+			// the card to do the same.
+			capture.Reset()
+			emit(assistant.Event{Type: "output_reset"})
+			return
+		}
 		if event.Type == "stdout" || event.Type == "stderr" {
 			_, _ = capture.Write(event.Data)
-			emit(assistant.Event{Type: "output_chunk", Stream: event.Type, Data: event.Data})
+			emit(assistant.Event{Type: "output_chunk", Stream: event.Type, Data: string(event.Data)})
 		}
 	})
 	if err != nil {

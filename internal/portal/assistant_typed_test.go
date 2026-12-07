@@ -377,6 +377,109 @@ func TestTypedCommandMakesNoProviderCall(t *testing.T) {
 	if got := strings.Join(fakeExecutor.requests[0].Argv, " "); got != want {
 		t.Fatalf("argv = %q, want %q", got, want)
 	}
+	// The live card is built from this event before the stored row exists, so it must
+	// name the classification and the initiator.
+	if !strings.Contains(body, `"classification":"read_only"`) {
+		t.Fatalf("command_started missing classification:\n%s", body)
+	}
+	if !strings.Contains(body, `"initiator":"user"`) {
+		t.Fatalf("command_started missing initiator:\n%s", body)
+	}
+	// Event.Data used to be []byte, which encoding/json base64-encodes on the wire. The
+	// live card appends the chunk text, so it must arrive as plain text.
+	if !strings.Contains(body, `"data":"NAME READY"`) {
+		t.Fatalf("output_chunk data is not plain text:\n%s", body)
+	}
+}
+
+func TestTypedStopInterruptsAPendingRun(t *testing.T) {
+	ts, login, _, _, cluster := setupTypedConsole(t, []assistant.ExecResult{{ExitCode: 0}})
+	admin, err := ts.db.GetUserByEmail(context.Background(), ts.cfg.DefaultAdminEmail)
+	if err != nil {
+		t.Fatalf("GetUserByEmail: %v", err)
+	}
+
+	done := make(chan string, 1)
+	go func() {
+		resp := ts.doJSON(t, http.MethodPost, "/api/v1/me/assistant/console/messages", map[string]any{
+			"cluster_id": cluster.ID.String(), "content": "kubectl delete pod api-7f9 -n default",
+		}, login.CSRFToken)
+		done <- readBody(t, resp)
+	}()
+
+	var conversationID, runID string
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		list, err := ts.db.ListConversationsForUser(context.Background(), admin.ID, &cluster.ID)
+		if err == nil && len(list) == 1 {
+			runs, err := ts.db.ListToolRuns(context.Background(), list[0].ID)
+			if err == nil && len(runs) == 1 && runs[0].Status == "awaiting_confirmation" {
+				conversationID = list[0].ID.String()
+				runID = runs[0].ID.String()
+				break
+			}
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if conversationID == "" {
+		t.Fatal("no pending confirmation row appeared")
+	}
+
+	stop := ts.doJSON(t, http.MethodPost,
+		"/api/v1/me/assistant/conversations/"+conversationID+"/stop", nil, login.CSRFToken)
+	_ = readBody(t, stop)
+	if stop.StatusCode != http.StatusNoContent {
+		// Release the waiting confirmation so the stream and the server can shut down,
+		// then report the failure.
+		ts.doJSON(t, http.MethodPost,
+			"/api/v1/me/assistant/conversations/"+conversationID+"/tool-runs/"+runID+"/decision",
+			map[string]any{"decision": "deny"}, login.CSRFToken)
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+		}
+		t.Fatalf("stop status = %d, want 204", stop.StatusCode)
+	}
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("stream did not end after stop")
+	}
+	runs, _ := ts.db.ListToolRuns(context.Background(), mustUUID(t, conversationID))
+	if len(runs) != 1 || runs[0].Status != "interrupted" {
+		t.Fatalf("runs = %+v, want one interrupted row", runs)
+	}
+}
+
+func TestTypedRetryResetsLiveOutput(t *testing.T) {
+	ts, login, _, fakeExecutor, cluster := setupTypedConsole(t, []assistant.ExecResult{
+		{ExitCode: 1, StderrTail: "Error from server (Unauthorized): token expired"},
+		{ExitCode: 0},
+	})
+	fakeExecutor.stderrPerCall = []string{"Error from server (Unauthorized): token expired"}
+	resp := ts.doJSON(t, http.MethodPost, "/api/v1/me/assistant/console/messages", map[string]any{
+		"cluster_id": cluster.ID.String(), "content": "kubectl get pods -n default",
+	}, login.CSRFToken)
+	body := readBody(t, resp)
+	if !strings.Contains(body, `"type":"output_reset"`) {
+		t.Fatalf("retry did not reset the streamed output:\n%s", body)
+	}
+	admin, err := ts.db.GetUserByEmail(context.Background(), ts.cfg.DefaultAdminEmail)
+	if err != nil {
+		t.Fatalf("GetUserByEmail: %v", err)
+	}
+	list, err := ts.db.ListConversationsForUser(context.Background(), admin.ID, &cluster.ID)
+	if err != nil || len(list) != 1 {
+		t.Fatalf("conversations = %v, err = %v", list, err)
+	}
+	runs, err := ts.db.ListToolRuns(context.Background(), list[0].ID)
+	if err != nil || len(runs) != 1 {
+		t.Fatalf("runs = %v, err = %v", runs, err)
+	}
+	// The failed attempt's bytes never reach the stored card.
+	if got := strings.Count(runs[0].Output, "NAME READY"); got != 1 {
+		t.Fatalf("stored output = %q, want exactly the retry's copy", runs[0].Output)
+	}
 }
 
 func TestTypedCommandRejectedDoesNotFallThrough(t *testing.T) {

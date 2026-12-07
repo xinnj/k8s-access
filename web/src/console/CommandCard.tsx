@@ -76,6 +76,9 @@ export default function CommandCard({
   // An interrupted run was stopped before it finished; drawn as "live" the card looks
   // like the command is still running.
   const stopped = run.Status === 'interrupted';
+  // A stored row still marked running (started by another tab) or the live row built
+  // from stream events both carry the running badge (D77).
+  const isRunning = running || run.Status === 'running';
   const badgeClass =
     run.Status === 'finished'
       ? 'done'
@@ -94,7 +97,7 @@ export default function CommandCard({
           {run.Classification === 'read_only' ? 'read-only' : 'changes the cluster'}
         </span>
         <span className="badge init">{initiatedBy}</span>
-        {running ? (
+        {isRunning ? (
           <span className="badge run">running</span>
         ) : stopped ? (
           <span className="badge stopped">stopped</span>

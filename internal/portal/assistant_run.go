@@ -331,7 +331,7 @@ func (s *Server) handleAssistantStop(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	handle.stop()
-	w.WriteHeader(http.StatusAccepted)
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (s *Server) hasActiveRun(conversationID uuid.UUID) bool {
@@ -633,45 +633,37 @@ func (c *chatExecutor) kubeconfig(ctx context.Context) ([]byte, error) {
 	return c.s.executorKubeconfig(c.clusterName, c.userEmail, token)
 }
 
-// Execute runs one command, retrying once after an authentication failure. Output from
-// the failed attempt is suppressed so the card shows one clean execution. A retry
-// happens once: the second result is final, so a persistent 401 cannot loop.
+// Execute runs one command, retrying once after an authentication failure. Output streams
+// as it arrives; a retry emits a reset first so the card shows one clean execution. A
+// retry happens once: the second result is final, so a persistent 401 cannot loop.
 func (c *chatExecutor) Execute(ctx context.Context, req assistant.ExecRequest, onEvent func(assistant.ExecEvent)) (assistant.ExecResult, error) {
 	kubeconfig, err := c.kubeconfig(ctx)
 	if err != nil {
 		return assistant.ExecResult{ExitCode: -1}, err
 	}
+	emit := onEvent
+	if emit == nil {
+		emit = func(assistant.ExecEvent) {}
+	}
 	req.Kubeconfig = kubeconfig
-	var attemptEvents []assistant.ExecEvent
-	result, err := c.base.Execute(ctx, req, func(event assistant.ExecEvent) {
-		attemptEvents = append(attemptEvents, event)
-	})
+	result, err := c.base.Execute(ctx, req, emit)
 	if err != nil {
-		replay(onEvent, attemptEvents)
 		return result, err
 	}
 	// Only a failed command is eligible. Streamed output is application data (it can be
 	// kubectl logs), so it is never inspected for authentication text.
 	if result.ExitCode == 0 || !isUnauthorized(result.StderrTail) {
-		replay(onEvent, attemptEvents)
 		return result, nil
 	}
 	retryKubeconfig, err := c.kubeconfig(ctx)
 	if err != nil {
-		replay(onEvent, attemptEvents)
 		return result, err
 	}
 	req.Kubeconfig = retryKubeconfig
-	return c.base.Execute(ctx, req, onEvent)
-}
-
-func replay(onEvent func(assistant.ExecEvent), events []assistant.ExecEvent) {
-	if onEvent == nil {
-		return
-	}
-	for _, event := range events {
-		onEvent(event)
-	}
+	// The failed attempt's chunks already reached the card and the capture. Clear both;
+	// the handlers map this to a reset of the stored output.
+	emit(assistant.ExecEvent{Type: "reset"})
+	return c.base.Execute(ctx, req, emit)
 }
 
 // isUnauthorized matches the three places a rejected chat token is reported: the API
@@ -741,7 +733,7 @@ func (c *runConfirmer) Confirm(ctx context.Context, req assistant.ConfirmRequest
 		_ = c.s.db.UpdateToolRun(ctx, run.ID, store.ToolRunUpdate{Status: "running"})
 		c.emit(assistant.Event{
 			Type: "command_started", ToolRunID: toolRunID, Command: req.Command,
-			Kind: "mutation", Reason: "approved",
+			Kind: "mutation", Reason: "approved", Classification: "mutation", Initiator: c.who(),
 		})
 		return toolRunID, true, nil
 	case <-timer.C:
