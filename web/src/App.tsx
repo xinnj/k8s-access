@@ -198,14 +198,16 @@ export default function App() {
     return ['/console'];
   }, [route, selectedCluster, clusters]);
 
-  const sessionExpired = () => {
+  // Stable identity: page effects use it as a dependency, and a new function on every
+  // App render would refetch their data (and reset in-progress form edits).
+  const sessionExpired = useCallback(() => {
     setMe(null);
     if (OIDC_ENABLED) {
       redirectToSSO();
     } else {
       message.warning('Your session has expired. Please sign in again.');
     }
-  };
+  }, []);
 
   if (loading) {
     return (

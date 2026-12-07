@@ -314,6 +314,18 @@ test('the mode chip follows the input', async ({ page }) => {
 
 // ---- the title bar matches the mockup: cluster, AI flag, then the conversation ----
 
+test('the title bar actions share one height', async ({ page }) => {
+  await signedIn(page);
+  await page.goto('/#/console?cluster=c1');
+  const newButton = page.getByRole('button', { name: /new conversation/i });
+  const searchButton = page.getByRole('button', { name: /search this conversation/i });
+  const [newBox, searchBox] = await Promise.all([
+    newButton.boundingBox(),
+    searchButton.boundingBox(),
+  ]);
+  expect(newBox?.height).toBe(searchBox?.height);
+});
+
 test('the title bar holds the cluster name and the AI flag', async ({ page }) => {
   await signedIn(page);
   await page.goto('/#/console?cluster=c1');

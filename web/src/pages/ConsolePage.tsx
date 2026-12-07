@@ -22,7 +22,7 @@ import ConfirmationCard from '../console/ConfirmationCard';
 import ConversationList from '../console/ConversationList';
 import SearchBar from '../console/SearchBar';
 import Transcript from '../console/Transcript';
-import { transcriptSearchItems } from '../console/transcriptModel';
+import { messageText, transcriptSearchItems } from '../console/transcriptModel';
 import TitleBar from '../console/TitleBar';
 import { useTranscriptSearch } from '../console/useTranscriptSearch';
 import { streamAssistant, type ConsoleEvent } from '../console/sse';
@@ -103,6 +103,26 @@ export default function ConsolePage({
   const stuckToBottom = useRef(true);
   const [showJump, setShowJump] = useState(false);
 
+  // The composer's Up/Down history: what the user typed in this conversation.
+  const userInputs = useMemo(
+    () =>
+      messages
+        .filter((message) => message.Role === 'user')
+        .map((message) => messageText(message.Content))
+        .filter((text) => text.trim() !== ''),
+    [messages],
+  );
+  // A prediction is only useful when the model produced the latest visible turn.
+  const predictionKey = useMemo(() => {
+    for (let index = messages.length - 1; index >= 0; index -= 1) {
+      const message = messages[index];
+      if (message.Role === 'tool') continue;
+      if (messageText(message.Content).trim() === '') continue;
+      return message.Role === 'assistant' ? message.ID : '';
+    }
+    return '';
+  }, [messages]);
+
   const updateJump = useCallback(() => {
     const thread = threadRef.current;
     if (!thread) return;
@@ -113,12 +133,15 @@ export default function ConsolePage({
   }, []);
 
   // A conversation opens at its latest message, and new turns follow while the user is
-  // reading the bottom. Scrolling up turns that off until they jump back.
+  // reading the bottom. Scrolling up turns that off until they jump back. `loading` and
+  // the cluster list are dependencies because they gate whether the thread is mounted:
+  // messages can arrive before either gate opens, leaving the ref null when this first
+  // runs — and a missing ref must not lose the initial scroll.
   useEffect(() => {
     const thread = threadRef.current;
     if (!thread || !stuckToBottom.current) return;
     thread.scrollTop = thread.scrollHeight;
-  }, [messages, toolRuns]);
+  }, [messages, toolRuns, loading, clusters.length]);
 
   const jumpToLatest = () => {
     const thread = threadRef.current;
@@ -548,6 +571,8 @@ export default function ConsolePage({
               clusterId={activeId}
               conversationId={activeConversation || null}
               aiEnabled={Boolean(status?.ai_enabled)}
+              userInputs={userInputs}
+              predictionKey={predictionKey}
               onEvent={onStreamEvent}
               onFinished={() => void refreshAfterRun()}
             />

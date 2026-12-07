@@ -23,6 +23,13 @@ type PromptContext struct {
 	Grants             []GrantContext
 }
 
+// PredictionPrompt asks the model for the user's likely next message. The model sees the
+// conversation as usual but answers in the user's voice, in one short line.
+const PredictionPrompt = `You predict the signed-in user's next message in a Kubernetes console conversation.
+Reply with only that message: one short question or one kubectl/helm command.
+Use only what the conversation already showed. If the last answer was interrupted or empty, reply with an empty line.
+Do not explain, do not use markdown, and do not wrap the message in quotes.`
+
 // SystemPrompt builds the assistant's system prompt from live grant data.
 func SystemPrompt(ctx PromptContext) string {
 	var b strings.Builder

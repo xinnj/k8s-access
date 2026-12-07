@@ -19,6 +19,18 @@ function csrfToken(): string {
   return match ? decodeURIComponent(match.split('=').slice(1).join('=')) : '';
 }
 
+/** The model's likely next user message for a conversation, or '' when it has none. */
+export async function fetchPrediction(
+  conversationId: string,
+  signal?: AbortSignal,
+): Promise<string> {
+  const response = await api<{ prediction?: string }>(
+    `/api/v1/me/assistant/conversations/${conversationId}/predict`,
+    { method: 'POST', signal },
+  );
+  return (response.prediction ?? '').trim();
+}
+
 export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
   const headers = new Headers(init.headers);
   if (init.body && !headers.has('Content-Type')) {

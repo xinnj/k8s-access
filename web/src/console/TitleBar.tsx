@@ -54,7 +54,7 @@ export default function TitleBar({
       <span className="console-tb-divider" aria-hidden="true" />
       <span className="console-tb-title">{conversation?.title || 'Cluster console'}</span>
       <span className="console-tb-actions">
-        <Button type="primary" size="small" icon={<PlusOutlined />} onClick={onNew}>
+        <Button type="primary" icon={<PlusOutlined />} onClick={onNew}>
           New conversation
         </Button>
         <Button

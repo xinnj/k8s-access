@@ -52,7 +52,12 @@ type Options = {
 
 /** Serves the admin page's dependencies. PUTs and test bodies are recorded for assertions. */
 async function asAdmin(page: Page, options: Options = {}) {
-  const state = { settings: options.settings ?? storedSettings, puts: [] as unknown[], tests: [] as unknown[] };
+  const state = {
+    settings: options.settings ?? storedSettings,
+    puts: [] as unknown[],
+    tests: [] as unknown[],
+    gets: 0,
+  };
   await page.route('**/k8s-access/api/v1/me', (route) =>
     route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(adminUser) }),
   );
@@ -88,6 +93,7 @@ async function asAdmin(page: Page, options: Options = {}) {
         body: JSON.stringify(state.settings),
       });
     }
+    state.gets += 1;
     return route.fulfill({
       status: 200,
       contentType: 'application/json',
@@ -155,6 +161,18 @@ test('loads the stored settings without revealing the key', async ({ page }) => 
   await expect(key).toHaveAttribute('type', 'text');
   await expect(page.locator('.ant-input-password-icon')).toHaveCount(0);
   await expect(page.getByText(/sk-ant-api03-/)).toHaveCount(0);
+});
+
+test('loads the provider settings once', async ({ page }) => {
+  // The page's load effect depends on the session-expired callback. If that callback is
+  // recreated by every App render, the settings refetch and reset the form mid-edit —
+  // which is how focusing the key field occasionally restored the mask immediately.
+  const state = await asAdmin(page);
+  await page.goto('/#/admin/assistant');
+  await expect(page.getByLabel(/model/i)).toHaveValue('claude-opus-5-5');
+  // Let the app's background fetches settle; none of them belongs to this page.
+  await page.waitForTimeout(500);
+  expect(state.gets).toBe(1);
 });
 
 test('focusing the mask clears it, and an empty blur restores it', async ({ page }) => {
