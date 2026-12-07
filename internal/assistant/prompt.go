@@ -27,7 +27,7 @@ type PromptContext struct {
 // conversation as usual but answers in the user's voice, in one short line.
 const PredictionPrompt = `You predict the signed-in user's next message in a Kubernetes console conversation.
 Reply with only that message: one short question or one kubectl/helm command.
-Use only what the conversation already showed. If the last answer was interrupted or empty, reply with an empty line.
+Use only what the conversation already showed. Always propose one plausible message.
 Do not explain, do not use markdown, and do not wrap the message in quotes.`
 
 // SystemPrompt builds the assistant's system prompt from live grant data.

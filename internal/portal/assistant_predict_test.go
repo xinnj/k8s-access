@@ -40,6 +40,11 @@ func TestAssistantPrediction(t *testing.T) {
 	if !strings.Contains(fake.requests[1].System, "predict") {
 		t.Fatalf("prediction request system prompt = %q", fake.requests[1].System)
 	}
+	// Reasoning models spend tokens before their first content block; a tiny budget
+	// yields an empty prediction.
+	if fake.requests[1].MaxTokens < 1024 {
+		t.Fatalf("prediction max tokens = %d, want at least 1024", fake.requests[1].MaxTokens)
+	}
 }
 
 func TestAssistantPredictionWithoutAModelTurn(t *testing.T) {

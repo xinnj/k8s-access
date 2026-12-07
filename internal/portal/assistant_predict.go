@@ -12,7 +12,10 @@ import (
 	"github.com/xinnj/k8s-access/internal/store"
 )
 
-const predictionMaxTokens = 128
+// predictionMaxTokens is the fallback budget. The configured max output tokens are used
+// when available: reasoning models spend tokens before their first content block, and a
+// small budget returns an empty prediction.
+const predictionMaxTokens = 1024
 
 // handleAssistantPredict returns one likely next user message for a conversation. It is
 // advisory: a provider failure returns no prediction, because the composer shows the text
@@ -66,12 +69,16 @@ func (s *Server) handleAssistantPredict(w http.ResponseWriter, r *http.Request) 
 		Role:    "user",
 		Content: []provider.Block{{Type: "text", Text: "Predict my next message."}},
 	})
+	maxTokens := predictionMaxTokens
+	if settings, err := s.db.GetLLMSettings(r.Context()); err == nil && settings.MaxOutputTokens > 0 {
+		maxTokens = settings.MaxOutputTokens
+	}
 	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
 	defer cancel()
 	response, err := providerImpl.Stream(ctx, provider.Request{
 		System:    assistant.PredictionPrompt,
 		Messages:  messages,
-		MaxTokens: predictionMaxTokens,
+		MaxTokens: maxTokens,
 	}, nil)
 	if err != nil {
 		writeJSON(w, http.StatusOK, map[string]string{"prediction": ""})
