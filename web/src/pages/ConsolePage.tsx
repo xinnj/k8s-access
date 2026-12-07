@@ -251,6 +251,24 @@ export default function ConsolePage({
     };
   }, [activeId, handleError]);
 
+  // A conversation can vanish between loads: deleted in another tab, or pruned by the
+  // retention worker while the tab stays open. The URL still names it, so every load
+  // would show "conversation not found"; fall back to the newest and rewrite the URL.
+  const dropMissingConversation = useCallback(async () => {
+    setMessages([]);
+    setToolRuns([]);
+    if (!activeId) return;
+    try {
+      const list = await fetchConversations(activeId);
+      setConversations(list.conversations);
+      const newest = list.conversations[0];
+      setActiveConversation(newest ? newest.id : '');
+      setHash(activeId, newest ? newest.id : '');
+    } catch (err) {
+      handleError(err);
+    }
+  }, [activeId, handleError]);
+
   useEffect(() => {
     if (!activeConversation) {
       setMessages([]);
@@ -275,13 +293,18 @@ export default function ConsolePage({
           );
         }
       } catch (err) {
-        if (!cancelled) handleError(err);
+        if (cancelled) return;
+        if (err instanceof ApiError && err.status === 404) {
+          void dropMissingConversation();
+          return;
+        }
+        handleError(err);
       }
     })();
     return () => {
       cancelled = true;
     };
-  }, [activeConversation, handleError]);
+  }, [activeConversation, dropMissingConversation, handleError]);
 
   // The attached run belongs to the conversation that was open; another conversation's
   // runs must never be sent with it.
@@ -339,9 +362,13 @@ export default function ConsolePage({
       // The run auto-created a conversation (D32), so the sidebar count moved.
       onConversationsChanged?.();
     } catch (err) {
+      if (err instanceof ApiError && err.status === 404) {
+        void dropMissingConversation();
+        return;
+      }
       handleError(err);
     }
-  }, [activeConversation, activeId, handleError, onConversationsChanged]);
+  }, [activeConversation, activeId, dropMissingConversation, handleError, onConversationsChanged]);
 
   const onStreamEvent = useCallback(
     (event: ConsoleEvent) => {

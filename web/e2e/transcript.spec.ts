@@ -139,6 +139,23 @@ test('a conversation opened by URL is named even when the list is stale', async 
   await expect(page.getByRole('button', { name: 'Search this conversation' })).toBeEnabled();
 });
 
+test('a missing conversation falls back to the newest without an error', async ({ page }) => {
+  // Retention prunes conversations, and a tab can outlive the one in its URL. The console
+  // must recover silently: open the newest conversation and rewrite the URL.
+  await signedIn(page);
+  await page.route('**/k8s-access/api/v1/me/assistant/conversations/gone', (route) =>
+    route.fulfill({
+      status: 404,
+      contentType: 'application/json',
+      body: JSON.stringify({ error: 'conversation not found' }),
+    }),
+  );
+  await page.goto('/#/console?cluster=c1&conversation=gone');
+  await expect(page.locator('.console-tb-title')).toHaveText('existing chat');
+  await expect(page.getByText('conversation not found')).toHaveCount(0);
+  await expect(page).toHaveURL(/conversation=conv1/);
+});
+
 test('a tool-only assistant turn leaves no empty bubble', async ({ page }) => {
   // A model turn that only calls a tool has no text. It must not render an "Assistant"
   // bubble with nothing in it — the command card already represents that turn.
