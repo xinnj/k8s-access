@@ -3,7 +3,6 @@ import { Alert, Button, Spin } from 'antd';
 import { ArrowDownOutlined } from '@ant-design/icons';
 import {
   ApiError,
-  BASE_PATH,
   createConversation,
   deleteConversation,
   fetchConsoleStatus,
@@ -25,8 +24,7 @@ import Transcript from '../console/Transcript';
 import { messageText, transcriptSearchItems } from '../console/transcriptModel';
 import TitleBar from '../console/TitleBar';
 import { useTranscriptSearch } from '../console/useTranscriptSearch';
-import { streamAssistant, type ConsoleEvent } from '../console/sse';
-
+import type { ConsoleEvent } from '../console/sse';
 const LIST_COLLAPSED_KEY = 'console.list.collapsed';
 
 function readListCollapsed(): boolean {
@@ -97,6 +95,9 @@ export default function ConsolePage({
     command: string;
     reason: string;
   } | null>(null);
+  // The command whose output is attached to the composer. The click is consent; Send
+  // carries the user's own requirement with it.
+  const [quotedRun, setQuotedRun] = useState<ToolRunDTO | null>(null);
   const [deciding, setDeciding] = useState(false);
   // Follow the newest turn unless the user has scrolled up; then offer a jump back.
   const threadRef = useRef<HTMLDivElement | null>(null);
@@ -257,6 +258,12 @@ export default function ConsolePage({
     };
   }, [activeConversation, handleError]);
 
+  // The attached run belongs to the conversation that was open; another conversation's
+  // runs must never be sent with it.
+  useEffect(() => {
+    setQuotedRun(null);
+  }, [activeConversation]);
+
   // Reloads the open conversation, or finds the one a typed command auto-created (D32).
   // Without this the page never shows the result of what was just sent.
   const refreshAfterRun = useCallback(async () => {
@@ -337,29 +344,6 @@ export default function ConsolePage({
       }
     },
     [confirmation, handleError],
-  );
-
-  // Sends one tool run's output to the model with the user's explicit consent (D37, D39).
-  // The stored run is untouched; the output arrives as a new turn in this conversation.
-  const analyzeRun = useCallback(
-    async (run: ToolRunDTO) => {
-      if (!activeConversation) return;
-      try {
-        await streamAssistant(
-          BASE_PATH,
-          `/api/v1/me/assistant/conversations/${activeConversation}/tool-runs/${run.ID}/analyze`,
-          {},
-          onStreamEvent,
-          new AbortController().signal,
-        );
-        const refreshed = await fetchConversation(activeConversation);
-        setMessages(refreshed.messages ?? []);
-        setToolRuns(refreshed.tool_runs ?? []);
-      } catch (err) {
-        handleError(err);
-      }
-    },
-    [activeConversation, handleError, onStreamEvent],
   );
 
   const reloadConversations = useCallback(async () => {
@@ -542,7 +526,7 @@ export default function ConsolePage({
                     query={search.query}
                     activeMatch={search.currentMatch}
                     aiEnabled={Boolean(status?.ai_enabled)}
-                    onAnalyze={(run) => void analyzeRun(run)}
+                    onQuote={(run) => setQuotedRun(run)}
                   />
                 ) : (
                   <div className="console-placeholder">No conversation open yet.</div>
@@ -573,6 +557,10 @@ export default function ConsolePage({
               aiEnabled={Boolean(status?.ai_enabled)}
               userInputs={userInputs}
               predictionKey={predictionKey}
+              quotedRun={quotedRun}
+              onClearQuote={(runId) =>
+                setQuotedRun((current) => (current?.ID === runId ? null : current))
+              }
               onEvent={onStreamEvent}
               onFinished={() => void refreshAfterRun()}
             />

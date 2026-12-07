@@ -14,6 +14,10 @@ function blockText(block: unknown): string {
   // Tool calls and tool results are conversation plumbing, not prose. Rendering their
   // text would turn "[output withheld…]" into a bubble the user never wrote.
   if (type !== '' && type !== 'text') return '';
+  // An analysis turn keeps the full prompt in `text` for the model and the user's own
+  // words in `display_text`; the UI shows only what the user typed.
+  const display = record.display_text;
+  if (typeof display === 'string' && display !== '') return display;
   if ('Text' in record) return String(record.Text ?? '');
   if ('text' in record) return String(record.text ?? '');
   return '';

@@ -258,6 +258,10 @@ test('live console: Ask the AI about this analyzes one run without changing its 
   const assistantTurns = page.locator('.console-who', { hasText: 'Assistant' });
   const before = await assistantTurns.count();
   await card.getByRole('button', { name: /ask the ai about this/i }).click();
+  await expect(page.locator('.console-quote')).toBeVisible();
+  const box = page.getByRole('textbox', { name: /command or question/i });
+  await box.fill('What version is this cluster?');
+  await page.getByRole('button', { name: 'Send' }).click();
   await expect(assistantTurns).toHaveCount(before + 1, { timeout: 120_000 });
 
   // D39: the excerpt enters the conversation once; the stored run stays in display mode.

@@ -1,10 +1,13 @@
 package portal
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/xinnj/k8s-access/internal/assistant"
 	"github.com/xinnj/k8s-access/internal/store"
@@ -14,8 +17,31 @@ import (
 // analysis turn so the consent click buys exactly the same visibility, no more.
 const analyzeExcerptBytes = 16 * 1024
 
-// analyzePrompt builds the user turn that carries one command's output to the model.
-func analyzePrompt(run *store.ToolRun) string {
+const (
+	// analyzeDefaultQuestion is what a blank composer sends.
+	analyzeDefaultQuestion = "What does the output tell you?"
+	// analyzeQuestionMaxRunes bounds one typed requirement so a paste cannot fill the
+	// prompt. Runes, not bytes, so a non-Latin question gets the same allowance.
+	analyzeQuestionMaxRunes = 2000
+)
+
+var errQuestionTooLong = errors.New("question is too long")
+
+// analyzeQuestion trims the requirement and applies the default and the cap.
+func analyzeQuestion(raw string) (string, error) {
+	question := strings.TrimSpace(raw)
+	if question == "" {
+		return analyzeDefaultQuestion, nil
+	}
+	if utf8.RuneCountInString(question) > analyzeQuestionMaxRunes {
+		return "", errQuestionTooLong
+	}
+	return question, nil
+}
+
+// analyzePrompt builds the user turn that carries one command's output and the user's
+// requirement to the model. The question is already normalized.
+func analyzePrompt(run *store.ToolRun, question string) string {
 	excerpt := assistant.Excerpt(run.Output, analyzeExcerptBytes, analyzeExcerptBytes)
 	exit := "unknown"
 	if run.ExitCode != nil {
@@ -29,7 +55,13 @@ func analyzePrompt(run *store.ToolRun) string {
 	builder.WriteString(exit)
 	builder.WriteString("):\n```\n")
 	builder.WriteString(excerpt)
-	builder.WriteString("\n```\n\nWhat does the output tell you?")
+	builder.WriteString("\n```\n\n")
+	if question == analyzeDefaultQuestion {
+		builder.WriteString(analyzeDefaultQuestion)
+	} else {
+		builder.WriteString("My question: ")
+		builder.WriteString(question)
+	}
 	return builder.String()
 }
 
@@ -43,6 +75,21 @@ func (s *Server) handleAssistantAnalyze(w http.ResponseWriter, r *http.Request) 
 	}
 	runID, ok := parseUUID(w, r, "runID")
 	if !ok {
+		return
+	}
+	// The body is optional: older clients post nothing and get the default question.
+	var request struct {
+		Question string `json:"question"`
+	}
+	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBodyBytes))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&request); err != nil && !errors.Is(err, io.EOF) {
+		writeError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	question, err := analyzeQuestion(request.Question)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	user := userFrom(r.Context())
@@ -96,11 +143,17 @@ func (s *Server) handleAssistantAnalyze(w http.ResponseWriter, r *http.Request) 
 		writeError(w, http.StatusConflict, "conversation is archived")
 		return
 	}
+	// Analyze is a cost-bearing provider call, so it shares the chat budget (D31). The
+	// check sits after the eligibility checks so a refused request costs no quota.
+	if !s.messageLimiter.Allow(user.ID.String()) {
+		writeError(w, http.StatusTooManyRequests, "too many assistant messages; try again in a minute")
+		return
+	}
 	providerImpl, err := s.assistantProvider(r.Context())
 	if err != nil {
 		writeError(w, http.StatusConflict, "assistant is not configured")
 		return
 	}
 
-	s.startChatRun(w, r, conversation, user, analyzePrompt(run), providerImpl)
+	s.startChatRun(w, r, conversation, user, analyzePrompt(run, question), question, providerImpl)
 }

@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { flushSync } from 'react-dom';
 import { Alert, Button, Input } from 'antd';
-import { BASE_PATH, fetchPrediction, isTypedCommand } from '../api';
+import type { TextAreaRef } from 'antd/es/input/TextArea';
+import { BASE_PATH, fetchPrediction, isTypedCommand, type ToolRunDTO } from '../api';
 import { streamAssistant, type ConsoleEvent } from './sse';
 
 interface ComposerProps {
@@ -11,6 +13,9 @@ interface ComposerProps {
   userInputs?: string[];
   /** The last assistant message's id when the latest turn involved the model, else ''. */
   predictionKey?: string;
+  /** The command whose output is attached; Send carries the user's question with it. */
+  quotedRun?: ToolRunDTO | null;
+  onClearQuote?: (runId: string) => void;
   onEvent: (event: ConsoleEvent) => void;
   /**
    * Called after the stream closes. The server returns from the handler only once the run
@@ -31,6 +36,8 @@ export default function Composer({
   aiEnabled,
   userInputs = [],
   predictionKey = '',
+  quotedRun = null,
+  onClearQuote,
   onEvent,
   onFinished,
 }: ComposerProps) {
@@ -42,6 +49,19 @@ export default function Composer({
   // -1 means "the user's draft"; otherwise an index into userInputs.
   const [historyIndex, setHistoryIndex] = useState(-1);
   const draft = useRef('');
+  const inputRef = useRef<TextAreaRef>(null);
+  // The latest text, readable when a long-running stream finishes: only the send that
+  // finished may clear the box.
+  const textRef = useRef('');
+  useEffect(() => {
+    textRef.current = text;
+  }, [text]);
+
+  // Attaching a command means the user is about to type a requirement; put the caret
+  // where they will type it.
+  useEffect(() => {
+    if (quotedRun) inputRef.current?.focus();
+  }, [quotedRun?.ID]);
 
   useEffect(() => {
     setPrediction('');
@@ -63,33 +83,52 @@ export default function Composer({
     setHistoryIndex(-1);
   }, [userInputs.length, conversationId]);
 
-  const command = isTypedCommand(text);
+  // A quote forces chat mode: the text is a requirement about the attached output, not a
+  // command to run, even when it starts with kubectl or helm.
+  const command = quotedRun ? false : isTypedCommand(text);
   const trimmed = text.trim();
-  const questionWithoutAI = trimmed !== '' && !command && !aiEnabled;
 
   const placeholder = useMemo(() => {
+    if (quotedRun) return 'Ask about this output — blank asks the default question.';
     // The prediction replaces the hint only while the box is empty (placeholders hide
     // as soon as there is text).
     if (prediction) return prediction;
     if (aiEnabled) return 'Ask, or run a command…';
     return 'Run a command — kubectl … or helm …';
-  }, [prediction, aiEnabled]);
+  }, [prediction, aiEnabled, quotedRun]);
 
   // The mode chip: a command runs directly. When AI is off, the chip must not invite a
   // question the Send button cannot send.
-  const modeLabel = command
-    ? 'Command · runs directly, no AI'
-    : aiEnabled
-      ? 'Ask the AI'
-      : 'AI off — commands only';
+  const modeLabel = quotedRun
+    ? 'Ask the AI · output attached'
+    : command
+      ? 'Command · runs directly, no AI'
+      : aiEnabled
+        ? 'Ask the AI'
+        : 'AI off — commands only';
 
   const send = async () => {
-    if (trimmed === '') return;
+    if (trimmed === '' && !quotedRun) return;
     setNotice('');
+    if (quotedRun) {
+      if (!aiEnabled) return;
+      if (!conversationId) {
+        setNotice('Start a conversation before asking a question.');
+        return;
+      }
+      await post(
+        `/api/v1/me/assistant/conversations/${conversationId}/tool-runs/${quotedRun.ID}/analyze`,
+        { question: trimmed },
+        trimmed,
+        quotedRun.ID,
+      );
+      return;
+    }
     if (command) {
       await post(
         '/api/v1/me/assistant/console/messages',
         { cluster_id: clusterId, conversation_id: conversationId ?? undefined, content: trimmed },
+        trimmed,
       );
       return;
     }
@@ -101,10 +140,10 @@ export default function Composer({
     }
     await post(`/api/v1/me/assistant/conversations/${conversationId}/messages`, {
       content: trimmed,
-    });
+    }, trimmed);
   };
 
-  const post = async (path: string, body: unknown) => {
+  const post = async (path: string, body: unknown, sentText: string, runId?: string) => {
     setBusy(true);
     const controller = new AbortController();
     let finished = false;
@@ -121,10 +160,15 @@ export default function Composer({
         // Tell the user rather than leaving a spinner that never resolves.
         setNotice('Connection lost before the command finished. Check the transcript.');
       } else {
-        setText('');
-        setPrediction('');
-        setHistoryIndex(-1);
-        draft.current = '';
+        // Clear only what this send put there. A newer attachment or draft typed while
+        // the run was in flight must survive; analysis can take minutes.
+        if (textRef.current === sentText) {
+          setText('');
+          setPrediction('');
+          setHistoryIndex(-1);
+          draft.current = '';
+        }
+        if (runId) onClearQuote?.(runId);
       }
     } catch (err) {
       setNotice(err instanceof Error ? err.message : 'request failed');
@@ -140,7 +184,7 @@ export default function Composer({
   // multi-line editing still works. Right accepts the placeholder prediction.
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (event.shiftKey || event.altKey || event.ctrlKey || event.metaKey) return;
-    if (event.key === 'ArrowRight' && text === '' && prediction !== '') {
+    if (event.key === 'ArrowRight' && text === '' && prediction !== '' && !quotedRun) {
       event.preventDefault();
       setText(prediction);
       setPrediction('');
@@ -175,7 +219,23 @@ export default function Composer({
 
   return (
     <div className="console-composer">
+      {quotedRun ? (
+        <div className="console-quote">
+          <span className="console-quote-label">
+            Output of <code>{quotedRun.Command}</code> attached
+          </span>
+          <button
+            type="button"
+            className="console-quote-remove"
+            aria-label="Remove attached output"
+            onClick={() => onClearQuote?.(quotedRun.ID)}
+          >
+            ×
+          </button>
+        </div>
+      ) : null}
       <Input.TextArea
+        ref={inputRef}
         aria-label="Command or question"
         placeholder={placeholder}
         value={text}
@@ -183,10 +243,23 @@ export default function Composer({
         autoSize={{ minRows: 2, maxRows: 6 }}
         onKeyDown={onKeyDown}
         onPressEnter={(event) => {
-          if (!event.shiftKey) {
+          // Shift+Enter is the browser's own line break. Chrome ignores Option+Enter in a
+          // textarea, so Alt+Enter inserts the newline by hand at the caret.
+          if (event.shiftKey) return;
+          if (event.altKey) {
             event.preventDefault();
-            void send();
+            const target = event.target as HTMLTextAreaElement;
+            const start = target.selectionStart ?? target.value.length;
+            const end = target.selectionEnd ?? start;
+            // Flush so the caret is placed in the updated value before the next
+            // keystroke: an async restore races the first typed character.
+            flushSync(() => setText(`${text.slice(0, start)}\n${text.slice(end)}`));
+            target.selectionStart = start + 1;
+            target.selectionEnd = start + 1;
+            return;
           }
+          event.preventDefault();
+          void send();
         }}
       />
       {notice ? <Alert type="info" showIcon message={notice} /> : null}
@@ -195,7 +268,7 @@ export default function Composer({
         <Button
           type="primary"
           loading={busy}
-          disabled={questionWithoutAI}
+          disabled={(trimmed === '' && !quotedRun) || (!command && !aiEnabled)}
           onClick={() => void send()}
         >
           {command ? 'Run' : 'Send'}

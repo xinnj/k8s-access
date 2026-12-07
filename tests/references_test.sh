@@ -33,7 +33,7 @@ SELF="tests/references_test.sh"
 # `scripts/x.sh`, `./scripts/x.sh` and `$(pwd)/scripts/x.sh` are all still found.
 scan() {
   find "$ROOT" -type d \
-    \( -name .git -o -name .idea -o -name node_modules -o -name test-results -o -name playwright-report -o -name graphify-out \) \
+    \( -name .git -o -name .idea -o -name .superpowers -o -name node_modules -o -name test-results -o -name playwright-report -o -name graphify-out \) \
     -prune -o -type f -print |
     while IFS= read -r f; do
       [ "$f" = "$ROOT/$SELF" ] && continue

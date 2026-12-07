@@ -1005,6 +1005,40 @@ body {
   color: #2563eb;
 }
 
+.console-quote {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 8px;
+  border: 1px solid #d3e2fb;
+  border-radius: 8px;
+  background: #eef4ff;
+  color: #334155;
+  font-size: 12px;
+}
+
+.console-quote-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.console-quote code {
+  font-size: 12px;
+}
+
+.console-quote-remove {
+  flex: none;
+  margin-left: auto;
+  border: 0;
+  background: transparent;
+  color: #64748b;
+  cursor: pointer;
+  font-size: 16px;
+  line-height: 1;
+}
+
 .console-composer-row .ant-btn {
   margin-left: auto;
 }

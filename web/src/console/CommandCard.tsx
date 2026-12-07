@@ -17,7 +17,7 @@ interface CommandCardProps {
   /** The conversation can reach the model, so analysis is possible at all. */
   aiEnabled?: boolean;
   /** Called with the run when the user asks the AI about the output. */
-  onAnalyze?: (run: ToolRunDTO) => void;
+  onQuote?: (run: ToolRunDTO) => void;
 }
 
 /**
@@ -32,7 +32,7 @@ export default function CommandCard({
   highlight = '',
   activeOccurrence = null,
   aiEnabled = false,
-  onAnalyze,
+  onQuote,
 }: CommandCardProps) {
   const [open, setOpen] = useState(false);
   // Search forces a matching card open in the same render, so its mark is in the DOM
@@ -69,7 +69,7 @@ export default function CommandCard({
   // the model already saw its own output under the normal rules.
   const canAnalyze =
     aiEnabled &&
-    Boolean(onAnalyze) &&
+    Boolean(onQuote) &&
     run.Initiator === 'user' &&
     run.Sensitive === false &&
     run.Status === 'finished';
@@ -131,7 +131,7 @@ export default function CommandCard({
         </span>
         <span className="cmd-acts">
           {canAnalyze ? (
-            <Button size="small" type="link" onClick={() => onAnalyze?.(run)}>
+            <Button size="small" type="link" onClick={() => onQuote?.(run)}>
               Ask the AI about this
             </Button>
           ) : null}

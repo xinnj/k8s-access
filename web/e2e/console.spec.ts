@@ -240,6 +240,51 @@ test('routes a question to the chat endpoint', async ({ page }) => {
   expect(consoleCalled).toBe(false);
 });
 
+test('Enter sends, while Shift+Enter and Alt+Enter insert a line', async ({ page }) => {
+  await signedIn(page, {
+    '/api/v1/me/assistant/conversations': {
+      conversations: [
+        {
+          id: 'conv1',
+          cluster_id: 'c1',
+          cluster_name: 'prod',
+          title: 'existing chat',
+          status: 'active',
+          last_activity_at: '2026-12-04T10:00:00Z',
+        },
+      ],
+    },
+  });
+  await page.route('**/k8s-access/api/v1/me/assistant/conversations/conv1/messages', (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: 'text/event-stream',
+      body: 'data: {"type":"text_delta","text":"hi"}\n\n',
+    }),
+  );
+  await page.goto('/#/console?cluster=c1');
+  const box = page.getByRole('textbox', { name: /command or question/i });
+
+  await box.fill('first line');
+  await box.press('Shift+Enter');
+  await box.type('second line');
+  await expect(box).toHaveValue('first line\nsecond line');
+
+  // Option+Enter is Alt+Enter on macOS; both are line breaks, not sends.
+  await box.press('Alt+Enter');
+  await box.type('third line');
+  await expect(box).toHaveValue('first line\nsecond line\nthird line');
+
+  const sent = page.waitForRequest(
+    (request) =>
+      request.method() === 'POST' &&
+      request.url().includes('/assistant/conversations/conv1/messages'),
+  );
+  await box.press('Enter');
+  const body = JSON.parse((await sent).postData() || '{}');
+  expect(body.content).toBe('first line\nsecond line\nthird line');
+});
+
 test('disables Send for a question while AI is off', async ({ page }) => {
   await signedIn(page, {
     '/api/v1/me/assistant/status': {

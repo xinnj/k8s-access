@@ -87,14 +87,14 @@ func (s *Server) handleAssistantSendMessage(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
-	s.startChatRun(w, r, conversation, user, content, providerImpl)
+	s.startChatRun(w, r, conversation, user, content, "", providerImpl)
 }
 
 // startChatRun claims the run slot, opens the SSE stream, stores the user turn and runs the
 // agent. The caller has already checked ownership and provider availability. It is shared by
 // the chat handler and the analyze handler so both obey the same slot and streaming rules.
 func (s *Server) startChatRun(w http.ResponseWriter, r *http.Request,
-	conversation *store.Conversation, user *store.User, content string,
+	conversation *store.Conversation, user *store.User, content, displayText string,
 	providerImpl provider.Provider) {
 	conversationID := conversation.ID
 
@@ -145,9 +145,15 @@ func (s *Server) startChatRun(w http.ResponseWriter, r *http.Request,
 		emit(assistant.Event{Type: "error", Reason: "could not load the conversation"})
 		return
 	}
+	block := map[string]string{"type": "text", "text": content}
+	if displayText != "" {
+		// Presentation only: the provider adapters never read this field, so the model
+		// still receives the full prompt in `text`.
+		block["display_text"] = displayText
+	}
 	if _, err := s.db.AppendMessage(ctx, store.NewMessage{
 		ConversationID: conversation.ID, Role: "user",
-		Content: mustJSON([]map[string]string{{"type": "text", "text": content}}),
+		Content: mustJSON([]map[string]string{block}),
 	}); err != nil {
 		emit(assistant.Event{Type: "error", Reason: "could not save the message"})
 		return

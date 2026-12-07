@@ -15,7 +15,7 @@ interface TranscriptProps {
   activeMatch?: SearchMatch | null;
   /** Whether the conversation can reach the model, so analysis is possible. */
   aiEnabled?: boolean;
-  onAnalyze?: (run: ToolRunDTO) => void;
+  onQuote?: (run: ToolRunDTO) => void;
 }
 
 /**
@@ -28,7 +28,7 @@ export default function Transcript({
   query = '',
   activeMatch = null,
   aiEnabled = false,
-  onAnalyze,
+  onQuote,
 }: TranscriptProps) {
   const items = transcriptItems(messages, toolRuns);
   const needle = query.trim();
@@ -62,7 +62,7 @@ export default function Transcript({
               highlight={hasMatch ? needle : ''}
               activeOccurrence={activeOccurrence}
               aiEnabled={aiEnabled}
-              onAnalyze={onAnalyze}
+              onQuote={onQuote}
             />
           );
         }
