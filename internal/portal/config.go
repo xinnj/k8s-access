@@ -28,7 +28,6 @@ type Config struct {
 	DatabaseURL string
 
 	SessionTTL      time.Duration
-	AuditRetention  time.Duration
 	CookieSecure    bool
 	LoginRateLimit  int
 	LoginRateWindow time.Duration
@@ -118,14 +117,6 @@ func LoadConfig(getenv func(string) string) (Config, error) {
 		}
 		cfg.LoginRateWindow = window
 	}
-	if value := strings.TrimSpace(getenv("AUDIT_RETENTION_DAYS")); value != "" {
-		days, err := strconv.Atoi(value)
-		if err != nil || days < 0 {
-			return Config{}, fmt.Errorf("AUDIT_RETENTION_DAYS must be a non-negative integer: %q", value)
-		}
-		cfg.AuditRetention = time.Duration(days) * 24 * time.Hour
-	}
-
 	if value := getenv("K8S_ACCESS_ENCRYPTION_KEY"); value != "" {
 		key, err := base64.StdEncoding.DecodeString(value)
 		if err != nil || len(key) != 32 {

@@ -139,10 +139,6 @@ func (s *Server) handleAssistantAnalyze(w http.ResponseWriter, r *http.Request) 
 		writeError(w, http.StatusInternalServerError, "could not load conversation")
 		return
 	}
-	if conversation.Status != "active" {
-		writeError(w, http.StatusConflict, "conversation is archived")
-		return
-	}
 	// Analyze is a cost-bearing provider call, so it shares the chat budget (D31). The
 	// check sits after the eligibility checks so a refused request costs no quota.
 	if !s.messageLimiter.Allow(user.ID.String()) {

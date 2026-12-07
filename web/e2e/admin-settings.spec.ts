@@ -136,6 +136,7 @@ async function asMember(page: Page) {
 test('an admin sees the AI provider entry and opens the page', async ({ page }) => {
   await asAdmin(page);
   await page.goto('/');
+  await page.getByText('Settings', { exact: true }).click();
   const item = page.getByRole('menuitem', { name: /ai provider/i });
   await expect(item).toBeVisible();
   await item.click();
@@ -144,7 +145,7 @@ test('an admin sees the AI provider entry and opens the page', async ({ page }) 
 
 test('a member cannot open the page', async ({ page }) => {
   await asMember(page);
-  await page.goto('/#/admin/assistant');
+  await page.goto('/#/settings/ai-provider');
   await expect(page).toHaveURL(/#\/access/);
   await expect(page.getByRole('heading', { name: /ai provider/i })).toHaveCount(0);
 });
@@ -369,7 +370,7 @@ test('an admin can jump from the console to the provider settings', async ({ pag
   await consoleBlocked(page, true);
   await page.goto('/#/console');
   await page.getByRole('link', { name: /configure the ai provider/i }).click();
-  await expect(page).toHaveURL(/#\/admin\/assistant/);
+  await expect(page).toHaveURL(/#\/settings\/ai-provider/);
   await expect(page.getByRole('heading', { name: /ai provider/i })).toBeVisible();
 });
 

@@ -274,7 +274,6 @@ export interface ConsoleConversation {
   cluster_id: string;
   cluster_name: string;
   title: string;
-  status: 'active' | 'archived';
   last_activity_at: string;
 }
 
@@ -346,11 +345,31 @@ export async function createConversation(
 
 export async function patchConversation(
   id: string,
-  patch: { title?: string; status?: string },
+  patch: { title?: string },
 ): Promise<{ conversation: ConsoleConversation }> {
   return api(`/api/v1/me/assistant/conversations/${id}`, {
     method: 'PATCH',
     body: JSON.stringify(patch),
+  });
+}
+
+export interface RetentionSettings {
+  audit_days: number;
+  conversation_limit: number;
+  updated_at?: string;
+}
+
+export async function fetchRetentionSettings(): Promise<RetentionSettings> {
+  return api('/api/v1/admin/retention');
+}
+
+export async function updateRetentionSettings(
+  auditDays: number,
+  conversationLimit: number,
+): Promise<RetentionSettings> {
+  return api('/api/v1/admin/retention', {
+    method: 'PUT',
+    body: JSON.stringify({ audit_days: auditDays, conversation_limit: conversationLimit }),
   });
 }
 

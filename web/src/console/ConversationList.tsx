@@ -1,11 +1,6 @@
 import { useState } from 'react';
 import { Button, Dropdown, Input, Modal, message } from 'antd';
-import {
-  DeleteOutlined,
-  EditOutlined,
-  InboxOutlined,
-  MoreOutlined,
-} from '@ant-design/icons';
+import { DeleteOutlined, EditOutlined, MoreOutlined } from '@ant-design/icons';
 import type { ConsoleConversation } from '../api';
 
 interface ConversationListProps {
@@ -13,7 +8,6 @@ interface ConversationListProps {
   activeId: string;
   onSelect: (id: string) => void;
   onRename: (id: string, title: string) => Promise<void>;
-  onArchive: (id: string) => Promise<void>;
   onDelete: (id: string) => Promise<void>;
 }
 
@@ -27,7 +21,6 @@ export default function ConversationList({
   activeId,
   onSelect,
   onRename,
-  onArchive,
   onDelete,
 }: ConversationListProps) {
   const [renameTarget, setRenameTarget] = useState<ConsoleConversation | null>(null);
@@ -79,7 +72,6 @@ export default function ConversationList({
                 menu={{
                   items: [
                     { key: 'rename', icon: <EditOutlined />, label: 'Rename' },
-                    { key: 'archive', icon: <InboxOutlined />, label: 'Archive' },
                     { type: 'divider' },
                     {
                       key: 'delete',
@@ -90,9 +82,6 @@ export default function ConversationList({
                   ],
                   onClick: ({ key }) => {
                     if (key === 'rename') openRename(conversation);
-                    if (key === 'archive') {
-                      void onArchive(conversation.id).then(() => message.success('Archived.'));
-                    }
                     if (key === 'delete') {
                       // A hard delete cannot be undone, so it never fires from one click.
                       Modal.confirm({

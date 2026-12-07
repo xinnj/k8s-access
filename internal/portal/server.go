@@ -210,6 +210,8 @@ func (s *Server) routes() {
 
 	s.mux.Handle("GET "+base+"/api/v1/admin/audit", s.requireAdmin(s.handleListAudit))
 	s.mux.Handle("DELETE "+base+"/api/v1/admin/audit", s.requireAdmin(s.handlePruneAudit))
+	s.mux.Handle("GET "+base+"/api/v1/admin/retention", s.requireAdmin(s.handleGetRetentionSettings))
+	s.mux.Handle("PUT "+base+"/api/v1/admin/retention", s.requireAdmin(s.handleUpdateRetentionSettings))
 
 	s.mux.Handle("GET "+base+"/api/v1/admin/groups", s.requireAdmin(s.handleListGroups))
 	s.mux.Handle("POST "+base+"/api/v1/admin/groups", s.requireAdmin(s.handleCreateGroup))

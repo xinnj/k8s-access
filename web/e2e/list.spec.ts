@@ -89,20 +89,6 @@ test('the three-dot menu sits on the conversation row and appears on hover', asy
   await expect(page.locator('.console-titlebar').getByRole('button', { name: /conversation actions/i })).toHaveCount(0);
 });
 
-test('archives a conversation from its row menu', async ({ page }) => {
-  await signedIn(page);
-  await page.goto('/#/console?cluster=c1&conversation=conv1');
-  const row = conversationRow(page, 'existing chat');
-  await row.hover();
-  const patch = page.waitForRequest(
-    (request) => request.method() === 'PATCH' && request.url().includes('/conversations/conv1'),
-  );
-  await row.getByRole('button', { name: /conversation actions/i }).click();
-  await page.getByRole('menuitem', { name: 'Archive' }).click();
-  const body = JSON.parse((await patch).postData() || '{}');
-  expect(body.status).toBe('archived');
-});
-
 test('renames a conversation from its row menu', async ({ page }) => {
   await signedIn(page);
   await page.goto('/#/console?cluster=c1&conversation=conv1');

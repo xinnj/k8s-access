@@ -215,8 +215,20 @@ test('shows a setup hint when the console page is opened but unavailable', async
       ai_enabled: false,
     },
   });
+  // The configure link is admin-only; override the signed-in user for this test.
+  await page.route('**/k8s-access/api/v1/me', (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ ...me, user: { ...me.user, is_admin: true } }),
+    }),
+  );
   await page.goto('/#/console');
   await expect(page.getByText(/console is not configured/i)).toBeVisible();
+  await expect(page.getByRole('link', { name: /configure the ai provider/i })).toHaveAttribute(
+    'href',
+    '#/settings/ai-provider',
+  );
 });
 
 test('routes a command to the console endpoint', async ({ page }) => {

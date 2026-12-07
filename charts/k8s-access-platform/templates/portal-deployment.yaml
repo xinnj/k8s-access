@@ -82,8 +82,6 @@ spec:
               value: {{ .Values.loginRateLimit | quote }}
             - name: LOGIN_RATE_WINDOW
               value: {{ .Values.loginRateWindow | quote }}
-            - name: AUDIT_RETENTION_DAYS
-              value: {{ .Values.auditRetentionDays | quote }}
             - name: WSTUNNEL_PATH
               value: {{ .Values.tunnel.wstunnelPath | quote }}
             {{- if .Values.tunnel.transportDest }}

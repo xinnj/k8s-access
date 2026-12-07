@@ -77,10 +77,6 @@ func (s *Server) handleAssistantSendMessage(w http.ResponseWriter, r *http.Reque
 		writeError(w, http.StatusInternalServerError, "could not load conversation")
 		return
 	}
-	if conversation.Status != "active" {
-		writeError(w, http.StatusConflict, "conversation is archived")
-		return
-	}
 	providerImpl, err := s.assistantProvider(r.Context())
 	if err != nil {
 		writeError(w, http.StatusConflict, "assistant is not configured")

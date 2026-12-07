@@ -158,9 +158,6 @@ func (s *Server) resolveConsoleConversation(ctx context.Context, user *store.Use
 		if err != nil {
 			return nil, err
 		}
-		if conversation.Status != "active" {
-			return nil, errConsoleForbidden
-		}
 		return conversation, nil
 	}
 
@@ -171,18 +168,21 @@ func (s *Server) resolveConsoleConversation(ctx context.Context, user *store.Use
 	if err := s.checkConsoleClusterAccess(ctx, user.ID, clusterUUID); err != nil {
 		return nil, err
 	}
-	existing, err := s.db.ListConversationsForUser(ctx, user.ID, &clusterUUID, false)
+	existing, err := s.db.ListConversationsForUser(ctx, user.ID, &clusterUUID)
 	if err != nil {
 		return nil, err
 	}
-	for i := range existing {
-		if existing[i].Status == "active" {
-			return &existing[i], nil
-		}
+	if len(existing) > 0 {
+		return &existing[0], nil
 	}
-	return s.db.CreateConversation(ctx, store.CreateConversationParams{
+	conversation, err := s.db.CreateConversation(ctx, store.CreateConversationParams{
 		UserID: user.ID, ClusterID: clusterUUID, Title: conversationTitle(content),
 	})
+	if err != nil {
+		return nil, err
+	}
+	s.pruneConversationsAfterCreate(ctx, user.ID, clusterUUID, conversation.ID)
+	return conversation, nil
 }
 
 // checkConsoleClusterAccess mirrors the create-conversation checks: the cluster exists, is

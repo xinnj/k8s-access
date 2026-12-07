@@ -1500,3 +1500,29 @@ mark.search-hit.search-current {
   font-size: 13px;
   font-weight: 600;
 }
+
+.retention-form {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  max-width: 460px;
+}
+
+.retention-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.retention-label {
+  font-weight: 600;
+}
+
+.retention-hint {
+  color: #64748b;
+  font-size: 12px;
+}
+
+.retention-form .ant-btn {
+  align-self: flex-start;
+}

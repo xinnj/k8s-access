@@ -8,7 +8,9 @@ import {
   LogoutOutlined,
   MenuFoldOutlined,
   MenuUnfoldOutlined,
+  HistoryOutlined,
   RobotOutlined,
+  SettingOutlined,
   SafetyCertificateOutlined,
   TeamOutlined,
   UserOutlined,
@@ -35,6 +37,7 @@ import ClustersPage from './pages/ClustersPage';
 import AuditPage from './pages/AuditPage';
 import ConsolePage from './pages/ConsolePage';
 import AssistantSettingsPage from './pages/AssistantSettingsPage';
+import RetentionSettingsPage from './pages/RetentionSettingsPage';
 
 const { Sider, Content } = Layout;
 
@@ -45,7 +48,15 @@ const adminItems = [
   { key: '/admin/policies', icon: <SafetyCertificateOutlined />, label: 'Policies' },
   { key: '/admin/clusters', icon: <CloudServerOutlined />, label: 'Clusters' },
   { key: '/admin/audit', icon: <AuditOutlined />, label: 'Audit' },
-  { key: '/admin/assistant', icon: <RobotOutlined />, label: 'AI provider' },
+  {
+    key: '/settings',
+    icon: <SettingOutlined />,
+    label: 'Settings',
+    children: [
+      { key: '/settings/ai-provider', icon: <RobotOutlined />, label: 'AI provider' },
+      { key: '/settings/retention', icon: <HistoryOutlined />, label: 'Retention' },
+    ],
+  },
 ];
 
 function currentRoute(): string {
@@ -66,6 +77,7 @@ export default function App() {
   const [loading, setLoading] = useState(true);
   const [collapsed, setCollapsed] = useState(false);
   const [route, setRoute] = useState(currentRoute());
+  const [openKeys, setOpenKeys] = useState<string[]>([]);
   const [selectedCluster, setSelectedCluster] = useState(clusterFromHash());
   const [consoleAvailable, setConsoleAvailable] = useState(false);
   const [clusters, setClusters] = useState<ConsoleCluster[]>([]);
@@ -96,6 +108,31 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // The AI provider page moved under Settings. Keep old links working without a
+  // back-button entry that would bounce the user forward again.
+  useEffect(() => {
+    if (route !== '/admin/assistant') return;
+    window.history.replaceState(null, '', '#/settings/ai-provider');
+    setRoute('/settings/ai-provider');
+  }, [route]);
+
+  // The route opens the relevant submenu; elsewhere the user controls it. The console
+  // must close when the sidebar collapses: at width 0 antd would float a popup with no
+  // visible trigger.
+  useEffect(() => {
+    if (collapsed) {
+      setOpenKeys([]);
+      return;
+    }
+    if (route === '/console') {
+      setOpenKeys(['/console']);
+      return;
+    }
+    if (route.startsWith('/settings')) {
+      setOpenKeys(['/settings']);
+    }
+  }, [route, collapsed]);
+
   const isAdmin = Boolean(me?.user.is_admin);
   useEffect(() => {
     if (!me) return;
@@ -115,7 +152,7 @@ export default function App() {
   }, [me]);
 
   useEffect(() => {
-    if (me && !isAdmin && route.startsWith('/admin')) {
+    if (me && !isAdmin && (route.startsWith('/admin') || route.startsWith('/settings'))) {
       window.location.hash = '#/access';
     }
   }, [me, isAdmin, route]);
@@ -259,8 +296,12 @@ export default function App() {
         />
       );
       break;
+    case '/settings/ai-provider':
     case '/admin/assistant':
       page = <AssistantSettingsPage onSessionExpired={sessionExpired} />;
+      break;
+    case '/settings/retention':
+      page = <RetentionSettingsPage onSessionExpired={sessionExpired} />;
       break;
     default:
       page = <AccessPage onSessionExpired={sessionExpired} />;
@@ -300,7 +341,10 @@ export default function App() {
           // Keep the cluster list open while the sidebar is visible. When the sidebar has
           // collapsed to width 0, antd renders an open submenu as a floating popup with
           // no visible trigger to close it, so the list must be closed then.
-          openKeys={!collapsed && route === '/console' ? ['/console'] : []}
+          openKeys={openKeys}
+          onOpenChange={(keys) => {
+            if (!collapsed) setOpenKeys(keys);
+          }}
           items={menuItems}
           onClick={({ key }) => {
             window.location.hash = `#${key}`;

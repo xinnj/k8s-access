@@ -18,7 +18,6 @@ type Conversation struct {
 	ClusterID      uuid.UUID
 	ClusterName    string
 	Title          string
-	Status         string
 	CreatedAt      time.Time
 	UpdatedAt      time.Time
 	LastActivityAt time.Time
@@ -102,7 +101,7 @@ func (db *DB) CreateConversation(ctx context.Context, p CreateConversationParams
 	row := db.Pool.QueryRow(ctx, `
 		INSERT INTO assistant_conversations (id, user_id, cluster_id, title)
 		VALUES ($1, $2, $3, $4)
-		RETURNING id, user_id, cluster_id, '' AS cluster_name, title, status, created_at,
+		RETURNING id, user_id, cluster_id, '' AS cluster_name, title, created_at,
 		          updated_at, last_activity_at`,
 		uuid.New(), p.UserID, p.ClusterID, p.Title)
 	conversation, err := scanConversation(row)
@@ -118,7 +117,7 @@ func (db *DB) CreateConversation(ctx context.Context, p CreateConversationParams
 // GetConversationForUser returns a conversation or ErrNotFound.
 func (db *DB) GetConversationForUser(ctx context.Context, id, userID uuid.UUID) (*Conversation, error) {
 	row := db.Pool.QueryRow(ctx, `
-		SELECT c.id, c.user_id, c.cluster_id, cl.name, c.title, c.status,
+		SELECT c.id, c.user_id, c.cluster_id, cl.name, c.title,
 		       c.created_at, c.updated_at, c.last_activity_at
 		FROM assistant_conversations c
 		JOIN clusters cl ON cl.id = c.cluster_id
@@ -134,19 +133,17 @@ func (db *DB) GetConversationForUser(ctx context.Context, id, userID uuid.UUID) 
 }
 
 // ListConversationsForUser lists a user's conversations, newest activity first. A nil
-// cluster filter lists all clusters; archived conversations are included only when
-// includeArchived is true.
-func (db *DB) ListConversationsForUser(ctx context.Context, userID uuid.UUID, clusterID *uuid.UUID, includeArchived bool) ([]Conversation, error) {
+// cluster filter lists all clusters.
+func (db *DB) ListConversationsForUser(ctx context.Context, userID uuid.UUID, clusterID *uuid.UUID) ([]Conversation, error) {
 	const query = `
-		SELECT c.id, c.user_id, c.cluster_id, cl.name, c.title, c.status,
+		SELECT c.id, c.user_id, c.cluster_id, cl.name, c.title,
 		       c.created_at, c.updated_at, c.last_activity_at
 		FROM assistant_conversations c
 		JOIN clusters cl ON cl.id = c.cluster_id
 		WHERE c.user_id = $1
 		  AND ($2::uuid IS NULL OR c.cluster_id = $2)
-		  AND ($3 OR c.status = 'active')
 		ORDER BY c.last_activity_at DESC, c.id`
-	rows, err := db.Pool.Query(ctx, query, userID, clusterID, includeArchived)
+	rows, err := db.Pool.Query(ctx, query, userID, clusterID)
 	if err != nil {
 		return nil, fmt.Errorf("list conversations: %w", err)
 	}
@@ -167,16 +164,15 @@ func (db *DB) ListConversationsForUser(ctx context.Context, userID uuid.UUID, cl
 }
 
 // UpdateConversation sets the non-nil fields and returns the updated conversation.
-func (db *DB) UpdateConversation(ctx context.Context, id, userID uuid.UUID, title, status *string) (*Conversation, error) {
+func (db *DB) UpdateConversation(ctx context.Context, id, userID uuid.UUID, title *string) (*Conversation, error) {
 	row := db.Pool.QueryRow(ctx, `
 		UPDATE assistant_conversations
 		SET title = COALESCE($3, title),
-		    status = COALESCE($4, status),
 		    updated_at = now()
 		WHERE id = $1 AND user_id = $2
-		RETURNING id, user_id, cluster_id, '' AS cluster_name, title, status, created_at,
+		RETURNING id, user_id, cluster_id, '' AS cluster_name, title, created_at,
 		          updated_at, last_activity_at`,
-		id, userID, title, status)
+		id, userID, title)
 	conversation, err := scanConversation(row)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -404,7 +400,7 @@ func scanConversation(row rowScanner) (*Conversation, error) {
 	var conversation Conversation
 	if err := row.Scan(
 		&conversation.ID, &conversation.UserID, &conversation.ClusterID, &conversation.ClusterName,
-		&conversation.Title, &conversation.Status, &conversation.CreatedAt,
+		&conversation.Title, &conversation.CreatedAt,
 		&conversation.UpdatedAt, &conversation.LastActivityAt,
 	); err != nil {
 		return nil, err

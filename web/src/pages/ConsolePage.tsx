@@ -373,21 +373,6 @@ export default function ConsolePage({
     onConversationsChanged?.();
   }, [activeId, reloadConversations, onConversationsChanged]);
 
-  // Each row's menu names its own conversation, so these take an id rather than acting
-  // on whichever conversation happens to be open.
-  const archiveConversation = useCallback(
-    async (id: string) => {
-      await patchConversation(id, { status: 'archived' });
-      await reloadConversations();
-      if (id === activeConversation) {
-        setActiveConversation('');
-        setHash(activeId, '');
-      }
-      onConversationsChanged?.();
-    },
-    [activeConversation, activeId, reloadConversations, onConversationsChanged],
-  );
-
   const renameConversation = useCallback(
     async (id: string, title: string) => {
       await patchConversation(id, { title });
@@ -467,7 +452,7 @@ export default function ConsolePage({
           description="An administrator must configure the executor and gateway before commands can run."
         />
         {isAdmin ? (
-          <a className="console-blocked-link" href="#/admin/assistant">
+          <a className="console-blocked-link" href="#/settings/ai-provider">
             Configure the AI provider
           </a>
         ) : null}
@@ -502,7 +487,6 @@ export default function ConsolePage({
               activeId={activeConversation}
               onSelect={openConversation}
               onRename={renameConversation}
-              onArchive={archiveConversation}
               onDelete={removeConversation}
             />
           ) : null}

@@ -125,7 +125,7 @@ func TestTypedMutationApprovedRunsTheCommand(t *testing.T) {
 	var runID string
 	deadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
-		list, err := ts.db.ListConversationsForUser(context.Background(), admin.ID, &cluster.ID, false)
+		list, err := ts.db.ListConversationsForUser(context.Background(), admin.ID, &cluster.ID)
 		if err == nil && len(list) == 1 {
 			runs, err := ts.db.ListToolRuns(context.Background(), list[0].ID)
 			if err == nil && len(runs) == 1 && runs[0].Status == "awaiting_confirmation" {
@@ -138,7 +138,7 @@ func TestTypedMutationApprovedRunsTheCommand(t *testing.T) {
 	if runID == "" {
 		t.Fatal("no pending confirmation row appeared")
 	}
-	list, _ := ts.db.ListConversationsForUser(context.Background(), admin.ID, &cluster.ID, false)
+	list, _ := ts.db.ListConversationsForUser(context.Background(), admin.ID, &cluster.ID)
 	decision := ts.doJSON(t, http.MethodPost,
 		"/api/v1/me/assistant/conversations/"+list[0].ID.String()+"/tool-runs/"+runID+"/decision",
 		map[string]any{"decision": "approve"}, login.CSRFToken)
@@ -186,7 +186,7 @@ func TestTypedMutationDeniedDoesNotStart(t *testing.T) {
 	var runID string
 	deadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
-		list, err := ts.db.ListConversationsForUser(context.Background(), admin.ID, &cluster.ID, false)
+		list, err := ts.db.ListConversationsForUser(context.Background(), admin.ID, &cluster.ID)
 		if err == nil && len(list) == 1 {
 			runs, err := ts.db.ListToolRuns(context.Background(), list[0].ID)
 			if err == nil && len(runs) == 1 && runs[0].Status == "awaiting_confirmation" {
@@ -199,7 +199,7 @@ func TestTypedMutationDeniedDoesNotStart(t *testing.T) {
 	if runID == "" {
 		t.Fatal("no pending confirmation row appeared")
 	}
-	list, _ := ts.db.ListConversationsForUser(context.Background(), admin.ID, &cluster.ID, false)
+	list, _ := ts.db.ListConversationsForUser(context.Background(), admin.ID, &cluster.ID)
 	decision := ts.doJSON(t, http.MethodPost,
 		"/api/v1/me/assistant/conversations/"+list[0].ID.String()+"/tool-runs/"+runID+"/decision",
 		map[string]any{"decision": "deny"}, login.CSRFToken)
@@ -456,7 +456,7 @@ func TestTypedCommandCreatesOneConversation(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetUserByEmail: %v", err)
 	}
-	list, err := ts.db.ListConversationsForUser(context.Background(), admin.ID, &cluster.ID, false)
+	list, err := ts.db.ListConversationsForUser(context.Background(), admin.ID, &cluster.ID)
 	if err != nil {
 		t.Fatalf("ListConversationsForUser: %v", err)
 	}
@@ -496,7 +496,7 @@ func TestTypedCommandAutoCreateRequiresAccess(t *testing.T) {
 	if fakeProvider.calls != 0 || fakeExecutor.count() != 0 {
 		t.Fatal("no command or provider call may run for an outsider")
 	}
-	list, err := ts.db.ListConversationsForUser(context.Background(), outsider.ID, &cluster.ID, false)
+	list, err := ts.db.ListConversationsForUser(context.Background(), outsider.ID, &cluster.ID)
 	if err != nil {
 		t.Fatalf("ListConversationsForUser: %v", err)
 	}
@@ -518,7 +518,7 @@ func TestTypedCommandStoredAsUserDisplay(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetUserByEmail: %v", err)
 	}
-	list, err := ts.db.ListConversationsForUser(context.Background(), admin.ID, &cluster.ID, false)
+	list, err := ts.db.ListConversationsForUser(context.Background(), admin.ID, &cluster.ID)
 	if err != nil || len(list) != 1 {
 		t.Fatalf("conversations = %+v, err = %v", list, err)
 	}
@@ -552,7 +552,7 @@ func TestTypedCommandOutputStaysOutOfModelContext(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetUserByEmail: %v", err)
 	}
-	list, err := ts.db.ListConversationsForUser(context.Background(), admin.ID, &cluster.ID, false)
+	list, err := ts.db.ListConversationsForUser(context.Background(), admin.ID, &cluster.ID)
 	if err != nil || len(list) != 1 {
 		t.Fatalf("conversations = %+v, err = %v", list, err)
 	}

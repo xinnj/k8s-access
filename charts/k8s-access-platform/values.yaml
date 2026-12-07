@@ -23,11 +23,6 @@ cookieSecure: true
 loginRateLimit: 5
 loginRateWindow: 15m
 
-# -- Automatic audit retention. The portal deletes audit events older than this many days
-# at startup and then once every 24 hours. 0 disables automatic pruning, so existing rows
-# are never deleted unless this is set.
-auditRetentionDays: 0
-
 # -- Database settings. existingSecret and the portal/gateway keys are used only when
 # postgresql.enabled is false; sslMode becomes PGSSLMODE for the bundled PostgreSQL.
 # The portal and gateway use separate database credentials in production. The Secret

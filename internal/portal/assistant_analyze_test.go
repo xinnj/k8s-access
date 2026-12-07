@@ -28,7 +28,7 @@ func runTypedCommand(t *testing.T, ts *apiTestServer, login loginResponse, clust
 	if err != nil {
 		t.Fatalf("GetUserByEmail: %v", err)
 	}
-	list, err := ts.db.ListConversationsForUser(context.Background(), admin.ID, &cluster.ID, false)
+	list, err := ts.db.ListConversationsForUser(context.Background(), admin.ID, &cluster.ID)
 	if err != nil || len(list) == 0 {
 		t.Fatalf("conversations = %+v, err = %v", list, err)
 	}

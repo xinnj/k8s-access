@@ -26,17 +26,12 @@ func (s *Server) handleAssistantPredict(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	user := userFrom(r.Context())
-	conversation, err := s.db.GetConversationForUser(r.Context(), conversationID, user.ID)
-	if err != nil {
+	if _, err := s.db.GetConversationForUser(r.Context(), conversationID, user.ID); err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			writeError(w, http.StatusNotFound, "conversation not found")
 			return
 		}
 		writeError(w, http.StatusInternalServerError, "could not load conversation")
-		return
-	}
-	if conversation.Status != "active" {
-		writeError(w, http.StatusConflict, "conversation is archived")
 		return
 	}
 	// The context builder applies the normal rules: typed and display-only output is

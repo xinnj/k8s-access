@@ -38,9 +38,6 @@ func TestLoadConfigDefaults(t *testing.T) {
 	if cfg.LoginRateLimit != 5 || cfg.LoginRateWindow != 15*time.Minute {
 		t.Fatalf("rate limit = %d/%v", cfg.LoginRateLimit, cfg.LoginRateWindow)
 	}
-	if cfg.AuditRetention != 0 {
-		t.Fatalf("AuditRetention = %v, want 0", cfg.AuditRetention)
-	}
 }
 
 func TestLoadConfigRejectsBadBasePath(t *testing.T) {
@@ -204,45 +201,5 @@ func TestLoadConfigBuildsDatabaseURLFromPGEnv(t *testing.T) {
 	}
 	if parsed.Query().Get("sslmode") != "disable" {
 		t.Fatalf("DatabaseURL sslmode = %q", parsed.Query().Get("sslmode"))
-	}
-}
-
-func TestLoadConfigAuditRetention(t *testing.T) {
-	cases := []struct {
-		name  string
-		value string
-		want  time.Duration
-	}{
-		{name: "unset", want: 0},
-		{name: "disabled", value: "0", want: 0},
-		{name: "one day", value: "1", want: 24 * time.Hour},
-		{name: "thirty days", value: "30", want: 30 * 24 * time.Hour},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			values := map[string]string{"DATABASE_URL": "postgres://example"}
-			if tc.value != "" {
-				values["AUDIT_RETENTION_DAYS"] = tc.value
-			}
-			cfg, err := LoadConfig(env(values))
-			if err != nil {
-				t.Fatalf("LoadConfig: %v", err)
-			}
-			if cfg.AuditRetention != tc.want {
-				t.Fatalf("AuditRetention = %v, want %v", cfg.AuditRetention, tc.want)
-			}
-		})
-	}
-}
-
-func TestLoadConfigRejectsBadAuditRetention(t *testing.T) {
-	for _, value := range []string{"-1", "abc", "1.5"} {
-		_, err := LoadConfig(env(map[string]string{
-			"DATABASE_URL":         "postgres://example",
-			"AUDIT_RETENTION_DAYS": value,
-		}))
-		if err == nil {
-			t.Errorf("LoadConfig accepted AUDIT_RETENTION_DAYS=%q", value)
-		}
 	}
 }

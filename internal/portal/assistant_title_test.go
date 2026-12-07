@@ -56,7 +56,7 @@ func TestChatKeepsAnExistingTitle(t *testing.T) {
 	}, nil)
 	title := "my title"
 	if _, err := ts.db.UpdateConversation(context.Background(),
-		mustUUID(t, conversationID), mustUserID(t, ts), &title, nil); err != nil {
+		mustUUID(t, conversationID), mustUserID(t, ts), &title); err != nil {
 		t.Fatalf("UpdateConversation: %v", err)
 	}
 

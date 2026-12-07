@@ -168,7 +168,6 @@ type conversationResponse struct {
 	ClusterID      string `json:"cluster_id"`
 	ClusterName    string `json:"cluster_name"`
 	Title          string `json:"title"`
-	Status         string `json:"status"`
 	CreatedAt      any    `json:"created_at"`
 	UpdatedAt      any    `json:"updated_at"`
 	LastActivityAt any    `json:"last_activity_at"`
@@ -180,7 +179,6 @@ func conversationToResponse(conversation *store.Conversation) conversationRespon
 		ClusterID:      conversation.ClusterID.String(),
 		ClusterName:    conversation.ClusterName,
 		Title:          conversation.Title,
-		Status:         conversation.Status,
 		CreatedAt:      conversation.CreatedAt,
 		UpdatedAt:      conversation.UpdatedAt,
 		LastActivityAt: conversation.LastActivityAt,
@@ -198,8 +196,7 @@ func (s *Server) handleAssistantListConversations(w http.ResponseWriter, r *http
 		}
 		clusterID = &parsed
 	}
-	includeArchived := r.URL.Query().Get("include_archived") == "true"
-	conversations, err := s.db.ListConversationsForUser(r.Context(), user.ID, clusterID, includeArchived)
+	conversations, err := s.db.ListConversationsForUser(r.Context(), user.ID, clusterID)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "could not list conversations")
 		return
@@ -272,6 +269,7 @@ func (s *Server) handleAssistantCreateConversation(w http.ResponseWriter, r *htt
 		writeError(w, http.StatusInternalServerError, "could not create conversation")
 		return
 	}
+	s.pruneConversationsAfterCreate(r.Context(), user.ID, clusterID, conversation.ID)
 	writeJSON(w, http.StatusCreated, map[string]any{
 		"conversation": conversationToResponse(conversation),
 	})
@@ -315,18 +313,13 @@ func (s *Server) handleAssistantUpdateConversation(w http.ResponseWriter, r *htt
 		return
 	}
 	var request struct {
-		Title  *string `json:"title"`
-		Status *string `json:"status"`
+		Title *string `json:"title"`
 	}
 	if !readJSON(w, r, &request) {
 		return
 	}
-	if request.Status != nil && *request.Status != "active" && *request.Status != "archived" {
-		writeError(w, http.StatusBadRequest, "invalid status")
-		return
-	}
 	user := userFrom(r.Context())
-	conversation, err := s.db.UpdateConversation(r.Context(), id, user.ID, request.Title, request.Status)
+	conversation, err := s.db.UpdateConversation(r.Context(), id, user.ID, request.Title)
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			writeError(w, http.StatusNotFound, "conversation not found")

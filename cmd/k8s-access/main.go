@@ -91,7 +91,7 @@ func runServe(ctx context.Context, getenv func(string) string) error {
 		return err
 	}
 	logger := slog.New(slog.NewTextHandler(os.Stderr, nil))
-	go portal.RunAuditRetention(ctx, db, cfg.AuditRetention, logger)
+	go portal.RunRetention(ctx, db, logger)
 
 	transportOpts := transport.DefaultOptions()
 	transportOpts.Logger = logger

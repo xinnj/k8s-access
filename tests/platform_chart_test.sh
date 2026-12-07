@@ -111,10 +111,9 @@ scenario_routes_and_env() {
   assert_contains "the portal path is routed" "$BASE" "$paths"
 
   portal_env=$(yq 'select(.kind=="Deployment" and .metadata.name=="k8s-access-portal") | .spec.template.spec.containers[0].env[].name' "$d/manifest.yaml" | tr '\n' ' ')
-  for name in ADDR BASE_PATH PUBLIC_URL DATABASE_URL K8S_ACCESS_ENCRYPTION_KEY DEFAULT_ADMIN_EMAIL DEFAULT_ADMIN_PASSWORD WSTUNNEL_PATH AUDIT_RETENTION_DAYS; do
+  for name in ADDR BASE_PATH PUBLIC_URL DATABASE_URL K8S_ACCESS_ENCRYPTION_KEY DEFAULT_ADMIN_EMAIL DEFAULT_ADMIN_PASSWORD WSTUNNEL_PATH; do
     assert_contains "portal env $name" "$name" "$portal_env"
   done
-  assert_eq "AUDIT_RETENTION_DAYS defaults to disabled" "0" "$(yq 'select(.kind=="Deployment" and .metadata.name=="k8s-access-portal") | .spec.template.spec.containers[0].env[] | select(.name=="AUDIT_RETENTION_DAYS") | .value' "$d/manifest.yaml")"
   gateway_env=$(yq 'select(.kind=="Deployment" and .metadata.name=="k8s-access-gateway") | .spec.template.spec.containers[0].env[].name' "$d/manifest.yaml" | tr '\n' ' ')
   for name in ADDR BASE_PATH DATABASE_URL K8S_ACCESS_ENCRYPTION_KEY WSTUNNEL_PATH; do
     assert_contains "gateway env $name" "$name" "$gateway_env"
@@ -144,14 +143,6 @@ scenario_oidc() {
     assert_contains "portal env $name" "$name" "$portal_env"
   done
   assert_file_not_contains "no break-glass env in OIDC mode" "$d/manifest.yaml" "AUTH_LOCAL_BREAK_GLASS"
-}
-
-scenario_audit_retention() {
-  case_start "audit retention is configurable"
-  d=$(new_tmp)
-  render --set auditRetentionDays=30 >"$d/manifest.yaml"
-  assert_eq "AUDIT_RETENTION_DAYS uses the chart value" "30" "$(yq 'select(.kind=="Deployment" and .metadata.name=="k8s-access-portal") | .spec.template.spec.containers[0].env[] | select(.name=="AUDIT_RETENTION_DAYS") | .value' "$d/manifest.yaml")"
-  assert_eq "gateway has no audit retention env" "" "$(yq 'select(.kind=="Deployment" and .metadata.name=="k8s-access-gateway") | .spec.template.spec.containers[0].env[] | select(.name=="AUDIT_RETENTION_DAYS") | .name' "$d/manifest.yaml")"
 }
 
 scenario_guards() {
@@ -206,7 +197,6 @@ scenario_defaults
 scenario_bundled_postgresql
 scenario_routes_and_env
 scenario_custom_base_path
-scenario_audit_retention
 scenario_oidc
 scenario_guards
 scenario_assistant_sidecar

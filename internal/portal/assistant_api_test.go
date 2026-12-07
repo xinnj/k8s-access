@@ -194,7 +194,7 @@ func TestAssistantConversationAPI(t *testing.T) {
 
 	patch := ts.doJSON(t, http.MethodPatch,
 		"/api/v1/me/assistant/conversations/"+created.Conversation.ID,
-		map[string]any{"status": "archived"}, login.CSRFToken)
+		map[string]any{"title": "renamed chat"}, login.CSRFToken)
 	if patch.StatusCode != http.StatusOK {
 		t.Fatalf("patch status = %d", patch.StatusCode)
 	}
@@ -202,12 +202,13 @@ func TestAssistantConversationAPI(t *testing.T) {
 		"/api/v1/me/assistant/conversations?cluster_id="+cluster.ID.String(), nil, "")
 	var listBody struct {
 		Conversations []struct {
-			ID string `json:"id"`
+			ID    string `json:"id"`
+			Title string `json:"title"`
 		} `json:"conversations"`
 	}
 	decodeJSON(t, list, &listBody)
-	if len(listBody.Conversations) != 0 {
-		t.Fatalf("archived conversation listed: %+v", listBody)
+	if len(listBody.Conversations) != 1 || listBody.Conversations[0].Title != "renamed chat" {
+		t.Fatalf("renamed conversation listed = %+v", listBody)
 	}
 
 	del := ts.doJSON(t, http.MethodDelete,

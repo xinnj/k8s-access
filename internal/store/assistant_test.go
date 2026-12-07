@@ -21,7 +21,7 @@ func TestAssistantConversationMessagesAndRuns(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateConversation: %v", err)
 	}
-	if conversation.ClusterName != cluster.Name || conversation.Status != "active" {
+	if conversation.ClusterName != cluster.Name {
 		t.Fatalf("conversation = %+v", conversation)
 	}
 
@@ -63,7 +63,7 @@ func TestAssistantConversationMessagesAndRuns(t *testing.T) {
 		t.Fatalf("runs = %+v, err = %v", runs, err)
 	}
 
-	listed, err := db.ListConversationsForUser(ctx, user.ID, &cluster.ID, false)
+	listed, err := db.ListConversationsForUser(ctx, user.ID, &cluster.ID)
 	if err != nil || len(listed) != 1 || listed[0].ID != conversation.ID {
 		t.Fatalf("conversations = %+v, err = %v", listed, err)
 	}
@@ -76,17 +76,13 @@ func TestAssistantConversationMessagesAndRuns(t *testing.T) {
 		t.Fatalf("foreign tool run err = %v, want ErrNotFound", err)
 	}
 
-	archived := "archived"
-	if _, err := db.UpdateConversation(ctx, conversation.ID, user.ID, nil, &archived); err != nil {
-		t.Fatalf("UpdateConversation archive: %v", err)
+	renamed := "renamed"
+	if _, err := db.UpdateConversation(ctx, conversation.ID, user.ID, &renamed); err != nil {
+		t.Fatalf("UpdateConversation: %v", err)
 	}
-	active, err := db.ListConversationsForUser(ctx, user.ID, &cluster.ID, false)
-	if err != nil || len(active) != 0 {
-		t.Fatalf("archived conversation listed: %+v, %v", active, err)
-	}
-	all, err := db.ListConversationsForUser(ctx, user.ID, &cluster.ID, true)
-	if err != nil || len(all) != 1 {
-		t.Fatalf("include_archived conversations = %+v, %v", all, err)
+	renamedList, err := db.ListConversationsForUser(ctx, user.ID, &cluster.ID)
+	if err != nil || len(renamedList) != 1 || renamedList[0].Title != "renamed" {
+		t.Fatalf("conversations after rename = %+v, %v", renamedList, err)
 	}
 
 	if err := db.DeleteConversationForUser(ctx, conversation.ID, user.ID); err != nil {
