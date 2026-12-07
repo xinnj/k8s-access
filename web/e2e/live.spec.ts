@@ -34,7 +34,15 @@ async function signIn(page: Page) {
   });
 }
 
-/** Signs in and opens the console, waiting for the sidebar clusters and the transcript. */
+/**
+ * One conversation per suite run, created on first use and removed by the last test.
+ * A conversation per test would trip the retention cap (newest 20 per user per cluster)
+ * once per test, pruning the account's real conversations; reusing the newest one would
+ * let manual use of the account lock it ("the console is still working").
+ */
+let suiteConversation = { cluster: '', id: '' };
+
+/** Signs in and opens the console on this suite run's conversation. */
 async function openConsole(page: Page) {
   await signIn(page);
   await page.goto(`${baseURL!}/#/console`);
@@ -47,45 +55,51 @@ async function openConsole(page: Page) {
       { timeout: 30_000 },
     )
     .not.toBeNull();
-  // Every test gets its own conversation, created directly. Clicking "New conversation"
-  // here races the page's initial load, and the suite shares one admin account with
-  // anyone else using the deployment: a follow stream, or a mutation waiting for an
-  // approval nobody clicks, locks the newest conversation ("the console is still
-  // working") for as long as it runs.
-  const created = await page.evaluate(async ({ basePath }) => {
-    const cluster = new URLSearchParams(location.hash.split('?')[1] ?? '').get('cluster');
-    if (!cluster) return { cluster: '', id: '', error: 'no cluster in the URL' };
-    const csrf =
-      document.cookie
-        .split(';')
-        .map((value) => value.trim())
-        .find((value) => value.startsWith('k8s_access_csrf='))
-        ?.slice('k8s_access_csrf='.length) ?? '';
-    const response = await fetch(`${basePath}/api/v1/me/assistant/conversations`, {
-      method: 'POST',
-      credentials: 'same-origin',
-      headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf },
-      body: JSON.stringify({ cluster_id: cluster }),
-    });
-    if (!response.ok) return { cluster, id: '', error: `status ${response.status}` };
-    const body = await response.json();
-    return { cluster, id: body.conversation?.id ?? '' };
-  }, { basePath });
-  expect(created.id, `could not create a conversation: ${JSON.stringify(created)}`).toBeTruthy();
+  // Create the suite conversation directly: clicking "New conversation" here races the
+  // page's initial load, and the suite shares one admin account with anyone else using
+  // the deployment: a follow stream, or a mutation waiting for an approval nobody clicks,
+  // locks the newest conversation ("the console is still working") for as long as it runs.
+  if (!suiteConversation.id) {
+    const created = await page.evaluate(async ({ basePath }) => {
+      const cluster = new URLSearchParams(location.hash.split('?')[1] ?? '').get('cluster');
+      if (!cluster) return { cluster: '', id: '', error: 'no cluster in the URL' };
+      const csrf =
+        document.cookie
+          .split(';')
+          .map((value) => value.trim())
+          .find((value) => value.startsWith('k8s_access_csrf='))
+          ?.slice('k8s_access_csrf='.length) ?? '';
+      const response = await fetch(`${basePath}/api/v1/me/assistant/conversations`, {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf },
+        body: JSON.stringify({ cluster_id: cluster }),
+      });
+      if (!response.ok) return { cluster, id: '', error: `status ${response.status}` };
+      const body = await response.json();
+      return { cluster, id: body.conversation?.id ?? '' };
+    }, { basePath });
+    expect(created.id, `could not create a conversation: ${JSON.stringify(created)}`).toBeTruthy();
+    suiteConversation = { cluster: created.cluster, id: created.id };
+  }
   await page.goto(
-    `${baseURL!}/#/console?cluster=${created.cluster}&conversation=${created.id}`,
+    `${baseURL!}/#/console?cluster=${suiteConversation.cluster}&conversation=${suiteConversation.id}`,
   );
   await expect(page.getByRole('textbox', { name: /command or question/i })).toBeVisible();
   await page.waitForLoadState('networkidle');
 }
 
-/** Runs one command and returns the card that the transcript adds for it. */
+/** Runs one command and returns the card once the run finished. */
 async function runCommand(page: Page, command: string) {
   const before = await page.locator('div.cmd').count();
   await page.getByRole('textbox', { name: /command or question/i }).fill(command);
   await page.getByRole('button', { name: 'Run' }).click();
   await expect(page.locator('div.cmd')).toHaveCount(before + 1, { timeout: 60_000 });
-  return page.locator('div.cmd').last();
+  const card = page.locator('div.cmd').last();
+  // Wait for the exit badge. Ending the test first would close the stream mid-run and
+  // leave a stopped card in the conversation the rest of the suite shares.
+  await expect(card).toContainText(/exit \d+/, { timeout: 60_000 });
+  return card;
 }
 
 test('live portal: local login reaches My access', async ({ page }) => {
@@ -219,13 +233,14 @@ test('live console: a follow streams live output and Stop marks it stopped', asy
   // A watch over an empty namespace prints nothing, so watch the deployment's own
   // namespace: its pod list streams as soon as the watch starts.
   const command = 'kubectl -n my get pods -w';
+  const cardsBefore = await page.locator('div.cmd').count();
   const box = page.getByRole('textbox', { name: /command or question/i });
   await box.fill(command);
   await page.getByRole('button', { name: 'Run' }).click();
 
   // The live card exists before the stored row, and grows from the streamed chunks.
-  const live = page.locator('div.cmd');
-  await expect(live).toHaveCount(1, { timeout: 30_000 });
+  await expect(page.locator('div.cmd')).toHaveCount(cardsBefore + 1, { timeout: 30_000 });
+  const live = page.locator('div.cmd').last();
   await expect(live).toContainText(command);
   await expect(live).toContainText('running');
   // The list header proves chunks were appended before the run finished.
@@ -233,6 +248,7 @@ test('live console: a follow streams live output and Stop marks it stopped', asy
 
   await page.getByRole('button', { name: /^stop$/i }).click();
   // The stored row takes over: an interrupted run renders as stopped, with its output.
+  // A fresh suite conversation holds no other interrupted run.
   const stopped = page.locator('div.cmd.cmd-stopped');
   await expect(stopped).toHaveCount(1, { timeout: 60_000 });
   await expect(stopped).toContainText(command);
@@ -278,10 +294,13 @@ const harmlessMutation = 'kubectl delete pod k8s-access-live-test-does-not-exist
 test('live console: a mutation asks for confirmation and Cancel runs nothing', async ({ page }) => {
   test.setTimeout(180_000);
   await openConsole(page);
-  // openConsole made this test's own conversation, so the assertions below are exact.
   const hashQuery = new URL(page.url()).hash.split('?')[1] ?? '';
   const conversationId = new URLSearchParams(hashQuery).get('conversation') ?? '';
   expect(conversationId).not.toBe('');
+  // The conversation is shared with the other tests, so compare counts, not zeros.
+  const cardsBefore = await page.locator('div.cmd').count();
+  const bubbles = page.locator('.console-thread').getByText(harmlessMutation);
+  const bubblesBefore = await bubbles.count();
 
   // The client reloads twice after Cancel: once on the denial event and once when the
   // stream closes, after the server has deleted the command's message. Counting both
@@ -310,9 +329,8 @@ test('live console: a mutation asks for confirmation and Cancel runs nothing', a
   );
   await expect.poll(() => detailReloads, { timeout: 30_000 }).toBeGreaterThanOrEqual(2);
   // Nothing ran and nothing stays: no command card, no "you typed this" line.
-  await expect(page.locator('div.cmd')).toHaveCount(0);
-  await expect(page.locator('.console-thread').getByText(harmlessMutation)).toHaveCount(0);
-  await expect(page.getByText('Canceled before it ran.')).toHaveCount(0);
+  await expect(page.locator('div.cmd')).toHaveCount(cardsBefore);
+  await expect(bubbles).toHaveCount(bubblesBefore);
 
   const found = await page.evaluate(
     async ({ basePath, conversation, needle }) => {
@@ -431,4 +449,19 @@ test('live admin: the provider page loads and tests the connection', async ({ pa
 
   await page.getByRole('button', { name: /test connection/i }).click();
   await expect(page.getByText(/connection works/i)).toBeVisible({ timeout: 60_000 });
+});
+
+// ---- suite cleanup, last: remove the conversation the tests used ----
+
+test('live console: removes the suite conversation', async ({ page }) => {
+  test.skip(suiteConversation.id === '', 'the suite never opened a conversation');
+  await signIn(page);
+  const token =
+    (await page.context().cookies()).find((cookie) => cookie.name === 'k8s_access_csrf')
+      ?.value ?? '';
+  const response = await page.request.delete(
+    `${baseURL!}/api/v1/me/assistant/conversations/${suiteConversation.id}`,
+    { headers: { 'X-CSRF-Token': decodeURIComponent(token) } },
+  );
+  expect(response.status()).toBe(204);
 });
