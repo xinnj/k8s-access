@@ -41,16 +41,51 @@ async function openConsole(page: Page) {
   // D36: the clusters are indented children of the Cluster console menu item.
   await expect(page.locator('.console-nav-cluster').first()).toBeVisible({ timeout: 30_000 });
   await expect(page.getByRole('textbox', { name: /command or question/i })).toBeVisible();
+  await expect
+    .poll(
+      () => new URLSearchParams(new URL(page.url()).hash.split('?')[1] ?? '').get('cluster'),
+      { timeout: 30_000 },
+    )
+    .not.toBeNull();
+  // Every test gets its own conversation, created directly. Clicking "New conversation"
+  // here races the page's initial load, and the suite shares one admin account with
+  // anyone else using the deployment: a follow stream, or a mutation waiting for an
+  // approval nobody clicks, locks the newest conversation ("the console is still
+  // working") for as long as it runs.
+  const created = await page.evaluate(async ({ basePath }) => {
+    const cluster = new URLSearchParams(location.hash.split('?')[1] ?? '').get('cluster');
+    if (!cluster) return { cluster: '', id: '', error: 'no cluster in the URL' };
+    const csrf =
+      document.cookie
+        .split(';')
+        .map((value) => value.trim())
+        .find((value) => value.startsWith('k8s_access_csrf='))
+        ?.slice('k8s_access_csrf='.length) ?? '';
+    const response = await fetch(`${basePath}/api/v1/me/assistant/conversations`, {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf },
+      body: JSON.stringify({ cluster_id: cluster }),
+    });
+    if (!response.ok) return { cluster, id: '', error: `status ${response.status}` };
+    const body = await response.json();
+    return { cluster, id: body.conversation?.id ?? '' };
+  }, { basePath });
+  expect(created.id, `could not create a conversation: ${JSON.stringify(created)}`).toBeTruthy();
+  await page.goto(
+    `${baseURL!}/#/console?cluster=${created.cluster}&conversation=${created.id}`,
+  );
+  await expect(page.getByRole('textbox', { name: /command or question/i })).toBeVisible();
   await page.waitForLoadState('networkidle');
 }
 
 /** Runs one command and returns the card that the transcript adds for it. */
 async function runCommand(page: Page, command: string) {
-  const before = await page.locator('.cmd').count();
+  const before = await page.locator('div.cmd').count();
   await page.getByRole('textbox', { name: /command or question/i }).fill(command);
   await page.getByRole('button', { name: 'Run' }).click();
-  await expect(page.locator('.cmd')).toHaveCount(before + 1, { timeout: 60_000 });
-  return page.locator('.cmd').last();
+  await expect(page.locator('div.cmd')).toHaveCount(before + 1, { timeout: 60_000 });
+  return page.locator('div.cmd').last();
 }
 
 test('live portal: local login reaches My access', async ({ page }) => {
@@ -124,19 +159,39 @@ test('live console: results are not credential failures for an ordinary read', a
   await expect(card).toContainText('read-only');
 });
 
+test('live console: a namespace flag before the verb stays read-only', async ({ page }) => {
+  test.setTimeout(120_000);
+  await openConsole(page);
+  // kubectl accepts global flags before the verb. The console must find `get`, not `-n`;
+  // misreading it asks for approval and the command card never appears.
+  const card = await runCommand(page, 'kubectl -n default get pods');
+  await expect(card).toContainText('read-only');
+  await expect(page.getByRole('alertdialog')).toHaveCount(0);
+});
+
 test('live console: a new conversation can be created and deleted', async ({ page }) => {
   test.setTimeout(120_000);
   await openConsole(page);
+  const currentConversation = () =>
+    new URLSearchParams(new URL(page.url()).hash.split('?')[1] ?? '').get('conversation') ?? '';
+  const before = currentConversation();
   await page.getByRole('button', { name: /new conversation/i }).click();
-  await expect(page).toHaveURL(/conversation=/, { timeout: 30_000 });
+  // The old id is already in the URL, so wait for the click's navigation to land.
+  await expect.poll(currentConversation, { timeout: 30_000 }).not.toBe(before);
 
   const deleted = page.waitForRequest(
     (request) => request.method() === 'DELETE' && request.url().includes('/assistant/conversations/'),
   );
-  // The actions menu lives on the conversation row and appears on hover.
-  const row = page.locator('.console-convo-row.selected');
+  // Delete the conversation the URL names, not whichever row carries .selected: the list
+  // reloads asynchronously after New conversation, so .selected can still name the
+  // previous one. The actions button is pointer-events: none until the row is hovered
+  // and the list re-renders under the pointer, so its click is dispatched.
+  const shown = currentConversation();
+  expect(shown).not.toBe('');
+  const row = page.locator(`.console-convo-row[data-conversation-id="${shown}"]`);
+  await expect(row).toHaveClass(/selected/, { timeout: 30_000 });
   await row.hover();
-  await row.getByRole('button', { name: /conversation actions/i }).click();
+  await row.getByRole('button', { name: /conversation actions/i }).dispatchEvent('click');
   await page.getByRole('menuitem', { name: /delete conversation/i }).click();
   await expect(page.getByRole('dialog')).toBeVisible();
   await page.getByRole('dialog').getByRole('button', { name: /^delete$/i }).click();
@@ -173,51 +228,79 @@ test('live console: hiding the conversation list survives a reload', async ({ pa
 
 const harmlessMutation = 'kubectl delete pod k8s-access-live-test-does-not-exist -n default';
 
-test('live console: a mutation asks for confirmation and Deny runs nothing', async ({ page }) => {
+test('live console: a mutation asks for confirmation and Cancel runs nothing', async ({ page }) => {
   test.setTimeout(180_000);
   await openConsole(page);
+  // openConsole made this test's own conversation, so the assertions below are exact.
+  const hashQuery = new URL(page.url()).hash.split('?')[1] ?? '';
+  const conversationId = new URLSearchParams(hashQuery).get('conversation') ?? '';
+  expect(conversationId).not.toBe('');
+
+  // The client reloads twice after Cancel: once on the denial event and once when the
+  // stream closes, after the server has deleted the command's message. Counting both
+  // proves the transcript below shows the final server state.
+  let detailReloads = 0;
+  page.on('response', (response) => {
+    if (
+      response.request().method() === 'GET' &&
+      response.url().includes(`/assistant/conversations/${conversationId}`)
+    ) {
+      detailReloads += 1;
+    }
+  });
+
   await page.getByRole('textbox', { name: /command or question/i }).fill(harmlessMutation);
   await page.getByRole('button', { name: 'Run' }).click();
 
   const card = page.getByRole('alertdialog', { name: /confirm command/i });
   await expect(card).toBeVisible({ timeout: 30_000 });
   await expect(card).toContainText('k8s-access-live-test-does-not-exist');
-  await card.getByRole('button', { name: 'Deny' }).click();
+  await card.getByRole('button', { name: 'Cancel' }).click();
   await expect(card).toHaveCount(0);
-  // The transcript reloads when the denial arrives, which also proves the run was stored.
-  await expect(page.locator('.cmd').last()).toContainText('k8s-access-live-test-does-not-exist', {
-    timeout: 60_000,
-  });
+  // The canceled command goes back into the composer so the user can refine it.
+  await expect(page.getByRole('textbox', { name: /command or question/i })).toHaveValue(
+    harmlessMutation,
+  );
+  await expect.poll(() => detailReloads, { timeout: 30_000 }).toBeGreaterThanOrEqual(2);
+  // Nothing ran and nothing stays: no command card, no "you typed this" line.
+  await expect(page.locator('div.cmd')).toHaveCount(0);
+  await expect(page.locator('.console-thread').getByText(harmlessMutation)).toHaveCount(0);
+  await expect(page.getByText('Canceled before it ran.')).toHaveCount(0);
 
-  const run = await page.evaluate(async ({ basePath, needle }) => {
-    const conversations = await (
-      await fetch(`${basePath}/api/v1/me/assistant/conversations`)
-    ).json();
-    for (const conversation of conversations.conversations) {
+  const found = await page.evaluate(
+    async ({ basePath, conversation, needle }) => {
       const detail = await (
-        await fetch(`${basePath}/api/v1/me/assistant/conversations/${conversation.id}`)
+        await fetch(`${basePath}/api/v1/me/assistant/conversations/${conversation}`)
       ).json();
-      const hit = (detail.tool_runs ?? []).find((r: { Command: string }) => r.Command.includes(needle));
-      if (hit) return hit;
-    }
-    return null;
-  }, { basePath, needle: 'k8s-access-live-test-does-not-exist' });
+      const run = (detail.tool_runs ?? []).find((r: { Command: string }) =>
+        r.Command.includes(needle),
+      );
+      const messageHasCommand = (detail.messages ?? []).some(
+        (message: { Content: unknown }) =>
+          JSON.stringify(message.Content ?? '').includes(needle),
+      );
+      return { run: run ?? null, messageHasCommand };
+    },
+    { basePath, conversation: conversationId, needle: 'k8s-access-live-test-does-not-exist' },
+  );
 
-  expect(run).not.toBeNull();
-  expect(run.Status).toBe('denied');
-  expect(run.Output).toBe('');
+  expect(found.run).not.toBeNull();
+  expect(found.run.Status).toBe('denied');
+  expect(found.run.Output).toBe('');
+  // The server deleted the line it wrote for the canceled command.
+  expect(found.messageHasCommand).toBe(false);
 });
 
 test('live console: approving a harmless mutation runs it', async ({ page }) => {
   test.setTimeout(180_000);
   await openConsole(page);
-  const before = await page.locator('.cmd').count();
+  const before = await page.locator('div.cmd').count();
   await page.getByRole('textbox', { name: /command or question/i }).fill(harmlessMutation);
   await page.getByRole('button', { name: 'Run' }).click();
 
   await page.getByRole('alertdialog').getByRole('button', { name: 'Approve' }).click();
-  await expect(page.locator('.cmd')).toHaveCount(before + 1, { timeout: 60_000 });
-  const card = page.locator('.cmd').last();
+  await expect(page.locator('div.cmd')).toHaveCount(before + 1, { timeout: 60_000 });
+  const card = page.locator('div.cmd').last();
   await expect(card).toContainText('k8s-access-live-test-does-not-exist', { timeout: 60_000 });
   // The command really ran: the API answered with NotFound (no such pod) or Forbidden
   // (this user cannot delete pods there). Either way it is an API-server answer, not a
@@ -242,8 +325,8 @@ test('live console: exec and identity flags are rejected before running', async 
 
   // Rejected input never becomes a command card. Assert by text, not by count: the
   // transcript can refresh while the assertions run.
-  await expect(page.locator('.cmd', { hasText: 'exec web-0' })).toHaveCount(0);
-  await expect(page.locator('.cmd', { hasText: '--token=abc' })).toHaveCount(0);
+  await expect(page.locator('div.cmd', { hasText: 'exec web-0' })).toHaveCount(0);
+  await expect(page.locator('div.cmd', { hasText: '--token=abc' })).toHaveCount(0);
 });
 
 test('live console: Ask the AI about this analyzes one run without changing its mode', async ({ page }) => {

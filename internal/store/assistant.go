@@ -257,6 +257,15 @@ func (db *DB) AppendMessage(ctx context.Context, p NewMessage) (*AssistantMessag
 	return message, nil
 }
 
+// DeleteMessage removes one message. A canceled typed command deletes the line that
+// announced it, so a command that never ran leaves nothing in the transcript.
+func (db *DB) DeleteMessage(ctx context.Context, id uuid.UUID) error {
+	if _, err := db.Pool.Exec(ctx, `DELETE FROM assistant_messages WHERE id = $1`, id); err != nil {
+		return fmt.Errorf("delete message: %w", err)
+	}
+	return nil
+}
+
 // ListMessages returns a conversation's messages in order.
 func (db *DB) ListMessages(ctx context.Context, conversationID uuid.UUID) ([]AssistantMessage, error) {
 	rows, err := db.Pool.Query(ctx, `

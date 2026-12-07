@@ -99,6 +99,12 @@ export default function ConsolePage({
   // carries the user's own requirement with it.
   const [quotedRun, setQuotedRun] = useState<ToolRunDTO | null>(null);
   const [deciding, setDeciding] = useState(false);
+  // A command the user canceled at the confirmation card, handed back to the composer so
+  // they can refine and send it again. The nonce lets the same command be restored twice.
+  const [composerRefill, setComposerRefill] = useState<{ text: string; nonce: number } | null>(
+    null,
+  );
+  const refillCount = useRef(0);
   // Follow the newest turn unless the user has scrolled up; then offer a jump back.
   const threadRef = useRef<HTMLDivElement | null>(null);
   const stuckToBottom = useRef(true);
@@ -249,6 +255,16 @@ export default function ConsolePage({
         if (cancelled) return;
         setMessages(response.messages ?? []);
         setToolRuns(response.tool_runs ?? []);
+        // The list may predate this conversation (a fresh one opened from the URL), so
+        // the title bar and search would see no open conversation. Merge it in.
+        const opened = response.conversation;
+        if (opened?.id) {
+          setConversations((current) =>
+            current.some((item) => item.id === opened.id)
+              ? current.map((item) => (item.id === opened.id ? opened : item))
+              : [opened, ...current],
+          );
+        }
       } catch (err) {
         if (!cancelled) handleError(err);
       }
@@ -344,6 +360,10 @@ export default function ConsolePage({
       setDeciding(true);
       try {
         await sendToolRunDecision(confirmation.conversationId, confirmation.runId, approved);
+        if (!approved && confirmation.command) {
+          refillCount.current += 1;
+          setComposerRefill({ text: confirmation.command, nonce: refillCount.current });
+        }
         setConfirmation(null);
       } catch (err) {
         handleError(err);
@@ -550,6 +570,7 @@ export default function ConsolePage({
               userInputs={userInputs}
               predictionKey={predictionKey}
               quotedRun={quotedRun}
+              refill={composerRefill}
               onClearQuote={(runId) =>
                 setQuotedRun((current) => (current?.ID === runId ? null : current))
               }

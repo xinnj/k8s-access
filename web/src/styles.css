@@ -1174,6 +1174,7 @@ body {
 .cmd.cmd-done { border-left-color: #16a34a; }
 .cmd.cmd-live { border-left-color: #0891b2; }
 .cmd.cmd-confirm { border-left-color: #d97706; }
+.cmd.cmd-stopped { border-left-color: #94a3b8; }
 
 .cmd-top {
   display: flex;
@@ -1209,6 +1210,7 @@ body {
 .badge.run { background: #e0f5f8; color: #0e7490; }
 .badge.done { background: #f7f9fc; color: #64748b; }
 .badge.init { background: #eef2f7; color: #475569; }
+.badge.stopped { background: #f1f5f9; color: #475569; }
 
 .cmd-line {
   margin: 6px 10px 0;

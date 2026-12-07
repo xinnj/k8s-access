@@ -100,6 +100,45 @@ test('marks sensitive output as not sent to AI', async ({ page }) => {
   await expect(page.locator('.cmd-out.withheld')).toBeVisible();
 });
 
+test('a canceled run adds no card to the transcript', async ({ page }) => {
+  // Deny leaves the run stored with status "denied", but nothing ran: a card would read
+  // as if the command executed. The transcript still renders its messages.
+  const denied = {
+    ...toolRun,
+    ID: 'run3',
+    Command: 'kubectl frobnicate pods',
+    Classification: 'mutation',
+    Initiator: 'user',
+    Status: 'denied',
+    ExitCode: null,
+    Output: '',
+    OutputBytes: 0,
+    OutputLines: 0,
+  };
+  await signedIn(page, {
+    '/api/v1/me/assistant/conversations/conv1': { ...detail, tool_runs: [denied] },
+  });
+  await page.goto('/#/console?cluster=c1&conversation=conv1');
+  await expect(page.getByText('Here they are.')).toBeVisible();
+  await expect(page.locator('div.cmd')).toHaveCount(0);
+  await expect(page.getByText('Canceled before it ran.')).toHaveCount(0);
+});
+
+test('a conversation opened by URL is named even when the list is stale', async ({ page }) => {
+  // The conversation list was fetched before this conversation existed (a fresh one
+  // opened from the URL). The title bar must still name it and search must work.
+  await signedIn(page, {
+    '/api/v1/me/assistant/conversations': { conversations: [] },
+  });
+  await page.goto('/#/console?cluster=c1');
+  await expect(page.getByRole('textbox', { name: /command or question/i })).toBeVisible();
+  await page.evaluate(() => {
+    location.hash = '#/console?cluster=c1&conversation=conv1';
+  });
+  await expect(page.locator('.console-tb-title')).toHaveText('existing chat');
+  await expect(page.getByRole('button', { name: 'Search this conversation' })).toBeEnabled();
+});
+
 test('a tool-only assistant turn leaves no empty bubble', async ({ page }) => {
   // A model turn that only calls a tool has no text. It must not render an "Assistant"
   // bubble with nothing in it — the command card already represents that turn.
@@ -162,7 +201,7 @@ test('command cards stay beside the turn that produced them', async ({ page }) =
   });
   await page.goto('/#/console?cluster=c1&conversation=conv1');
   // Wait for both turns and both cards; the fetches are async.
-  await expect(page.locator('.cmd')).toHaveCount(2);
+  await expect(page.locator('div.cmd')).toHaveCount(2);
   await expect(page.getByText('The pod list is displayed above.')).toBeVisible();
 
   const order = await page.locator('.console-thread > *').evaluateAll((elements) =>

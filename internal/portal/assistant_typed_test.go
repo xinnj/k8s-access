@@ -227,6 +227,16 @@ func TestTypedMutationDeniedDoesNotStart(t *testing.T) {
 	if len(runs) != 1 || runs[0].Status != "denied" {
 		t.Fatalf("runs = %+v, want one denied row", runs)
 	}
+	// The canceled command never ran, so its transcript line goes too: the user is
+	// refining the command in the composer, and a leftover "you typed this" message
+	// would read as if it had been sent.
+	messages, err := ts.db.ListMessages(context.Background(), list[0].ID)
+	if err != nil {
+		t.Fatalf("ListMessages: %v", err)
+	}
+	if len(messages) != 0 {
+		t.Fatalf("messages after denial = %d, want 0", len(messages))
+	}
 }
 
 func TestTypedCommandHonorsConversationID(t *testing.T) {

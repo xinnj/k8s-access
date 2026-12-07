@@ -231,10 +231,11 @@ func (s *Server) runTypedCommand(ctx context.Context, conversation *store.Conver
 	}
 
 	// Record the typed command so the transcript shows it.
-	if _, err := s.db.AppendMessage(ctx, store.NewMessage{
+	message, err := s.db.AppendMessage(ctx, store.NewMessage{
 		ConversationID: conversation.ID, Role: "user",
 		Content: mustJSON([]map[string]string{{"type": "text", "text": content}}),
-	}); err != nil {
+	})
+	if err != nil {
 		emit(assistant.Event{Type: "error", Reason: "could not save the command"})
 		return
 	}
@@ -257,6 +258,11 @@ func (s *Server) runTypedCommand(ctx context.Context, conversation *store.Conver
 		}
 		if !approved {
 			emit(assistant.Event{Type: "command_denied", ToolRunID: toolRunID, Command: content})
+			// The command never ran, so its transcript line goes too: the user is
+			// refining it in the composer, not replaying a sent message.
+			if err := s.db.DeleteMessage(context.WithoutCancel(ctx), message.ID); err != nil {
+				s.logger.Warn("delete canceled command message failed", "error", err)
+			}
 			return
 		}
 	} else {

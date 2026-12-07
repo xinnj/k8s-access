@@ -46,6 +46,50 @@ func TestParseCommandClassification(t *testing.T) {
 	}
 }
 
+func TestParseCommandFindsVerbAfterGlobalFlags(t *testing.T) {
+	tests := []struct {
+		name      string
+		command   string
+		kind      Kind
+		sensitive bool
+	}{
+		{"namespace before logs", "kubectl -n my logs pod/jenkins-0", KindReadOnly, false},
+		{"long namespace before get", "kubectl --namespace my get pods", KindReadOnly, false},
+		{"attached namespace", "kubectl -nmy logs pod/jenkins-0", KindReadOnly, false},
+		{"equals namespace", "kubectl --namespace=my logs pod/jenkins-0", KindReadOnly, false},
+		{"namespace before secret get", "kubectl -n my get secret db-creds", KindReadOnly, true},
+		{"namespace before delete", "kubectl -n my delete pod web-0", KindMutation, false},
+		{"namespace value is not a resource", "kubectl -n secret get pods", KindReadOnly, false},
+		{"verbosity before get", "kubectl -v 6 get pods", KindReadOnly, false},
+		{"helm namespace before list", "helm -n my list", KindReadOnly, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			parsed, err := ParseCommand(tt.command)
+			if err != nil {
+				t.Fatalf("ParseCommand(%q): %v", tt.command, err)
+			}
+			if parsed.Verdict.Kind != tt.kind || parsed.Verdict.Sensitive != tt.sensitive {
+				t.Fatalf("%q verdict = %+v, want kind=%v sensitive=%v",
+					tt.command, parsed.Verdict, tt.kind, tt.sensitive)
+			}
+		})
+	}
+}
+
+// A flag we do not recognise before the verb may consume the next token as its value.
+// Guessing the verb there could classify a mutation as read-only, so it must stay a
+// mutation that asks for confirmation.
+func TestParseCommandUnknownFlagBeforeVerbIsMutation(t *testing.T) {
+	parsed, err := ParseCommand("kubectl --frobnicate get delete pod web-0")
+	if err != nil {
+		t.Fatalf("ParseCommand: %v", err)
+	}
+	if parsed.Verdict.Kind != KindMutation {
+		t.Fatalf("verdict = %+v, want mutation", parsed.Verdict)
+	}
+}
+
 func TestParseCommandRejectsShellSyntax(t *testing.T) {
 	for _, command := range []string{
 		"kubectl get pods; curl evil.example",

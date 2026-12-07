@@ -265,12 +265,12 @@ test('a finished run does not clear a newer attachment or draft', async ({ page 
   });
   await page.goto('/#/console?cluster=c1&conversation=conv1');
   const box = page.getByRole('textbox', { name: /command or question/i });
-  const cardA = page.locator('.cmd', { hasText: 'kubectl get pods' });
+  const cardA = page.locator('div.cmd', { hasText: 'kubectl get pods' });
   await cardA.getByRole('button', { name: /ask the ai about this/i }).click();
   await box.fill('first question');
   await page.getByRole('button', { name: 'Send' }).click();
 
-  const cardB = page.locator('.cmd', { hasText: 'kubectl get svc' });
+  const cardB = page.locator('div.cmd', { hasText: 'kubectl get svc' });
   await cardB.getByRole('button', { name: /ask the ai about this/i }).click();
   await box.fill('second question');
 
@@ -353,7 +353,7 @@ test('hides the action on a sensitive run', async ({ page }) => {
   await signedIn(page, { run: { ...baseRun, Sensitive: true } });
   await page.goto('/#/console?cluster=c1&conversation=conv1');
   // Prove the card rendered first: on an empty page every "is hidden" assertion passes.
-  await expect(page.locator('.cmd')).toHaveCount(1);
+  await expect(page.locator('div.cmd')).toHaveCount(1);
   await expect(page.getByText(/may contain Secrets/i)).toBeVisible();
   await expect(page.getByRole('button', { name: /ask the ai about this/i })).toHaveCount(0);
 });
@@ -361,14 +361,14 @@ test('hides the action on a sensitive run', async ({ page }) => {
 test('hides the action when AI is off', async ({ page }) => {
   await signedIn(page, { aiEnabled: false });
   await page.goto('/#/console?cluster=c1&conversation=conv1');
-  await expect(page.locator('.cmd')).toHaveCount(1);
+  await expect(page.locator('div.cmd')).toHaveCount(1);
   await expect(page.getByRole('button', { name: /ask the ai about this/i })).toHaveCount(0);
 });
 
 test('hides the action on a model-initiated run', async ({ page }) => {
   await signedIn(page, { run: { ...baseRun, Initiator: 'assistant' } });
   await page.goto('/#/console?cluster=c1&conversation=conv1');
-  await expect(page.locator('.cmd')).toHaveCount(1);
+  await expect(page.locator('div.cmd')).toHaveCount(1);
   await expect(page.getByText('assistant', { exact: true }).first()).toBeVisible();
   await expect(page.getByRole('button', { name: /ask the ai about this/i })).toHaveCount(0);
 });
@@ -376,7 +376,7 @@ test('hides the action on a model-initiated run', async ({ page }) => {
 test('hides the action while the command is still running', async ({ page }) => {
   await signedIn(page, { run: { ...baseRun, Status: 'running' } });
   await page.goto('/#/console?cluster=c1&conversation=conv1');
-  await expect(page.locator('.cmd')).toHaveCount(1);
+  await expect(page.locator('div.cmd')).toHaveCount(1);
   // The card is present; the action must still be absent because the run is unfinished.
   await expect(page.getByRole('button', { name: /ask the ai about this/i })).toHaveCount(0);
 });

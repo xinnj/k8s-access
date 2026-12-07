@@ -73,12 +73,17 @@ export default function CommandCard({
     run.Initiator === 'user' &&
     run.Sensitive === false &&
     run.Status === 'finished';
+  // An interrupted run was stopped before it finished; drawn as "live" the card looks
+  // like the command is still running.
+  const stopped = run.Status === 'interrupted';
   const badgeClass =
     run.Status === 'finished'
       ? 'done'
       : run.Status === 'awaiting_confirmation'
         ? 'confirm'
-        : 'live';
+        : stopped
+          ? 'stopped'
+          : 'live';
   const initiatedBy = run.Initiator === 'user' ? 'you' : 'assistant';
 
   return (
@@ -91,6 +96,8 @@ export default function CommandCard({
         <span className="badge init">{initiatedBy}</span>
         {running ? (
           <span className="badge run">running</span>
+        ) : stopped ? (
+          <span className="badge stopped">stopped</span>
         ) : run.ExitCode !== undefined && run.ExitCode !== null ? (
           <span className="badge done">
             {run.ExitCode === 0 ? 'exit 0' : `exit ${run.ExitCode}`}
@@ -118,6 +125,8 @@ export default function CommandCard({
                 firstOccurrence={commandHits}
                 active={activeInOutput}
               />
+            ) : stopped ? (
+              'Stopped before it produced output.'
             ) : (
               'No output yet.'
             )}

@@ -51,9 +51,11 @@ export function transcriptItems(
   toolRuns: ToolRunDTO[],
 ): ThreadItem[] {
   const sortedMessages = [...messages].sort((left, right) => left.Seq - right.Seq);
-  const sortedRuns = [...toolRuns].sort(
-    (left, right) => createdAt(left.CreatedAt) - createdAt(right.CreatedAt),
-  );
+  // A denied run was canceled at the confirmation card and never executed. The row stays
+  // in the database for history, but a card here would read as if the command ran.
+  const sortedRuns = toolRuns
+    .filter((run) => run.Status !== 'denied')
+    .sort((left, right) => createdAt(left.CreatedAt) - createdAt(right.CreatedAt));
   const items: ThreadItem[] = [];
   let runIndex = 0;
   for (const message of sortedMessages) {

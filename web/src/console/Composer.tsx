@@ -16,6 +16,11 @@ interface ComposerProps {
   /** The command whose output is attached; Send carries the user's question with it. */
   quotedRun?: ToolRunDTO | null;
   onClearQuote?: (runId: string) => void;
+  /**
+   * Text to put back into the box, e.g. a command the user canceled at the confirmation
+   * card. The nonce makes the same text apply again on a later cancel.
+   */
+  refill?: { text: string; nonce: number } | null;
   onEvent: (event: ConsoleEvent) => void;
   /**
    * Called after the stream closes. The server returns from the handler only once the run
@@ -38,6 +43,7 @@ export default function Composer({
   predictionKey = '',
   quotedRun = null,
   onClearQuote,
+  refill = null,
   onEvent,
   onFinished,
 }: ComposerProps) {
@@ -62,6 +68,19 @@ export default function Composer({
   useEffect(() => {
     if (quotedRun) inputRef.current?.focus();
   }, [quotedRun?.ID]);
+
+  // The nonce of the last refill this box applied. A send that started before the refill
+  // must not clear it when its stream later ends (a canceled command ends right after the
+  // click), so the send compares this value at cleanup time.
+  const refillNonce = useRef(0);
+  useEffect(() => {
+    if (!refill || refill.nonce === refillNonce.current) return;
+    refillNonce.current = refill.nonce;
+    setText(refill.text);
+    setPrediction('');
+    setHistoryIndex(-1);
+    inputRef.current?.focus();
+  }, [refill]);
 
   useEffect(() => {
     setPrediction('');
@@ -144,6 +163,7 @@ export default function Composer({
   };
 
   const post = async (path: string, body: unknown, sentText: string, runId?: string) => {
+    const refillsAtStart = refillNonce.current;
     setBusy(true);
     const controller = new AbortController();
     let finished = false;
@@ -161,8 +181,9 @@ export default function Composer({
         setNotice('Connection lost before the command finished. Check the transcript.');
       } else {
         // Clear only what this send put there. A newer attachment or draft typed while
-        // the run was in flight must survive; analysis can take minutes.
-        if (textRef.current === sentText) {
+        // the run was in flight must survive; analysis can take minutes. A refill that
+        // arrived since this send (a canceled confirmation) must survive too.
+        if (textRef.current === sentText && refillNonce.current === refillsAtStart) {
           setText('');
           setPrediction('');
           setHistoryIndex(-1);

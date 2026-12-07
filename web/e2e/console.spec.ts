@@ -597,7 +597,7 @@ test('shows the finished command in the transcript', async ({ page }) => {
   await page.goto('/#/console?cluster=c1');
   await page.getByRole('textbox', { name: /command or question/i }).fill('kubectl get pods');
   await page.getByRole('button', { name: 'Run' }).click();
-  await expect(page.locator('.cmd')).toHaveCount(1);
+  await expect(page.locator('div.cmd')).toHaveCount(1);
   await expect(page.getByText('NAME READY')).toBeVisible();
   expect(detailCalls).toBeGreaterThan(1);
 });
@@ -633,5 +633,5 @@ test('opens the conversation a first command created', async ({ page }) => {
   await page.getByRole('textbox', { name: /command or question/i }).fill('kubectl get pods');
   await page.getByRole('button', { name: 'Run' }).click();
   await expect(page).toHaveURL(/conversation=conv1/);
-  await expect(page.locator('.cmd')).toHaveCount(1);
+  await expect(page.locator('div.cmd')).toHaveCount(1);
 });

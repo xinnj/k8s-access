@@ -94,7 +94,7 @@ test('a mutation shows a confirmation card with the exact command', async ({ pag
   await expect(card).toBeVisible();
   await expect(card).toContainText('kubectl delete pod web-0');
   await expect(card.getByRole('button', { name: 'Approve' })).toBeVisible();
-  await expect(card.getByRole('button', { name: 'Deny' })).toBeVisible();
+  await expect(card.getByRole('button', { name: 'Cancel' })).toBeVisible();
 });
 
 test('approve posts the decision for the run', async ({ page }) => {
@@ -109,7 +109,7 @@ test('approve posts the decision for the run', async ({ page }) => {
   expect(body.decision).toBe('approve');
 });
 
-test('deny posts the decision and clears the card', async ({ page }) => {
+test('cancel posts the decision and returns the command to the composer', async ({ page }) => {
   await signedIn(page);
   const decision = page.waitForRequest(
     (request) =>
@@ -119,10 +119,14 @@ test('deny posts the decision and clears the card', async ({ page }) => {
     route.fulfill({ status: 204, body: '' }),
   );
   await startMutation(page);
-  await page.getByRole('alertdialog').getByRole('button', { name: 'Deny' }).click();
+  const box = page.getByRole('textbox', { name: /command or question/i });
+  // A finished run clears the composer; the cancel must put the command back for editing.
+  await box.fill('');
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Cancel' }).click();
   const request = await decision;
   expect(JSON.parse(request.postData() || '{}').decision).toBe('deny');
   await expect(page.getByRole('alertdialog')).toHaveCount(0);
+  await expect(box).toHaveValue('kubectl delete pod web-0');
 });
 
 test('a decision uses the conversation the event names', async ({ page }) => {
@@ -141,6 +145,6 @@ test('a decision uses the conversation the event names', async ({ page }) => {
   await page.goto('/#/console?cluster=c1');
   await page.getByRole('textbox', { name: /command or question/i }).fill('kubectl delete pod web-0');
   await page.getByRole('button', { name: 'Run' }).click();
-  await page.getByRole('alertdialog').getByRole('button', { name: 'Deny' }).click();
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Cancel' }).click();
   expect((await decision).url()).toContain('/conversations/conv9/tool-runs/run1/decision');
 });

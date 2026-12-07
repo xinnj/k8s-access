@@ -56,6 +56,7 @@ export default function ConversationList({
           return (
             <div
               key={conversation.id}
+              data-conversation-id={conversation.id}
               className={`console-convo-row${
                 conversation.id === activeId ? ' selected' : ''
               }`}

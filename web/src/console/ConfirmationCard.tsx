@@ -9,7 +9,8 @@ interface ConfirmationCardProps {
 
 /**
  * A mutation waiting for the user's click (D1, D2, D14). Nothing runs until one of these
- * buttons is pressed, so the exact command is shown, not a summary of it.
+ * buttons is pressed, so the exact command is shown, not a summary of it. Cancel denies the
+ * run and puts the command back into the composer so the user can refine it.
  */
 export default function ConfirmationCard({
   command,
@@ -27,7 +28,7 @@ export default function ConfirmationCard({
           Approve
         </Button>
         <Button loading={busy} onClick={() => onDecision(false)}>
-          Deny
+          Cancel
         </Button>
       </div>
     </div>

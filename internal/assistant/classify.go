@@ -101,23 +101,87 @@ func ParseCommand(command string) (*ParsedCommand, error) {
 		return nil, fmt.Errorf("%w: missing verb", ErrRejectedCommand)
 	}
 
-	verb := args[0]
+	verbIndex, certain := locateVerb(args)
+	if verbIndex < 0 {
+		return nil, fmt.Errorf("%w: missing verb", ErrRejectedCommand)
+	}
+	verb := args[verbIndex]
 	if rejectedCommands[verb] {
 		return nil, fmt.Errorf("%w: %q", ErrRejectedCommand, verb)
 	}
 
 	var verdict Verdict
-	switch tool {
-	case "kubectl":
-		verdict = kubectlVerdict(verb, args[1:])
-	case "helm":
-		var err error
-		verdict, err = helmVerdict(verb, args[1:])
-		if err != nil {
-			return nil, err
+	if !certain {
+		// An unrecognised option before the verb may consume the next token as its value,
+		// so that token is not certainly the verb. Guessing wrong could classify a
+		// mutation as read-only; ask instead.
+		verdict = Verdict{Kind: KindMutation, Reason: "unrecognised option before the command"}
+	} else {
+		switch tool {
+		case "kubectl":
+			verdict = kubectlVerdict(verb, args[verbIndex+1:])
+		case "helm":
+			var err error
+			verdict, err = helmVerdict(verb, args[verbIndex+1:])
+			if err != nil {
+				return nil, err
+			}
 		}
 	}
 	return &ParsedCommand{Tool: tool, Args: args, Verdict: verdict, Follow: detectFollow(args)}, nil
+}
+
+// globalFlags are the flags kubectl and helm accept before the verb, mapped to whether
+// the flag takes a separate value that must be skipped when searching for the verb.
+// The list is deliberately narrow: a flag is only skipped when it cannot change the
+// identity or the server, because skipping one of those could turn an approval-worthy
+// command into a direct read. Identity flags are rejected earlier as forbidden anyway.
+var globalFlags = map[string]bool{
+	"-n": true, "--namespace": true,
+	"-v": true, "--v": true, "--vmodule": true,
+	"--cache-dir": true, "--request-timeout": true, "--tls-server-name": true,
+	"--alsologtostderr": false, "--logtostderr": false, "--one-output": false,
+	"--disable-compression": false, "--match-server-version": false,
+	"--skip-headers": false, "--skip-log-headers": false, "--warnings-as-errors": false,
+	"--help": false, "-h": false,
+	"--debug": false, "--burst-limit": true, "--qps": true,
+	"--registry-config": true, "--repository-cache": true, "--repository-config": true,
+}
+
+// locateVerb returns the index of the verb, skipping global flags that may appear before
+// it: kubectl and helm both accept `kubectl -n my logs ...`. ok is false when an
+// unrecognised flag comes first, because it may consume the next token as its value.
+func locateVerb(args []string) (index int, ok bool) {
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		if arg == "--" {
+			if i+1 < len(args) {
+				return i + 1, true
+			}
+			return -1, true
+		}
+		if arg == "-" || !strings.HasPrefix(arg, "-") {
+			return i, true
+		}
+		name := arg
+		if equals := strings.Index(name, "="); equals >= 0 {
+			name = name[:equals]
+		}
+		takesValue, known := globalFlags[name]
+		if !known {
+			// pflag also accepts a short flag with its value attached: -nmy, -v6.
+			if len(name) > 2 && name[1] != '-' {
+				if attached, found := globalFlags[name[:2]]; found && attached {
+					continue
+				}
+			}
+			return i, false
+		}
+		if takesValue && name == arg {
+			i++
+		}
+	}
+	return -1, true
 }
 
 // detectFollow recognizes -f/--follow (logs) and -w/--watch/--watch-only (get) in the
