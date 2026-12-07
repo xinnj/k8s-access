@@ -12,12 +12,103 @@ test('parses a fenced code block with its language', () => {
 
 test('parses a bullet list', () => {
   const blocks = parseMarkdown('- Limit is 256Mi\n- Heap hits 91%\n');
-  assert.deepEqual(blocks, [{ kind: 'ul', items: ['Limit is 256Mi', 'Heap hits 91%'] }]);
+  assert.deepEqual(blocks, [
+    { kind: 'ul', items: [{ text: 'Limit is 256Mi' }, { text: 'Heap hits 91%' }] },
+  ]);
 });
 
 test('parses a numbered list', () => {
   const blocks = parseMarkdown('1. check events\n2. read logs\n');
-  assert.deepEqual(blocks, [{ kind: 'ol', items: ['check events', 'read logs'] }]);
+  assert.deepEqual(blocks, [
+    { kind: 'ol', items: [{ text: 'check events' }, { text: 'read logs' }] },
+  ]);
+});
+
+test('parses nested bullet lists', () => {
+  const blocks = parseMarkdown('- a\n  - b\n    - c\n- d\n');
+  assert.deepEqual(blocks, [
+    {
+      kind: 'ul',
+      items: [
+        {
+          text: 'a',
+          children: [
+            {
+              kind: 'ul',
+              items: [
+                { text: 'b', children: [{ kind: 'ul', items: [{ text: 'c' }] }] },
+              ],
+            },
+          ],
+        },
+        { text: 'd' },
+      ],
+    },
+  ]);
+});
+
+test('a numbered list may contain a bulleted child list', () => {
+  const blocks = parseMarkdown('1. one\n   - sub\n2. two\n');
+  assert.deepEqual(blocks, [
+    {
+      kind: 'ol',
+      items: [
+        { text: 'one', children: [{ kind: 'ul', items: [{ text: 'sub' }] }] },
+        { text: 'two' },
+      ],
+    },
+  ]);
+});
+
+test('indented lines continue the item above them', () => {
+  const blocks = parseMarkdown('- first item\n  continues here\n  and here\n- second\n');
+  assert.deepEqual(blocks, [
+    { kind: 'ul', items: [{ text: 'first item continues here and here' }, { text: 'second' }] },
+  ]);
+});
+
+test('an unindented line ends the list', () => {
+  const blocks = parseMarkdown('- a\nAfter the list\n');
+  assert.deepEqual(blocks, [
+    { kind: 'ul', items: [{ text: 'a' }] },
+    { kind: 'para', text: 'After the list' },
+  ]);
+});
+
+test('an ordered list keeps the number it starts at', () => {
+  const blocks = parseMarkdown('14. logging\n15. monitoring\n');
+  assert.deepEqual(blocks, [
+    { kind: 'ol', start: 14, items: [{ text: 'logging' }, { text: 'monitoring' }] },
+  ]);
+});
+
+test('a nested ordered list keeps its start number too', () => {
+  const blocks = parseMarkdown('- groups\n  5. system\n  6. workloads\n');
+  assert.deepEqual(blocks, [
+    {
+      kind: 'ul',
+      items: [
+        {
+          text: 'groups',
+          children: [
+            {
+              kind: 'ol',
+              start: 5,
+              items: [{ text: 'system' }, { text: 'workloads' }],
+            },
+          ],
+        },
+      ],
+    },
+  ]);
+});
+
+test('changing the marker at one level starts a new list', () => {
+  const blocks = parseMarkdown('- a\n1. b\n');
+  assert.deepEqual(blocks, [
+    { kind: 'ul', items: [{ text: 'a' }] },
+    { kind: 'ol', items: [{ text: 'b' }] },
+  ]);
 });
 
 test('parses a heading', () => {
@@ -61,6 +152,43 @@ test('a link is left as literal text', () => {
 test('an unmatched marker is literal text', () => {
   const parts = parseInline('a ** b');
   assert.deepEqual(parts, [{ kind: 'text', text: 'a ** b' }]);
+});
+
+test('parses a table with a header, alignment and rows', () => {
+  const blocks = parseMarkdown(
+    '| # | 命名空间 | 说明 |\n|---|:---|---:|\n| 1 | default | 默认 |\n| 2 | my | 业务 |\n',
+  );
+  assert.deepEqual(blocks, [
+    {
+      kind: 'table',
+      header: ['#', '命名空间', '说明'],
+      align: [null, 'left', 'right'],
+      rows: [
+        ['1', 'default', '默认'],
+        ['2', 'my', '业务'],
+      ],
+    },
+  ]);
+});
+
+test('a table ends at a blank line', () => {
+  const blocks = parseMarkdown('| a | b |\n| --- | --- |\n| 1 | 2 |\n\nAfter.\n');
+  assert.deepEqual(blocks, [
+    { kind: 'table', header: ['a', 'b'], align: [null, null], rows: [['1', '2']] },
+    { kind: 'para', text: 'After.' },
+  ]);
+});
+
+test('table rows are padded or trimmed to the header width', () => {
+  const blocks = parseMarkdown('| a | b |\n| --- | --- |\n| 1 |\n| 2 | 3 | 4 |\n');
+  assert.deepEqual(blocks, [
+    { kind: 'table', header: ['a', 'b'], align: [null, null], rows: [['1', ''], ['2', '3']] },
+  ]);
+});
+
+test('a pipe line without a delimiter row stays a paragraph', () => {
+  const blocks = parseMarkdown('| not a table |\nplain\n');
+  assert.deepEqual(blocks, [{ kind: 'para', text: '| not a table |\nplain' }]);
 });
 
 test('two paragraphs are separate blocks', () => {

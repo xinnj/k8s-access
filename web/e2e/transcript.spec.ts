@@ -213,6 +213,95 @@ test('groups assistant turns under one icon and never labels the user', async ({
   await expect(page.locator('.console-who', { hasText: 'Assistant' })).toHaveCount(3);
 });
 
+test('renders a markdown table from the assistant as a real table', async ({ page }) => {
+  // The reported bug: a pipe table arrived as literal text, so the header separator row
+  // showed as "|---|" and the columns were unreadable.
+  const reply = [
+    '| # | Namespace | Note |',
+    '|---|:---|---:|',
+    '| 1 | default | main |',
+    '| 2 | my | app |',
+  ].join('\n');
+  await signedIn(page, {
+    '/api/v1/me/assistant/conversations/conv1': {
+      conversation,
+      messages: [
+        {
+          ID: 'm1', Role: 'user', Seq: 1, CreatedAt: '2026-12-04T10:00:00Z',
+          Content: [{ type: 'text', text: 'list namespaces' }],
+        },
+        {
+          ID: 'm2', Role: 'assistant', Seq: 2, CreatedAt: '2026-12-04T10:00:01Z',
+          Content: [{ type: 'text', Text: reply }],
+        },
+      ],
+      tool_runs: [],
+    },
+  });
+  await page.goto('/#/console?cluster=c1&conversation=conv1');
+  const table = page.locator('.md-table');
+  await expect(table).toBeVisible();
+  await expect(table.locator('th')).toHaveText(['#', 'Namespace', 'Note']);
+  await expect(table.locator('tbody tr')).toHaveCount(2);
+  await expect(table.locator('tbody tr').first().locator('td')).toHaveText([
+    '1', 'default', 'main',
+  ]);
+  // The separator row must not leak through as literal text.
+  await expect(page.getByText('|---|')).toHaveCount(0);
+});
+
+test('renders nested lists and joins continuation lines', async ({ page }) => {
+  const reply = [
+    'Namespaces:',
+    '- system',
+    '  - kube-system',
+    '  - kube-public',
+    '- workloads',
+    '  runs here',
+  ].join('\n');
+  await signedIn(page, {
+    '/api/v1/me/assistant/conversations/conv1': {
+      conversation,
+      messages: [
+        {
+          ID: 'm1', Role: 'assistant', Seq: 1, CreatedAt: '2026-12-04T10:00:00Z',
+          Content: [{ type: 'text', Text: reply }],
+        },
+      ],
+      tool_runs: [],
+    },
+  });
+  await page.goto('/#/console?cluster=c1&conversation=conv1');
+  // One outer list with one nested list inside its first item.
+  await expect(page.locator('.md-list > li > .md-list')).toHaveCount(1);
+  await expect(page.locator('.md-list > li > .md-list > li')).toHaveCount(2);
+  await expect(page.getByText('kube-system')).toBeVisible();
+  // The indented line continues the item above it instead of becoming a paragraph.
+  const outerItems = page.locator('.md-list').first().locator(':scope > li');
+  await expect(outerItems).toHaveCount(2);
+  await expect(outerItems.nth(1)).toContainText('workloads runs here');
+});
+
+test('an ordered list keeps the number it starts at', async ({ page }) => {
+  await signedIn(page, {
+    '/api/v1/me/assistant/conversations/conv1': {
+      conversation,
+      messages: [
+        {
+          ID: 'm1', Role: 'assistant', Seq: 1, CreatedAt: '2026-12-04T10:00:00Z',
+          Content: [{ type: 'text', Text: '14. logging\n15. monitoring' }],
+        },
+      ],
+      tool_runs: [],
+    },
+  });
+  await page.goto('/#/console?cluster=c1&conversation=conv1');
+  const list = page.locator('ol.md-list');
+  await expect(list).toHaveAttribute('start', '14');
+  await expect(list.locator(':scope > li')).toHaveCount(2);
+  await expect(list.locator(':scope > li').first()).toHaveText('logging');
+});
+
 test('shows a typed command as initiated by you', async ({ page }) => {
   await signedIn(page, {
     '/api/v1/me/assistant/conversations/conv1': {

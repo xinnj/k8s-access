@@ -114,6 +114,34 @@ test('counts matches in prose and inside command output', async ({ page }) => {
   await expect(page.getByText('2 / 2')).toBeVisible();
 });
 
+test('counts hits inside a markdown table in reading order', async ({ page }) => {
+  await signedIn(page, {
+    '/api/v1/me/assistant/conversations/conv1': {
+      conversation,
+      messages: [
+        {
+          ID: 'm1',
+          Role: 'assistant',
+          Seq: 1,
+          CreatedAt: '2026-12-04T10:00:00Z',
+          Content: [
+            { type: 'text', Text: '| ns | note |\n|---|---|\n| default | default namespace |' },
+          ],
+        },
+      ],
+      tool_runs: [],
+    },
+  });
+  await page.goto('/#/console?cluster=c1&conversation=conv1');
+  await expect(page.locator('.md-table')).toBeVisible();
+  await page.getByRole('button', { name: /search this conversation/i }).click();
+  await page.getByRole('textbox', { name: /search this conversation/i }).fill('default');
+  await expect(page.getByText('1 / 2')).toBeVisible();
+  await expect(page.locator('mark.search-hit')).toHaveCount(2);
+  await page.getByRole('button', { name: /next match/i }).click();
+  await expect(page.getByText('2 / 2')).toBeVisible();
+});
+
 test('counts every occurrence, not every matching card', async ({ page }) => {
   // The reported bug: the total counted matching cards, so one long output with five
   // hits reported "1 / 1" instead of five results.

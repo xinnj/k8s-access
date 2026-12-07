@@ -1,6 +1,13 @@
 import { useMemo, type ReactNode } from 'react';
 import { Button, message } from 'antd';
-import { parseInline, parseMarkdown, type MdBlock, type MdInline } from './markdown';
+import {
+  parseInline,
+  parseMarkdown,
+  type MdAlign,
+  type MdBlock,
+  type MdInline,
+  type MdList,
+} from './markdown';
 import { countOccurrences } from './highlight';
 import MarkedText from './MarkedText';
 
@@ -68,20 +75,34 @@ function Block({ block, cursor }: { block: MdBlock; cursor: MarkCursor }) {
     case 'heading':
       return <h4 className="md-heading">{cursor.render(block.text ?? '')}</h4>;
     case 'ul':
-      return (
-        <ul className="md-list">
-          {block.items?.map((item, index) => (
-            <li key={index}>{inline(item, cursor)}</li>
-          ))}
-        </ul>
-      );
     case 'ol':
+      return <ListBlock list={block} cursor={cursor} />;
+    case 'table':
       return (
-        <ol className="md-list">
-          {block.items?.map((item, index) => (
-            <li key={index}>{inline(item, cursor)}</li>
-          ))}
-        </ol>
+        <div className="md-table-wrap">
+          <table className="md-table">
+            <thead>
+              <tr>
+                {block.header.map((cell, index) => (
+                  <th key={index} style={alignStyle(block.align[index])}>
+                    {inline(cell, cursor)}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {block.rows.map((row, rowIndex) => (
+                <tr key={rowIndex}>
+                  {row.map((cell, cellIndex) => (
+                    <td key={cellIndex} style={alignStyle(block.align[cellIndex])}>
+                      {inline(cell, cursor)}
+                    </td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       );
     case 'code':
       return (
@@ -109,6 +130,30 @@ function Block({ block, cursor }: { block: MdBlock; cursor: MarkCursor }) {
     default:
       return <p className="md-para">{inline(block.text ?? '', cursor)}</p>;
   }
+}
+
+/** A list and its nested children. Cells are visited parent-first, then children. */
+function ListBlock({ list, cursor }: { list: MdList; cursor: MarkCursor }) {
+  const items = list.items.map((item, index) => (
+    <li key={index}>
+      {inline(item.text, cursor)}
+      {item.children?.map((child, childIndex) => (
+        <ListBlock key={childIndex} list={child} cursor={cursor} />
+      ))}
+    </li>
+  ));
+  if (list.kind === 'ol') {
+    return (
+      <ol className="md-list" start={list.start}>
+        {items}
+      </ol>
+    );
+  }
+  return <ul className="md-list">{items}</ul>;
+}
+
+function alignStyle(align: MdAlign): { textAlign: 'left' | 'center' | 'right' } | undefined {
+  return align ? { textAlign: align } : undefined;
 }
 
 function inline(text: string, cursor: MarkCursor) {
