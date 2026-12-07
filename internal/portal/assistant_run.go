@@ -158,6 +158,16 @@ func (s *Server) startChatRun(w http.ResponseWriter, r *http.Request,
 		emit(assistant.Event{Type: "error", Reason: "could not save the message"})
 		return
 	}
+	// A plain chat turn names a conversation the user left untitled. Analyze turns carry
+	// their question in displayText and arrive only after a command named the conversation.
+	if displayText == "" {
+		if title := conversationTitle(content); title != "" {
+			if err := s.db.SetConversationTitleIfEmpty(context.WithoutCancel(ctx),
+				conversation.ID, user.ID, title); err != nil {
+				s.logger.Warn("set conversation title failed", "error", err)
+			}
+		}
+	}
 	messages = append(messages, provider.Message{
 		Role: "user", Content: []provider.Block{{Type: "text", Text: content}},
 	})

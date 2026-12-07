@@ -272,6 +272,14 @@ export default function ConsolePage({
         const response = await fetchConversation(activeConversation);
         setMessages(response.messages ?? []);
         setToolRuns(response.tool_runs ?? []);
+        // The server may have named an untitled conversation from this turn. The list
+        // row and the title bar read this state, so both update without a reload.
+        if (response.conversation?.id) {
+          const updated = response.conversation;
+          setConversations((current) =>
+            current.map((item) => (item.id === updated.id ? updated : item)),
+          );
+        }
         return;
       }
       if (!activeId) return;

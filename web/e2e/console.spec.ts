@@ -49,6 +49,60 @@ async function signedIn(page: Page, fixtures: Fixtures = {}) {
   }
 }
 
+test('the console uses the full workspace width on a wide screen', async ({ page }) => {
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  await signedIn(page, {
+    '/api/v1/me/assistant/conversations': {
+      conversations: [
+        {
+          id: 'conv1',
+          cluster_id: 'c1',
+          cluster_name: 'prod',
+          title: 'layout',
+          status: 'active',
+          last_activity_at: '2026-12-04T10:00:00Z',
+        },
+      ],
+    },
+  });
+  await page.goto('/#/console?cluster=c1&conversation=conv1');
+  // The old shell capped every page at 1440px; at 1920 the console must use the rest.
+  const width = await page
+    .locator('.app-content-console')
+    .evaluate((element) => element.getBoundingClientRect().width);
+  expect(width).toBeGreaterThan(1500);
+});
+
+test('an assistant answer stays a readable column on a wide screen', async ({ page }) => {
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  await signedIn(page, {
+    '/api/v1/me/assistant/conversations': { conversations: [conv1] },
+  });
+  await page.route('**/k8s-access/api/v1/me/assistant/conversations/conv1', (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        conversation: conv1,
+        messages: [
+          {
+            ID: 'm1', Role: 'assistant', Seq: 1, CreatedAt: '2026-12-04T10:00:00Z',
+            Content: [{ type: 'text', Text: 'word '.repeat(300) }],
+          },
+        ],
+        tool_runs: [],
+      }),
+    }),
+  );
+  await page.goto('/#/console?cluster=c1&conversation=conv1');
+  const bubble = page.locator('.console-bubble').first();
+  await expect(bubble).toBeVisible();
+  const width = await bubble.evaluate((element) => element.getBoundingClientRect().width);
+  // Full width for command cards, but prose stops at 960px; 86% of the thread would be
+  // roughly 1160px here.
+  expect(width).toBeLessThan(1000);
+});
+
 test('shows clusters as indented children of the console menu item', async ({ page }) => {
   await signedIn(page);
   const conversations = page.waitForRequest(
@@ -411,6 +465,71 @@ test('the title bar shows the open conversation after a divider', async ({ page 
   await expect(bar.getByText('prod', { exact: true })).toBeVisible();
   await expect(bar.getByText('AI on')).toBeVisible();
   await expect(bar.getByText('existing chat', { exact: true })).toBeVisible();
+});
+
+test('an untitled conversation is named the same in the list and the title bar', async ({ page }) => {
+  const untitled = {
+    id: 'conv1',
+    cluster_id: 'c1',
+    cluster_name: 'prod',
+    title: '',
+    status: 'active',
+    last_activity_at: '2026-12-04T10:00:00Z',
+  };
+  await signedIn(page, {
+    '/api/v1/me/assistant/conversations': { conversations: [untitled] },
+    '/api/v1/me/assistant/conversations/conv1': {
+      conversation: untitled,
+      messages: [],
+      tool_runs: [],
+    },
+  });
+  await page.goto('/#/console?cluster=c1&conversation=conv1');
+  // The list says Untitled; the title bar must not silently rename the same conversation.
+  await expect(
+    page.locator('.console-titlebar').getByText('Untitled', { exact: true }),
+  ).toBeVisible();
+  await expect(page.locator('.console-convo-title', { hasText: 'Untitled' })).toBeVisible();
+});
+
+test('a conversation names itself from the first question without a reload', async ({ page }) => {
+  let title = '';
+  const untitled = {
+    id: 'conv1',
+    cluster_id: 'c1',
+    cluster_name: 'prod',
+    title: '',
+    status: 'active',
+    last_activity_at: '2026-12-04T10:00:00Z',
+  };
+  await signedIn(page, {
+    '/api/v1/me/assistant/conversations': { conversations: [untitled] },
+  });
+  await page.route('**/k8s-access/api/v1/me/assistant/conversations/conv1', (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ conversation: { ...untitled, title }, messages: [], tool_runs: [] }),
+    }),
+  );
+  await page.route('**/k8s-access/api/v1/me/assistant/conversations/conv1/messages', (route) => {
+    title = 'why is it crashing?';
+    return route.fulfill({
+      status: 200,
+      contentType: 'text/event-stream',
+      body: 'data: {"type":"run_finished"}\n\n',
+    });
+  });
+  await page.goto('/#/console?cluster=c1&conversation=conv1');
+  await expect(page.locator('.console-convo-title', { hasText: 'Untitled' })).toBeVisible();
+  await page.getByRole('textbox', { name: /command or question/i }).fill('why is it crashing?');
+  await page.getByRole('button', { name: 'Send' }).click();
+  // The server names the conversation when it stores the turn; the page takes the new
+  // title from the refreshed detail, so neither label needs a manual reload.
+  await expect(page.locator('.console-convo-title', { hasText: 'why is it crashing?' })).toBeVisible();
+  await expect(
+    page.locator('.console-titlebar').getByText('why is it crashing?', { exact: true }),
+  ).toBeVisible();
 });
 
 // ---- a run the server finishes must appear without a manual reload ----

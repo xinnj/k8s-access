@@ -757,6 +757,9 @@ body {
   height: 100vh;
   min-height: 0;
   overflow: hidden;
+  /* The console is a working surface; unlike the rest of the app, it uses the whole
+     workspace so wide command output has room. */
+  max-width: none;
 }
 
 .app-content-console > .console-page {
@@ -1128,7 +1131,8 @@ body {
 }
 
 .console-bubble {
-  max-width: 86%;
+  /* Full-width console: prose still stops at a readable column. */
+  max-width: min(86%, 960px);
   padding: 8px 12px;
   border: 1px solid #e2e8f0;
   border-radius: 10px;

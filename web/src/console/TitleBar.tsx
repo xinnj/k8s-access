@@ -52,7 +52,9 @@ export default function TitleBar({
       ) : null}
       <AIFlag status={status} />
       <span className="console-tb-divider" aria-hidden="true" />
-      <span className="console-tb-title">{conversation?.title || 'Cluster console'}</span>
+      <span className="console-tb-title">
+        {conversation ? conversation.title || 'Untitled' : 'Cluster console'}
+      </span>
       <span className="console-tb-actions">
         <Button type="primary" icon={<PlusOutlined />} onClick={onNew}>
           New conversation

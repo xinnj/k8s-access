@@ -190,6 +190,24 @@ func (db *DB) UpdateConversation(ctx context.Context, id, userID uuid.UUID, titl
 	return conversation, nil
 }
 
+// SetConversationTitleIfEmpty names an untitled conversation and leaves a named one
+// alone. The condition is in the UPDATE so the first input wins without a read-modify-
+// write, and a rename that lands in between is never overwritten.
+func (db *DB) SetConversationTitleIfEmpty(ctx context.Context, id, userID uuid.UUID, title string) error {
+	if title == "" {
+		return nil
+	}
+	_, err := db.Pool.Exec(ctx, `
+		UPDATE assistant_conversations
+		SET title = $3, updated_at = now()
+		WHERE id = $1 AND user_id = $2 AND title = ''`,
+		id, userID, title)
+	if err != nil {
+		return fmt.Errorf("set conversation title: %w", err)
+	}
+	return nil
+}
+
 // DeleteConversationForUser hard-deletes a conversation and its messages and runs.
 func (db *DB) DeleteConversationForUser(ctx context.Context, id, userID uuid.UUID) error {
 	tag, err := db.Pool.Exec(ctx,

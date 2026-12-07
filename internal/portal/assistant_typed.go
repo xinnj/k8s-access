@@ -102,6 +102,15 @@ func (s *Server) handleConsoleMessage(w http.ResponseWriter, r *http.Request) {
 	}
 	defer s.runs.finish(conversation.ID)
 
+	// Name an untitled conversation from its first command. The auto-create path already
+	// titled it; this covers a conversation the user created empty and then used.
+	if title := conversationTitle(content); title != "" {
+		if err := s.db.SetConversationTitleIfEmpty(context.WithoutCancel(r.Context()),
+			conversation.ID, user.ID, title); err != nil {
+			s.logger.Warn("set conversation title failed", "error", err)
+		}
+	}
+
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Accel-Buffering", "no")
@@ -171,12 +180,8 @@ func (s *Server) resolveConsoleConversation(ctx context.Context, user *store.Use
 			return &existing[i], nil
 		}
 	}
-	title := strings.TrimSpace(content)
-	if len(title) > 60 {
-		title = title[:60]
-	}
 	return s.db.CreateConversation(ctx, store.CreateConversationParams{
-		UserID: user.ID, ClusterID: clusterUUID, Title: title,
+		UserID: user.ID, ClusterID: clusterUUID, Title: conversationTitle(content),
 	})
 }
 
