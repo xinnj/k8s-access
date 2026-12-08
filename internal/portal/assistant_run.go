@@ -509,8 +509,28 @@ func (sink *runToolSink) who() string {
 	return sink.initiator
 }
 
-// toolPurpose reads the model's one-sentence description from a tool call's input. A
-// typed command has no model block, so its purpose is empty.
+// maxPurposeLabelRunes caps a stored label. The live card keeps the full purpose; only
+// the stored row is trimmed, so reasoning does not stay in the transcript.
+const maxPurposeLabelRunes = 48
+
+// purposeLabel trims the model's reasoning from a purpose before it is stored or shown
+// on a stored row. The live card gets the full text while the command runs; a
+// parenthetical aside and an overlong label are dropped afterward.
+func purposeLabel(purpose string) string {
+	label := strings.TrimSpace(purpose)
+	if i := strings.IndexAny(label, "（("); i > 0 {
+		label = strings.TrimSpace(label[:i])
+	}
+	runes := []rune(label)
+	if len(runes) > maxPurposeLabelRunes {
+		label = strings.TrimSpace(string(runes[:maxPurposeLabelRunes])) + "…"
+	}
+	return label
+}
+
+// toolPurpose reads the model's one-sentence description from a tool call's input and
+// reduces it to the label stored on the row. A typed command has no model block, so its
+// purpose is empty.
 func toolPurpose(call provider.Block) string {
 	var input struct {
 		Purpose string `json:"purpose"`
@@ -518,7 +538,7 @@ func toolPurpose(call provider.Block) string {
 	if err := json.Unmarshal(call.Input, &input); err != nil {
 		return ""
 	}
-	return strings.TrimSpace(input.Purpose)
+	return purposeLabel(input.Purpose)
 }
 
 func (sink *runToolSink) Record(ctx context.Context, call provider.Block, parsed *assistant.ParsedCommand, mode string) (string, error) {

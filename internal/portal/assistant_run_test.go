@@ -154,6 +154,18 @@ func toolTurnDisplay(command string) provider.Response {
 	}
 }
 
+func toolTurnDisplayWithPurpose(command, purpose string) provider.Response {
+	input, _ := json.Marshal(map[string]any{
+		"command": command, "read_output": false, "purpose": purpose,
+	})
+	return provider.Response{
+		StopReason: "tool_use",
+		Content: []provider.Block{
+			{Type: "tool_call", ToolCallID: "c1", ToolName: "run_command", Input: input},
+		},
+	}
+}
+
 func textTurn(text string) provider.Response {
 	return provider.Response{StopReason: "end_turn", Content: []provider.Block{{Type: "text", Text: text}}}
 }
@@ -476,6 +488,84 @@ func TestRunStoresTheToolPurpose(t *testing.T) {
 	}
 	if runs[0].Purpose != "show" {
 		t.Fatalf("stored purpose = %q, want show", runs[0].Purpose)
+	}
+}
+
+func TestPurposeLabelRemovesTheReasoning(t *testing.T) {
+	cases := []struct {
+		name    string
+		purpose string
+		want    string
+	}{
+		{"full-width parenthesis", "定位 ingress-nginx Pod（需要读取输出才能拼出 logs 命令）", "定位 ingress-nginx Pod"},
+		{"ascii parenthesis", "List the pods (needed before logs)", "List the pods"},
+		{"no reasoning", "Follow the Jenkins pod logs", "Follow the Jenkins pod logs"},
+		{"empty", "", ""},
+		{"caps a long label", strings.Repeat("a", 60), strings.Repeat("a", 48) + "…"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := purposeLabel(tc.purpose); got != tc.want {
+				t.Fatalf("purposeLabel(%q) = %q, want %q", tc.purpose, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestRunKeepsTheReasoningLiveAndStoresTheShortLabel(t *testing.T) {
+	const purpose = "定位 ingress-nginx Pod（需要读取输出才能拼出 logs 命令）"
+	ts, login, _, _, conversationID := setupAssistantRun(t,
+		[]provider.Response{toolTurnDisplayWithPurpose("kubectl get pods", purpose), textTurn("done")},
+		[]assistant.ExecResult{{ExitCode: 0}})
+	resp := startAssistantRun(t, ts, login, conversationID, "find the pods")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d", resp.StatusCode)
+	}
+	body := readBody(t, resp)
+	// The live card gets the full text, reasoning included.
+	if !strings.Contains(body, `"purpose":"`+purpose+`"`) {
+		t.Fatalf("command_started does not carry the full purpose:\n%s", body)
+	}
+	runs, err := ts.db.ListToolRuns(context.Background(), mustUUID(t, conversationID))
+	if err != nil || len(runs) != 1 {
+		t.Fatalf("tool runs = %d, err = %v", len(runs), err)
+	}
+	// The stored row drops the parenthetical reasoning so it does not stay in the
+	// transcript after the run.
+	if runs[0].Purpose != "定位 ingress-nginx Pod" {
+		t.Fatalf("stored purpose = %q, want the short label", runs[0].Purpose)
+	}
+}
+
+func TestConversationDetailTrimsAnOldPurpose(t *testing.T) {
+	ts, login, _, _, conversationID := setupAssistantRun(t, nil, nil)
+	_, err := ts.db.CreateToolRun(context.Background(), store.NewToolRun{
+		ConversationID: mustUUID(t, conversationID),
+		ToolCallID:     "c-old",
+		Command:        "kubectl get pods",
+		Classification: "read_only",
+		Mode:           "display",
+		Initiator:      "assistant",
+		Status:         "finished",
+		Purpose:        "定位 ingress-nginx Pod（需要读取输出才能拼出 logs 命令）",
+	})
+	if err != nil {
+		t.Fatalf("CreateToolRun: %v", err)
+	}
+	resp := ts.doJSON(t, http.MethodGet,
+		"/api/v1/me/assistant/conversations/"+conversationID, nil, login.CSRFToken)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d", resp.StatusCode)
+	}
+	var detail struct {
+		ToolRuns []store.ToolRun `json:"tool_runs"`
+	}
+	decodeJSON(t, resp, &detail)
+	if len(detail.ToolRuns) != 1 {
+		t.Fatalf("tool runs = %d, want 1", len(detail.ToolRuns))
+	}
+	if detail.ToolRuns[0].Purpose != "定位 ingress-nginx Pod" {
+		t.Fatalf("response purpose = %q, want the short label", detail.ToolRuns[0].Purpose)
 	}
 }
 

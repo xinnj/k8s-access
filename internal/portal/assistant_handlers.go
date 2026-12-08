@@ -319,6 +319,11 @@ func (s *Server) handleAssistantGetConversation(w http.ResponseWriter, r *http.R
 		writeError(w, http.StatusInternalServerError, "could not load tool runs")
 		return
 	}
+	// Older rows stored the model's full purpose. The transcript keeps only the label,
+	// so the reasoning does not come back when the conversation is reloaded.
+	for i := range runs {
+		runs[i].Purpose = purposeLabel(runs[i].Purpose)
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"conversation": conversationToResponse(conversation),
 		"messages":     messages,
