@@ -106,7 +106,11 @@ export default function CommandCard({
   return (
     <div className={`cmd cmd-${badgeClass}`}>
       <div className="cmd-top">
-        <span className="cmd-purpose">{run.Command.split(/\s+/).slice(1).join(' ') || run.Command}</span>
+        {/* The model's sentence names the card. A typed command has none: the command
+            line below is its title, so repeating its arguments here adds nothing. */}
+        {run.Purpose ? (
+          <span className="cmd-purpose" title={run.Purpose}>{run.Purpose}</span>
+        ) : null}
         <span className={`badge ${run.Classification === 'read_only' ? 'ro' : 'mut'}`}>
           {run.Classification === 'read_only' ? 'read-only' : 'changes the cluster'}
         </span>

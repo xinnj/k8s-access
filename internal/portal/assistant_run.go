@@ -506,6 +506,18 @@ func (sink *runToolSink) who() string {
 	return sink.initiator
 }
 
+// toolPurpose reads the model's one-sentence description from a tool call's input. A
+// typed command has no model block, so its purpose is empty.
+func toolPurpose(call provider.Block) string {
+	var input struct {
+		Purpose string `json:"purpose"`
+	}
+	if err := json.Unmarshal(call.Input, &input); err != nil {
+		return ""
+	}
+	return strings.TrimSpace(input.Purpose)
+}
+
 func (sink *runToolSink) Record(ctx context.Context, call provider.Block, parsed *assistant.ParsedCommand, mode string) (string, error) {
 	sink.toolCallID = call.ToolCallID
 	sink.started = time.Now()
@@ -520,6 +532,7 @@ func (sink *runToolSink) Record(ctx context.Context, call provider.Block, parsed
 		Mode:           mode,
 		Initiator:      sink.who(),
 		Status:         "running",
+		Purpose:        toolPurpose(call),
 	})
 	if err != nil {
 		return "", err
@@ -548,6 +561,7 @@ func (sink *runToolSink) RecordExisting(ctx context.Context, toolRunID string, c
 	sensitive := parsed.Verdict.Sensitive
 	return sink.s.db.UpdateToolRun(ctx, id, store.ToolRunUpdate{
 		Status: status, Mode: mode, Sensitive: &sensitive, Command: sink.command,
+		Purpose: toolPurpose(call),
 	})
 }
 

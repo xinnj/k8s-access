@@ -32,6 +32,8 @@ type Event struct {
 	// before the stored tool run exists.
 	Classification string `json:"classification,omitempty"`
 	Initiator      string `json:"initiator,omitempty"`
+	// Purpose is the model's one-sentence description, shown as the live card's title.
+	Purpose string `json:"purpose,omitempty"`
 }
 
 // ConfirmRequest is a mutation awaiting the user's decision.
@@ -225,7 +227,7 @@ func runOneCommand(ctx context.Context, cfg AgentConfig, call provider.Block, em
 
 	emit(Event{Type: "command_started", ToolRunID: toolRunID, Command: input.Command,
 		Kind: parsed.Verdict.Reason, Classification: classificationName(parsed.Verdict.Kind),
-		Initiator: "assistant"})
+		Initiator: "assistant", Purpose: strings.TrimSpace(input.Purpose)})
 	capture := NewCapture(1 << 20)
 	follow := parsed.Follow
 	timeout := cfg.Timeout

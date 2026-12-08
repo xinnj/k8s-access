@@ -7,6 +7,8 @@ export interface LiveRun {
   command: string;
   classification: string;
   initiator: string;
+  /** The model's one-sentence description; empty for a typed command. */
+  purpose: string;
   output: string;
 }
 
@@ -27,6 +29,7 @@ export function applyLiveEvent(current: LiveRun | null, event: ConsoleEvent): Li
         command: event.command ?? '',
         classification: event.classification ?? '',
         initiator: event.initiator ?? 'user',
+        purpose: event.purpose ?? '',
         output: '',
       };
     case 'output_chunk': {
@@ -60,6 +63,7 @@ export function liveRunDTO(run: LiveRun): ToolRunDTO {
     Classification: run.classification === 'mutation' ? 'mutation' : 'read_only',
     Mode: 'display',
     Initiator: run.initiator === 'assistant' ? 'assistant' : 'user',
+    Purpose: run.purpose,
     Status: 'running',
     Sensitive: false,
     Output: run.output,

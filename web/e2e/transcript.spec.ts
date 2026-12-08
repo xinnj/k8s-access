@@ -90,6 +90,28 @@ test('renders the stored transcript and a command card', async ({ page }) => {
   await expect(page.getByText('assistant').first()).toBeVisible();
 });
 
+test('a card is titled by the model purpose, not the command arguments', async ({ page }) => {
+  await signedIn(page, {
+    '/api/v1/me/assistant/conversations/conv1': {
+      ...detail,
+      tool_runs: [{ ...toolRun, Purpose: 'Follow the Jenkins pod logs' }],
+    },
+  });
+  await page.goto('/#/console?cluster=c1&conversation=conv1');
+  const card = page.locator('div.cmd').first();
+  await expect(card.locator('.cmd-purpose')).toHaveText('Follow the Jenkins pod logs');
+  await expect(card.locator('.cmd-line')).toContainText('kubectl get pods');
+});
+
+test('a typed card has no redundant title above it', async ({ page }) => {
+  await signedIn(page);
+  await page.goto('/#/console?cluster=c1&conversation=conv1');
+  // Wait for the card itself first; an empty page would pass a zero-count check.
+  await expect(page.locator('div.cmd').first()).toBeVisible();
+  // The default fixture is a typed command: the command line is the title.
+  await expect(page.locator('.cmd-purpose')).toHaveCount(0);
+});
+
 test('marks sensitive output as not sent to AI', async ({ page }) => {
   await signedIn(page, {
     '/api/v1/me/assistant/conversations/conv1': { ...detail, tool_runs: [sensitiveRun] },
@@ -483,6 +505,7 @@ test("live output stays pinned to its card's bottom", async ({ page }) => {
     command: 'kubectl -n my logs -f jenkins-0',
     classification: 'read_only',
     initiator: 'user',
+    purpose: 'Follow the Jenkins pod logs',
   });
   await signedIn(page, {
     '/api/v1/me/assistant/conversations/conv1': { ...detail, tool_runs: [] },
@@ -499,6 +522,8 @@ test("live output stays pinned to its card's bottom", async ({ page }) => {
   await page.getByRole('textbox', { name: /command or question/i }).fill('kubectl -n my logs -f jenkins-0');
   await page.getByRole('button', { name: 'Run' }).click();
   await expect(page.getByText('running').first()).toBeVisible();
+  // The live card is titled by the purpose the stream carried.
+  await expect(page.locator('.cmd-purpose')).toHaveText('Follow the Jenkins pod logs');
   // Wait for the streamed text, not just the empty live card: an empty box is trivially
   // at its bottom.
   await expect(page.locator('.cmd-out pre')).toContainText('a fairly long log line');

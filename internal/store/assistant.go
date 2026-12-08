@@ -66,7 +66,10 @@ type ToolRun struct {
 	// FinishReason names why an executor stopped the command (idle, timeout, cancelled);
 	// empty for a command that exited on its own.
 	FinishReason string
-	CreatedAt    time.Time
+	// Purpose is the model's one-sentence description of the command, shown as the card
+	// title. A typed command has none.
+	Purpose   string
+	CreatedAt time.Time
 	StartedAt    *time.Time
 	FinishedAt   *time.Time
 }
@@ -80,6 +83,7 @@ type NewToolRun struct {
 	Mode           string
 	Initiator      string
 	Status         string
+	Purpose        string
 }
 
 // ToolRunUpdate sets only the non-zero fields.
@@ -95,6 +99,7 @@ type ToolRunUpdate struct {
 	StartedAt    *time.Time
 	FinishedAt   *time.Time
 	FinishReason string
+	Purpose      string
 }
 
 // CreateConversation inserts a conversation and returns it with the cluster name.
@@ -303,13 +308,13 @@ func (db *DB) CreateToolRun(ctx context.Context, p NewToolRun) (*ToolRun, error)
 	}
 	row := db.Pool.QueryRow(ctx, `
 		INSERT INTO assistant_tool_runs
-			(id, conversation_id, tool_call_id, command, classification, mode, initiator, status)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+			(id, conversation_id, tool_call_id, command, classification, mode, initiator, status, purpose)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
 		RETURNING id, conversation_id, message_id, tool_call_id, command, classification,
 		          mode, initiator, status, sensitive, exit_code, output, output_bytes, output_lines,
-		          created_at, started_at, finished_at, finish_reason`,
+		          created_at, started_at, finished_at, finish_reason, purpose`,
 		uuid.New(), p.ConversationID, p.ToolCallID, p.Command, p.Classification,
-		p.Mode, p.Initiator, p.Status)
+		p.Mode, p.Initiator, p.Status, p.Purpose)
 	run, err := scanToolRun(row)
 	if err != nil {
 		return nil, fmt.Errorf("create tool run: %w", err)
@@ -338,10 +343,11 @@ func (db *DB) UpdateToolRun(ctx context.Context, id uuid.UUID, p ToolRunUpdate) 
 		    output_lines = COALESCE($9, output_lines),
 		    started_at = COALESCE($10, started_at),
 		    finished_at = COALESCE($11, finished_at),
-		    finish_reason = COALESCE(NULLIF($12, ''), finish_reason)
+		    finish_reason = COALESCE(NULLIF($12, ''), finish_reason),
+		    purpose = COALESCE(NULLIF($13, ''), purpose)
 		WHERE id = $1`,
 		id, p.Status, p.Mode, p.Command, p.Sensitive, p.ExitCode, p.Output, p.OutputBytes,
-		p.OutputLines, startedAt, finishedAt, p.FinishReason)
+		p.OutputLines, startedAt, finishedAt, p.FinishReason, p.Purpose)
 	if err != nil {
 		return fmt.Errorf("update tool run: %w", err)
 	}
@@ -356,7 +362,7 @@ func (db *DB) ListToolRuns(ctx context.Context, conversationID uuid.UUID) ([]Too
 	rows, err := db.Pool.Query(ctx, `
 		SELECT id, conversation_id, message_id, tool_call_id, command, classification,
 		       mode, initiator, status, sensitive, exit_code, output, output_bytes, output_lines,
-		       created_at, started_at, finished_at, finish_reason
+		       created_at, started_at, finished_at, finish_reason, purpose
 		FROM assistant_tool_runs
 		WHERE conversation_id = $1
 		ORDER BY created_at, id`, conversationID)
@@ -384,7 +390,8 @@ func (db *DB) GetToolRunForUser(ctx context.Context, id, userID uuid.UUID) (*Too
 	row := db.Pool.QueryRow(ctx, `
 		SELECT r.id, r.conversation_id, r.message_id, r.tool_call_id, r.command,
 		       r.classification, r.mode, r.initiator, r.status, r.sensitive, r.exit_code, r.output,
-		       r.output_bytes, r.output_lines, r.created_at, r.started_at, r.finished_at, r.finish_reason
+		       r.output_bytes, r.output_lines, r.created_at, r.started_at, r.finished_at, r.finish_reason,
+		       r.purpose
 		FROM assistant_tool_runs r
 		JOIN assistant_conversations c ON c.id = r.conversation_id
 		WHERE r.id = $1 AND c.user_id = $2`, id, userID)
@@ -439,7 +446,7 @@ func scanToolRun(row rowScanner) (*ToolRun, error) {
 		&run.ID, &run.ConversationID, &run.MessageID, &run.ToolCallID, &run.Command,
 		&run.Classification, &run.Mode, &run.Initiator, &run.Status, &run.Sensitive, &run.ExitCode,
 		&run.Output, &run.OutputBytes, &run.OutputLines, &run.CreatedAt,
-		&run.StartedAt, &run.FinishedAt, &run.FinishReason,
+		&run.StartedAt, &run.FinishedAt, &run.FinishReason, &run.Purpose,
 	); err != nil {
 		return nil, err
 	}

@@ -296,6 +296,8 @@ export interface ToolRunDTO {
   OutputLines: number;
   /** Why the executor stopped the command: 'idle' after the no-output limit, else ''. */
   FinishReason?: string;
+  /** The model's one-sentence description, shown as the card title; typed runs have ''. */
+  Purpose?: string;
   /** When the run started, used to place its card between the right messages. */
   CreatedAt?: string;
 }

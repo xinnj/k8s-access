@@ -452,6 +452,31 @@ func TestApprovedMutationReusesTheConfirmationRow(t *testing.T) {
 	if runs[0].Status != "finished" {
 		t.Fatalf("run status = %q, want finished", runs[0].Status)
 	}
+	// The confirmation row is updated, so the model's purpose must land there too.
+	if runs[0].Purpose != "check" {
+		t.Fatalf("stored purpose = %q, want check", runs[0].Purpose)
+	}
+}
+
+func TestRunStoresTheToolPurpose(t *testing.T) {
+	ts, login, _, _, conversationID := setupAssistantRun(t,
+		[]provider.Response{toolTurnDisplay("kubectl get pods"), textTurn("done")},
+		[]assistant.ExecResult{{ExitCode: 0}})
+	resp := startAssistantRun(t, ts, login, conversationID, "show the pods")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d", resp.StatusCode)
+	}
+	body := readBody(t, resp)
+	if !strings.Contains(body, `"purpose":"show"`) {
+		t.Fatalf("command_started does not carry the purpose:\n%s", body)
+	}
+	runs, err := ts.db.ListToolRuns(context.Background(), mustUUID(t, conversationID))
+	if err != nil || len(runs) != 1 {
+		t.Fatalf("tool runs = %d, err = %v", len(runs), err)
+	}
+	if runs[0].Purpose != "show" {
+		t.Fatalf("stored purpose = %q, want show", runs[0].Purpose)
+	}
 }
 
 func TestRunUsesConfiguredLimitsAndMaxTokens(t *testing.T) {

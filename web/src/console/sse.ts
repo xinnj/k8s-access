@@ -16,6 +16,8 @@ export type ConsoleEvent = {
   /** command_started carries these so the live card needs no stored row yet. */
   classification?: 'read_only' | 'mutation';
   initiator?: 'user' | 'assistant';
+  /** The model's one-sentence description, shown as the live card's title. */
+  purpose?: string;
 };
 
 /**
