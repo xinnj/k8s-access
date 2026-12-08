@@ -90,7 +90,9 @@ test('renders the stored transcript and a command card', async ({ page }) => {
   await expect(page.getByText('assistant').first()).toBeVisible();
 });
 
-test('a card is titled by the model purpose, not the command arguments', async ({ page }) => {
+test('a stored card never shows the model purpose', async ({ page }) => {
+  // The server strips the purpose from stored rows; even if an old row still carries
+  // one, the card must not render it after the run.
   await signedIn(page, {
     '/api/v1/me/assistant/conversations/conv1': {
       ...detail,
@@ -99,7 +101,8 @@ test('a card is titled by the model purpose, not the command arguments', async (
   });
   await page.goto('/#/console?cluster=c1&conversation=conv1');
   const card = page.locator('div.cmd').first();
-  await expect(card.locator('.cmd-purpose')).toHaveText('Follow the Jenkins pod logs');
+  await expect(card).toBeVisible();
+  await expect(card.locator('.cmd-purpose')).toHaveCount(0);
   await expect(card.locator('.cmd-line')).toContainText('kubectl get pods');
 });
 
@@ -314,6 +317,120 @@ test('command cards stay beside the turn that produced them', async ({ page }) =
   await expect(page.getByText(/output withheld/)).toHaveCount(0);
 });
 
+test('a command card follows the narration that announced it', async ({ page }) => {
+  const messages = [
+    {
+      ID: 'm1', Role: 'user', Seq: 1, CreatedAt: '2026-12-04T10:00:01Z',
+      Content: [{ type: 'text', text: '持续显示ingress nginx controller的日志' }],
+    },
+    {
+      ID: 'm2', Role: 'assistant', Seq: 2, CreatedAt: '2026-12-04T10:00:09Z',
+      Content: [
+        { Type: 'text', Text: '明白，我再执行一次持续跟踪。这次我加上时间戳。' },
+        { Type: 'tool_call', ToolCallID: 'call_1', ToolName: 'run_command' },
+      ],
+    },
+    {
+      ID: 'm3', Role: 'user', Seq: 3, CreatedAt: '2026-12-04T10:00:09Z',
+      Content: [{ Type: 'tool_result', ToolCallID: 'call_1', Text: 'the user stopped this run' }],
+    },
+    {
+      ID: 'm4', Role: 'assistant', Seq: 4, CreatedAt: '2026-12-04T10:00:10Z',
+      Content: [{ Type: 'text', Text: '你在运行途中停止了这次跟踪。' }],
+    },
+  ];
+  const stopped = {
+    ...toolRun,
+    ID: 'run1',
+    ToolCallID: 'call_1',
+    Command: 'kubectl -n ingress-nginx logs -f',
+    Status: 'interrupted',
+    ExitCode: null,
+    CreatedAt: '2026-12-04T10:00:03Z',
+    Output: '',
+    OutputBytes: 0,
+    OutputLines: 0,
+  };
+  await signedIn(page, {
+    '/api/v1/me/assistant/conversations/conv1': {
+      conversation,
+      messages,
+      tool_runs: [stopped],
+    },
+  });
+  await page.goto('/#/console?cluster=c1&conversation=conv1');
+  await expect(page.locator('div.cmd')).toHaveCount(1);
+  await expect(page.getByText('你在运行途中停止了这次跟踪。')).toBeVisible();
+  const order = await page.locator('.console-thread > *').evaluateAll((elements) =>
+    elements.map((element) => {
+      if (element.classList.contains('cmd')) return 'cmd';
+      const text = element.querySelector('p, .md-para')?.textContent ?? '';
+      return `msg:${text}`;
+    }),
+  );
+  expect(order).toEqual([
+    'msg:持续显示ingress nginx controller的日志',
+    'msg:明白，我再执行一次持续跟踪。这次我加上时间戳。',
+    'cmd',
+    'msg:你在运行途中停止了这次跟踪。',
+  ]);
+});
+
+test('a multi-step turn shows only the final command card', async ({ page }) => {
+  const messages = [
+    {
+      ID: 'm1', Role: 'user', Seq: 1, CreatedAt: '2026-12-04T10:00:01Z',
+      Content: [{ type: 'text', text: '持续显示ingress nginx controller的日志' }],
+    },
+    {
+      ID: 'm2', Role: 'assistant', Seq: 2, CreatedAt: '2026-12-04T10:00:09Z',
+      Content: [{ Type: 'tool_call', ToolCallID: 'call_1', ToolName: 'run_command' }],
+    },
+    {
+      ID: 'm3', Role: 'user', Seq: 3, CreatedAt: '2026-12-04T10:00:09Z',
+      Content: [{ Type: 'tool_result', ToolCallID: 'call_1', Text: 'pod list' }],
+    },
+    {
+      ID: 'm4', Role: 'assistant', Seq: 4, CreatedAt: '2026-12-04T10:00:10Z',
+      Content: [{ Type: 'tool_call', ToolCallID: 'call_2', ToolName: 'run_command' }],
+    },
+    {
+      ID: 'm5', Role: 'user', Seq: 5, CreatedAt: '2026-12-04T10:00:10Z',
+      Content: [{ Type: 'tool_result', ToolCallID: 'call_2', Text: 'logs' }],
+    },
+    {
+      ID: 'm6', Role: 'assistant', Seq: 6, CreatedAt: '2026-12-04T10:00:11Z',
+      Content: [{ Type: 'text', Text: 'Started.' }],
+    },
+  ];
+  const discovery = {
+    ...toolRun,
+    ID: 'run1',
+    ToolCallID: 'call_1',
+    Command: 'kubectl get pods -A -l app.kubernetes.io/name=ingress-nginx',
+    CreatedAt: '2026-12-04T10:00:02Z',
+  };
+  const logs = {
+    ...toolRun,
+    ID: 'run2',
+    ToolCallID: 'call_2',
+    Command: 'kubectl -n ingress-nginx logs -f',
+    CreatedAt: '2026-12-04T10:00:03Z',
+  };
+  await signedIn(page, {
+    '/api/v1/me/assistant/conversations/conv1': {
+      conversation,
+      messages,
+      tool_runs: [discovery, logs],
+    },
+  });
+  await page.goto('/#/console?cluster=c1&conversation=conv1');
+  // The discovery step is thinking, not a result: only the logs card remains.
+  await expect(page.locator('div.cmd')).toHaveCount(1);
+  await expect(page.locator('.cmd-line')).toContainText('kubectl -n ingress-nginx logs -f');
+  await expect(page.getByText('kubectl get pods -A', { exact: false })).toHaveCount(0);
+});
+
 test('groups assistant turns under one icon and never labels the user', async ({ page }) => {
   // Option A: command cards do not reset a sender run. The user never gets a visible
   // label; the assistant gets one small icon at the start of each run. Both keep an
@@ -522,8 +639,8 @@ test("live output stays pinned to its card's bottom", async ({ page }) => {
   await page.getByRole('textbox', { name: /command or question/i }).fill('kubectl -n my logs -f jenkins-0');
   await page.getByRole('button', { name: 'Run' }).click();
   await expect(page.getByText('running').first()).toBeVisible();
-  // The live card is titled by the purpose the stream carried.
-  await expect(page.locator('.cmd-purpose')).toHaveText('Follow the Jenkins pod logs');
+  // The purpose belongs to the thinking panel, never to the command card.
+  await expect(page.locator('.cmd-purpose')).toHaveCount(0);
   // Wait for the streamed text, not just the empty live card: an empty box is trivially
   // at its bottom.
   await expect(page.locator('.cmd-out pre')).toContainText('a fairly long log line');
@@ -556,7 +673,82 @@ test('the running badge shines while a command streams', async ({ page }) => {
   const badge = page.locator('.badge.run');
   await expect(badge).toBeVisible();
   const animation = await badge.evaluate((el) => getComputedStyle(el).animationName);
-  expect(animation).not.toBe('none');
+  expect(animation).toBe('running-glow');
+});
+
+test('a question opens a conversation-centered thinking panel and Stop closes it', async ({ page }) => {
+  await signedIn(page, {
+    '/api/v1/me/assistant/conversations/conv1': { ...detail, tool_runs: [] },
+  });
+  // Hold the stream open: the panel lives from the send until Stop. A question posts to
+  // the conversation endpoint; only a typed command uses the console endpoint.
+  await page.route('**/k8s-access/api/v1/me/assistant/conversations/conv1/messages', () => {});
+  await page.route('**/k8s-access/api/v1/me/assistant/conversations/conv1/stop', (route) =>
+    route.fulfill({ status: 204 }),
+  );
+  await page.goto('/#/console?cluster=c1&conversation=conv1');
+  await page.getByRole('textbox', { name: /command or question/i }).fill('show me the ingress logs');
+  await page.getByRole('button', { name: 'Send' }).click();
+  // The input is in the transcript before the panel is on screen.
+  await expect(page.getByText('show me the ingress logs')).toBeVisible();
+  const panel = page.locator('.console-thinking');
+  await expect(panel).toBeVisible();
+  await expect(panel).toContainText('Thinking');
+  // No close button: Stop is the only way out.
+  await expect(panel.locator('button')).toHaveCount(0);
+  const box = await panel.boundingBox();
+  const thread = await page.locator('.console-thread-wrap').boundingBox();
+  expect(box).not.toBeNull();
+  expect(thread).not.toBeNull();
+  if (box && thread) {
+    expect(Math.abs(box.x + box.width / 2 - (thread.x + thread.width / 2))).toBeLessThanOrEqual(2);
+    expect(Math.abs(box.y + box.height / 2 - (thread.y + thread.height / 2))).toBeLessThanOrEqual(2);
+  }
+  await page.getByRole('button', { name: 'Stop' }).click();
+  await expect(panel).toHaveCount(0);
+});
+
+test('a follow command closes the thinking panel and shows its normal card', async ({ page }) => {
+  const started = JSON.stringify({
+    type: 'command_started',
+    tool_run_id: 'r1',
+    command: 'kubectl -n my logs -f jenkins-0',
+    classification: 'read_only',
+    initiator: 'assistant',
+    purpose: '持续跟踪 jenkins-0 的日志',
+    follow: true,
+  });
+  await signedIn(page, {
+    '/api/v1/me/assistant/conversations/conv1': { ...detail, tool_runs: [] },
+  });
+  await page.route('**/k8s-access/api/v1/me/assistant/conversations/conv1/messages', (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: 'text/event-stream',
+      body: `data: ${started}\n\n`,
+    }),
+  );
+  await page.goto('/#/console?cluster=c1&conversation=conv1');
+  await page.getByRole('textbox', { name: /command or question/i }).fill('show the Jenkins logs');
+  await page.getByRole('button', { name: 'Send' }).click();
+  await expect(page.locator('.console-thinking')).toHaveCount(0);
+  const card = page.locator('div.cmd').first();
+  await expect(card).toBeVisible();
+  await expect(card.locator('.cmd-purpose')).toHaveCount(0);
+  await expect(card.locator('.cmd-line')).toContainText('kubectl -n my logs -f jenkins-0');
+});
+
+test('a typed command does not open the thinking panel', async ({ page }) => {
+  await signedIn(page, {
+    '/api/v1/me/assistant/conversations/conv1': { ...detail, tool_runs: [] },
+  });
+  await page.route('**/k8s-access/api/v1/me/assistant/console/messages', (route) =>
+    route.fulfill({ status: 200, contentType: 'text/event-stream', body: '' }),
+  );
+  await page.goto('/#/console?cluster=c1&conversation=conv1');
+  await page.getByRole('textbox', { name: /command or question/i }).fill('kubectl get pods');
+  await page.getByRole('button', { name: 'Run' }).click();
+  await expect(page.locator('.console-thinking')).toHaveCount(0);
 });
 
 test('a stored running row and its live card render as one card', async ({ page }) => {

@@ -16,8 +16,10 @@ export type ConsoleEvent = {
   /** command_started carries these so the live card needs no stored row yet. */
   classification?: 'read_only' | 'mutation';
   initiator?: 'user' | 'assistant';
-  /** The model's one-sentence description, shown as the live card's title. */
+  /** The model's progress sentence for the live thinking panel; never stored. */
   purpose?: string;
+  /** True for a streaming command (logs -f, get -w). The thinking panel closes on it. */
+  follow?: boolean;
 };
 
 /**

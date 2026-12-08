@@ -33,8 +33,12 @@ type Event struct {
 	// before the stored tool run exists.
 	Classification string `json:"classification,omitempty"`
 	Initiator      string `json:"initiator,omitempty"`
-	// Purpose is the model's one-sentence description, shown as the live card's title.
+	// Purpose is the model's progress sentence for the live thinking panel. It is not
+	// stored, so the transcript never shows it after the run.
 	Purpose string `json:"purpose,omitempty"`
+	// Follow marks a streaming command (logs -f, get -w). The console closes the thinking
+	// panel when the final follow starts and shows its normal card.
+	Follow bool `json:"follow,omitempty"`
 }
 
 // ConfirmRequest is a mutation awaiting the user's decision.
@@ -159,7 +163,7 @@ func runCommandTool() provider.Tool {
 			"properties": {
 				"command": {"type": "string", "description": "kubectl or helm command line in argv form; no shell syntax"},
 				"read_output": {"type": "boolean", "description": "true only when the user asked for analysis; the output is then sent to you"},
-				"purpose": {"type": "string", "description": "short sentence shown on the command card"}
+				"purpose": {"type": "string", "description": "a sentence describing what you are doing, shown in the live thinking panel; it is not stored"}
 			},
 			"required": ["command", "read_output", "purpose"],
 			"additionalProperties": false
@@ -228,7 +232,7 @@ func runOneCommand(ctx context.Context, cfg AgentConfig, call provider.Block, em
 
 	emit(Event{Type: "command_started", ToolRunID: toolRunID, Command: input.Command,
 		Kind: parsed.Verdict.Reason, Classification: classificationName(parsed.Verdict.Kind),
-		Initiator: "assistant", Purpose: strings.TrimSpace(input.Purpose)})
+		Initiator: "assistant", Purpose: strings.TrimSpace(input.Purpose), Follow: parsed.Follow})
 	capture := NewCapture(1 << 20)
 	follow := parsed.Follow
 	timeout := cfg.Timeout

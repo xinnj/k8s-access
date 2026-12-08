@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { ConsoleMessage, ToolRunDTO } from '../api';
-import { messageText, transcriptItems } from './transcriptModel.ts';
+import { messageText, transcriptItems, visibleRuns } from './transcriptModel.ts';
 
 function toolRun(overrides: Partial<ToolRunDTO> = {}): ToolRunDTO {
   return {
@@ -39,6 +39,125 @@ test('a canceled run adds no card to the transcript', () => {
 test('a finished run keeps its card', () => {
   const items = transcriptItems([userMessage()], [toolRun()]);
   assert.equal(items.filter((item) => item.kind === 'run').length, 1);
+});
+
+function userTurn(overrides: Partial<ConsoleMessage>): ConsoleMessage {
+  return {
+    ID: 'u1',
+    Role: 'user',
+    Seq: 1,
+    CreatedAt: '2026-12-04T10:00:01Z',
+    Content: [{ type: 'text', text: 'show the logs' }],
+    ...overrides,
+  };
+}
+
+function modelRun(overrides: Partial<ToolRunDTO>): ToolRunDTO {
+  return toolRun({ Initiator: 'assistant', ...overrides });
+}
+
+test('only the final model command in a user turn keeps its card', () => {
+  const messages = [userTurn({})];
+  const discovery = modelRun({ ID: 'r1', CreatedAt: '2026-12-04T10:00:02Z' });
+  const logs = modelRun({ ID: 'r2', CreatedAt: '2026-12-04T10:00:03Z' });
+  assert.deepEqual(
+    visibleRuns(messages, [discovery, logs]).map((run) => run.ID),
+    ['r2'],
+  );
+});
+
+test('each user turn keeps its own final command', () => {
+  const messages = [
+    userTurn({ ID: 'u1', Seq: 1, CreatedAt: '2026-12-04T10:00:01Z' }),
+    userTurn({ ID: 'u2', Seq: 3, CreatedAt: '2026-12-04T10:00:04Z' }),
+  ];
+  const runs = [
+    modelRun({ ID: 'r1', CreatedAt: '2026-12-04T10:00:02Z' }),
+    modelRun({ ID: 'r2', CreatedAt: '2026-12-04T10:00:03Z' }),
+    modelRun({ ID: 'r3', CreatedAt: '2026-12-04T10:00:05Z' }),
+    modelRun({ ID: 'r4', CreatedAt: '2026-12-04T10:00:06Z' }),
+  ];
+  assert.deepEqual(
+    visibleRuns(messages, runs).map((run) => run.ID),
+    ['r2', 'r4'],
+  );
+});
+
+test('a typed command always keeps its card', () => {
+  const messages = [userTurn({})];
+  const typed = toolRun({ ID: 'typed', CreatedAt: '2026-12-04T10:00:02Z' });
+  const model = modelRun({ ID: 'model', CreatedAt: '2026-12-04T10:00:03Z' });
+  assert.deepEqual(
+    visibleRuns(messages, [typed, model]).map((run) => run.ID),
+    ['typed', 'model'],
+  );
+});
+
+test('the live model command hides the stored intermediate', () => {
+  const messages = [userTurn({})];
+  const stored = modelRun({ ID: 'discovery', CreatedAt: '2026-12-04T10:00:02Z' });
+  const live = modelRun({ ID: 'live', CreatedAt: '2026-12-04T10:00:03Z' });
+  assert.deepEqual(
+    visibleRuns(messages, [stored, live]).map((run) => run.ID),
+    ['live'],
+  );
+});
+
+test('the optimistic echo does not start a new turn', () => {
+  const messages = [
+    userTurn({ ID: 'u1', CreatedAt: '2026-12-04T10:00:01Z' }),
+    userTurn({ ID: 'pending-1', Seq: 99, CreatedAt: '2026-12-04T10:00:04Z' }),
+  ];
+  const runs = [
+    modelRun({ ID: 'r1', CreatedAt: '2026-12-04T10:00:02Z' }),
+    modelRun({ ID: 'r2', CreatedAt: '2026-12-04T10:00:03Z' }),
+  ];
+  assert.deepEqual(
+    visibleRuns(messages, runs).map((run) => run.ID),
+    ['r2'],
+  );
+});
+
+test('a card follows the narration that announced it', () => {
+  // The assistant message is saved after the whole turn, so its CreatedAt is later than
+  // the run's. Matching the tool call id keeps the narration before its card anyway.
+  const messages: ConsoleMessage[] = [
+    {
+      ID: 'm1', Role: 'user', Seq: 1, CreatedAt: '2026-12-04T10:00:01Z',
+      Content: [{ type: 'text', text: 'show the logs' }],
+    },
+    {
+      ID: 'm2', Role: 'assistant', Seq: 2, CreatedAt: '2026-12-04T10:00:09Z',
+      Content: [
+        { type: 'text', text: '明白，我再执行一次持续跟踪。' },
+        { type: 'tool_call', ToolCallID: 'call_1', ToolName: 'run_command' },
+      ],
+    },
+    {
+      ID: 'm3', Role: 'user', Seq: 3, CreatedAt: '2026-12-04T10:00:09Z',
+      Content: [{ type: 'tool_result', ToolCallID: 'call_1', Text: 'the user stopped this run' }],
+    },
+    {
+      ID: 'm4', Role: 'assistant', Seq: 4, CreatedAt: '2026-12-04T10:00:10Z',
+      Content: [{ type: 'text', text: '你在运行途中停止了这次跟踪。' }],
+    },
+  ];
+  const run = toolRun({
+    ID: 'run1',
+    ToolCallID: 'call_1',
+    CreatedAt: '2026-12-04T10:00:03Z',
+  });
+  const items = transcriptItems(messages, [run]);
+  const summary = items.map((item) =>
+    item.kind === 'run' ? 'run' : `${item.message.Role}:${messageText(item.message.Content)}`,
+  );
+  assert.deepEqual(summary, [
+    'user:show the logs',
+    'assistant:明白，我再执行一次持续跟踪。',
+    'run',
+    'user:',
+    'assistant:你在运行途中停止了这次跟踪。',
+  ]);
 });
 
 test('messageText prefers display_text over the full prompt', () => {

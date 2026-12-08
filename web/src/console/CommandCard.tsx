@@ -106,11 +106,7 @@ export default function CommandCard({
   return (
     <div className={`cmd cmd-${badgeClass}`}>
       <div className="cmd-top">
-        {/* The model's sentence names the card. A typed command has none: the command
-            line below is its title, so repeating its arguments here adds nothing. */}
-        {run.Purpose ? (
-          <span className="cmd-purpose" title={run.Purpose}>{run.Purpose}</span>
-        ) : null}
+        {/* The model's progress lives in the live thinking panel, never on the card. */}
         <span className={`badge ${run.Classification === 'read_only' ? 'ro' : 'mut'}`}>
           {run.Classification === 'read_only' ? 'read-only' : 'changes the cluster'}
         </span>

@@ -69,7 +69,7 @@ func SystemPrompt(ctx PromptContext) string {
 	b.WriteString("Arguments:\n")
 	b.WriteString("- command: a kubectl or helm command line, argv form only. No shell syntax, pipes, redirects, or semicolons.\n")
 	b.WriteString("- read_output: boolean; true only for analysis.\n")
-	b.WriteString("- purpose: a short sentence shown to the user on the command card.\n\n")
+	b.WriteString("- purpose: a sentence describing what you are doing, shown in the live thinking panel. It is not stored; do not repeat it in your reply.\n\n")
 	b.WriteString("Read-only commands run immediately. Mutating commands wait for the user's confirmation; explain what the command will change before proposing it.\n")
 	return b.String()
 }

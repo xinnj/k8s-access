@@ -17,7 +17,6 @@ test('command_started opens a live run with its badges', () => {
       command: 'kubectl get pods -w',
       classification: 'read_only',
       initiator: 'user',
-      purpose: 'Watch the pods',
     }),
   );
   assert.deepEqual(run, {
@@ -25,7 +24,6 @@ test('command_started opens a live run with its badges', () => {
     command: 'kubectl get pods -w',
     classification: 'read_only',
     initiator: 'user',
-    purpose: 'Watch the pods',
     output: '',
   });
 });
@@ -70,7 +68,6 @@ test('a live run renders as a running tool-run card', () => {
     command: 'kubectl get pods -w',
     classification: 'mutation',
     initiator: 'assistant',
-    purpose: 'Watch the pods',
     output: 'a\nb',
   });
   assert.equal(dto.ID, 'run1');
@@ -80,5 +77,4 @@ test('a live run renders as a running tool-run card', () => {
   assert.equal(dto.Output, 'a\nb');
   assert.equal(dto.OutputBytes, 3);
   assert.equal(dto.OutputLines, 2);
-  assert.equal(dto.Purpose, 'Watch the pods');
 });

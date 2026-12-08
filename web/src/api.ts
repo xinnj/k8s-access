@@ -298,6 +298,8 @@ export interface ToolRunDTO {
   FinishReason?: string;
   /** The model's one-sentence description, shown as the card title; typed runs have ''. */
   Purpose?: string;
+  /** The model's tool call this run executed; empty for a typed command. */
+  ToolCallID?: string;
   /** When the run started, used to place its card between the right messages. */
   CreatedAt?: string;
 }

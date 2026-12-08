@@ -464,13 +464,13 @@ func TestApprovedMutationReusesTheConfirmationRow(t *testing.T) {
 	if runs[0].Status != "finished" {
 		t.Fatalf("run status = %q, want finished", runs[0].Status)
 	}
-	// The confirmation row is updated, so the model's purpose must land there too.
-	if runs[0].Purpose != "check" {
-		t.Fatalf("stored purpose = %q, want check", runs[0].Purpose)
+	// The purpose is live-only now; the stored row must not keep it.
+	if runs[0].Purpose != "" {
+		t.Fatalf("stored purpose = %q, want empty", runs[0].Purpose)
 	}
 }
 
-func TestRunStoresTheToolPurpose(t *testing.T) {
+func TestRunDoesNotStoreTheToolPurpose(t *testing.T) {
 	ts, login, _, _, conversationID := setupAssistantRun(t,
 		[]provider.Response{toolTurnDisplay("kubectl get pods"), textTurn("done")},
 		[]assistant.ExecResult{{ExitCode: 0}})
@@ -479,6 +479,7 @@ func TestRunStoresTheToolPurpose(t *testing.T) {
 		t.Fatalf("status = %d", resp.StatusCode)
 	}
 	body := readBody(t, resp)
+	// The live event carries the purpose for the thinking panel.
 	if !strings.Contains(body, `"purpose":"show"`) {
 		t.Fatalf("command_started does not carry the purpose:\n%s", body)
 	}
@@ -486,33 +487,13 @@ func TestRunStoresTheToolPurpose(t *testing.T) {
 	if err != nil || len(runs) != 1 {
 		t.Fatalf("tool runs = %d, err = %v", len(runs), err)
 	}
-	if runs[0].Purpose != "show" {
-		t.Fatalf("stored purpose = %q, want show", runs[0].Purpose)
+	// It must not be stored: after the run, the transcript has no model text.
+	if runs[0].Purpose != "" {
+		t.Fatalf("stored purpose = %q, want empty", runs[0].Purpose)
 	}
 }
 
-func TestPurposeLabelRemovesTheReasoning(t *testing.T) {
-	cases := []struct {
-		name    string
-		purpose string
-		want    string
-	}{
-		{"full-width parenthesis", "定位 ingress-nginx Pod（需要读取输出才能拼出 logs 命令）", "定位 ingress-nginx Pod"},
-		{"ascii parenthesis", "List the pods (needed before logs)", "List the pods"},
-		{"no reasoning", "Follow the Jenkins pod logs", "Follow the Jenkins pod logs"},
-		{"empty", "", ""},
-		{"caps a long label", strings.Repeat("a", 60), strings.Repeat("a", 48) + "…"},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			if got := purposeLabel(tc.purpose); got != tc.want {
-				t.Fatalf("purposeLabel(%q) = %q, want %q", tc.purpose, got, tc.want)
-			}
-		})
-	}
-}
-
-func TestRunKeepsTheReasoningLiveAndStoresTheShortLabel(t *testing.T) {
+func TestRunKeepsThePurposeLiveAndStoresNone(t *testing.T) {
 	const purpose = "定位 ingress-nginx Pod（需要读取输出才能拼出 logs 命令）"
 	ts, login, _, _, conversationID := setupAssistantRun(t,
 		[]provider.Response{toolTurnDisplayWithPurpose("kubectl get pods", purpose), textTurn("done")},
@@ -522,7 +503,7 @@ func TestRunKeepsTheReasoningLiveAndStoresTheShortLabel(t *testing.T) {
 		t.Fatalf("status = %d", resp.StatusCode)
 	}
 	body := readBody(t, resp)
-	// The live card gets the full text, reasoning included.
+	// The thinking panel gets the full sentence, reasoning included.
 	if !strings.Contains(body, `"purpose":"`+purpose+`"`) {
 		t.Fatalf("command_started does not carry the full purpose:\n%s", body)
 	}
@@ -530,14 +511,13 @@ func TestRunKeepsTheReasoningLiveAndStoresTheShortLabel(t *testing.T) {
 	if err != nil || len(runs) != 1 {
 		t.Fatalf("tool runs = %d, err = %v", len(runs), err)
 	}
-	// The stored row drops the parenthetical reasoning so it does not stay in the
-	// transcript after the run.
-	if runs[0].Purpose != "定位 ingress-nginx Pod" {
-		t.Fatalf("stored purpose = %q, want the short label", runs[0].Purpose)
+	// Nothing about the thinking is stored for the reloaded transcript.
+	if runs[0].Purpose != "" {
+		t.Fatalf("stored purpose = %q, want empty", runs[0].Purpose)
 	}
 }
 
-func TestConversationDetailTrimsAnOldPurpose(t *testing.T) {
+func TestConversationDetailHidesAnOldPurpose(t *testing.T) {
 	ts, login, _, _, conversationID := setupAssistantRun(t, nil, nil)
 	_, err := ts.db.CreateToolRun(context.Background(), store.NewToolRun{
 		ConversationID: mustUUID(t, conversationID),
@@ -564,8 +544,23 @@ func TestConversationDetailTrimsAnOldPurpose(t *testing.T) {
 	if len(detail.ToolRuns) != 1 {
 		t.Fatalf("tool runs = %d, want 1", len(detail.ToolRuns))
 	}
-	if detail.ToolRuns[0].Purpose != "定位 ingress-nginx Pod" {
-		t.Fatalf("response purpose = %q, want the short label", detail.ToolRuns[0].Purpose)
+	if detail.ToolRuns[0].Purpose != "" {
+		t.Fatalf("response purpose = %q, want empty", detail.ToolRuns[0].Purpose)
+	}
+}
+
+func TestRunEventMarksAFollowCommand(t *testing.T) {
+	ts, login, _, _, conversationID := setupAssistantRun(t,
+		[]provider.Response{toolTurnDisplay("kubectl logs -f deploy/web"), textTurn("done")},
+		[]assistant.ExecResult{{ExitCode: 0}})
+	resp := startAssistantRun(t, ts, login, conversationID, "show the logs")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d", resp.StatusCode)
+	}
+	body := readBody(t, resp)
+	// The client closes the thinking panel when the final follow command starts.
+	if !strings.Contains(body, `"follow":true`) {
+		t.Fatalf("command_started does not mark the follow command:\n%s", body)
 	}
 }
 

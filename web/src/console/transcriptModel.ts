@@ -36,15 +36,76 @@ export type ThreadItem =
   | { kind: 'message'; message: ConsoleMessage }
   | { kind: 'run'; run: ToolRunDTO };
 
+/**
+ * The cards the transcript shows. A user input that takes several model commands is one
+ * thinking turn: only its final command keeps a card; the earlier steps live in the
+ * thinking panel while the turn runs. Typed commands always keep their card.
+ */
+export function visibleRuns(
+  messages: ConsoleMessage[],
+  runs: ToolRunDTO[],
+): ToolRunDTO[] {
+  // Real user turns only: a tool result and the optimistic echo are not user input.
+  const turns = messages
+    .filter(
+      (message) =>
+        message.Role === 'user' &&
+        !message.ID.startsWith('pending-') &&
+        messageText(message.Content).trim() !== '',
+    )
+    .sort((left, right) => createdAt(left.CreatedAt) - createdAt(right.CreatedAt));
+
+  const lastAssistant = new Map<string, ToolRunDTO>();
+  const keep = new Set<string>();
+  for (const run of runs) {
+    if (run.Initiator !== 'assistant') {
+      keep.add(run.ID);
+      continue;
+    }
+    let turn = '';
+    for (const message of turns) {
+      if (createdAt(message.CreatedAt) <= createdAt(run.CreatedAt)) turn = message.ID;
+      else break;
+    }
+    if (turn === '') {
+      // The user message is not loaded yet; keeping the card is safer than hiding it.
+      keep.add(run.ID);
+      continue;
+    }
+    const previous = lastAssistant.get(turn);
+    if (!previous || createdAt(previous.CreatedAt) <= createdAt(run.CreatedAt)) {
+      lastAssistant.set(turn, run);
+    }
+  }
+  for (const run of lastAssistant.values()) keep.add(run.ID);
+  return runs.filter((run) => keep.has(run.ID));
+}
+
 function createdAt(value: string | undefined): number {
   const parsed = value ? Date.parse(value) : NaN;
   return Number.isNaN(parsed) ? Number.POSITIVE_INFINITY : parsed;
 }
 
+/** Tool call ids in one message, in the order the model listed them. */
+function toolCallIDs(content: unknown): string[] {
+  if (!Array.isArray(content)) return [];
+  const ids: string[] = [];
+  for (const block of content) {
+    if (!block || typeof block !== 'object') continue;
+    const record = block as Record<string, unknown>;
+    if (blockType(record) !== 'tool_call') continue;
+    const id = String(record.ToolCallID ?? record.tool_call_id ?? '');
+    if (id !== '') ids.push(id);
+  }
+  return ids;
+}
+
 /**
- * Messages and tool runs in the order they happened. A run renders before the first
- * message created after it, so each card stays beside the turn that produced it instead
- * of every card stacking at the bottom under later messages.
+ * Messages and tool runs in the order they happened. A run belongs to the assistant
+ * message whose tool call it executed. That message is saved after the whole turn, so
+ * its timestamp is later than the run's; matching the tool call id keeps the narration
+ * before its card. Runs without a matching message (typed commands, the live card) still
+ * interleave by time.
  */
 export function transcriptItems(
   messages: ConsoleMessage[],
@@ -56,20 +117,56 @@ export function transcriptItems(
   const sortedRuns = toolRuns
     .filter((run) => run.Status !== 'denied')
     .sort((left, right) => createdAt(left.CreatedAt) - createdAt(right.CreatedAt));
+
+  const byToolCall = new Map<string, ToolRunDTO[]>();
+  for (const run of sortedRuns) {
+    if (!run.ToolCallID) continue;
+    const runs = byToolCall.get(run.ToolCallID);
+    if (runs) runs.push(run);
+    else byToolCall.set(run.ToolCallID, [run]);
+  }
+  const grouped = new Set<string>();
+  for (const message of sortedMessages) {
+    for (const id of toolCallIDs(message.Content)) {
+      for (const run of byToolCall.get(id) ?? []) grouped.add(run.ID);
+    }
+  }
+
   const items: ThreadItem[] = [];
+  const placed = new Set<string>();
   let runIndex = 0;
   for (const message of sortedMessages) {
-    while (
-      runIndex < sortedRuns.length &&
-      createdAt(sortedRuns[runIndex].CreatedAt) < createdAt(message.CreatedAt)
-    ) {
-      items.push({ kind: 'run', run: sortedRuns[runIndex] });
-      runIndex += 1;
+    while (runIndex < sortedRuns.length) {
+      const run = sortedRuns[runIndex];
+      // A grouped run is placed after the message that announced it, not by time.
+      if (placed.has(run.ID) || grouped.has(run.ID)) {
+        runIndex += 1;
+        continue;
+      }
+      if (createdAt(run.CreatedAt) < createdAt(message.CreatedAt)) {
+        items.push({ kind: 'run', run });
+        placed.add(run.ID);
+        runIndex += 1;
+      } else {
+        break;
+      }
     }
     items.push({ kind: 'message', message });
+    // The narration comes first; the card is the tool call it announced.
+    for (const id of toolCallIDs(message.Content)) {
+      for (const run of byToolCall.get(id) ?? []) {
+        if (placed.has(run.ID)) continue;
+        items.push({ kind: 'run', run });
+        placed.add(run.ID);
+      }
+    }
   }
   while (runIndex < sortedRuns.length) {
-    items.push({ kind: 'run', run: sortedRuns[runIndex] });
+    const run = sortedRuns[runIndex];
+    if (!placed.has(run.ID)) {
+      items.push({ kind: 'run', run });
+      placed.add(run.ID);
+    }
     runIndex += 1;
   }
   return items;

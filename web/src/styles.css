@@ -1205,18 +1205,9 @@ body {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
+  justify-content: flex-end;
   gap: 8px;
   padding: 8px 10px 0;
-}
-
-.cmd-purpose {
-  font-size: 12.5px;
-  font-weight: 600;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  flex: 1 1 auto;
 }
 
 .badge {
@@ -1233,41 +1224,90 @@ body {
 .badge.ro { background: #e7f6ec; color: #15803d; }
 .badge.mut { background: #fdf3dd; color: #b45309; }
 .badge.run {
-  position: relative;
-  overflow: hidden;
   background: #e0f5f8;
   color: #0e7490;
-  animation: running-pulse 1.8s ease-in-out infinite;
+  animation: running-glow 2s ease-in-out infinite;
 }
 
-/* A streaming command's badge catches the light: a soft pulse plus a sweep. */
-.badge.run::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  transform: translateX(-120%);
-  background: linear-gradient(105deg, transparent 30%, rgba(255, 255, 255, 0.8) 50%, transparent 70%);
-  animation: running-shine 1.8s ease-in-out infinite;
-}
-
-@keyframes running-pulse {
+/* A streaming command's badge breathes a soft halo; no sweep. */
+@keyframes running-glow {
   0%, 100% { box-shadow: 0 0 0 0 rgba(14, 116, 144, 0); }
-  50% { box-shadow: 0 0 0 3px rgba(14, 116, 144, 0.16); }
-}
-
-@keyframes running-shine {
-  0%, 55% { transform: translateX(-120%); }
-  85%, 100% { transform: translateX(120%); }
+  50% { box-shadow: 0 0 0 4px rgba(14, 116, 144, 0.14), 0 0 12px rgba(34, 211, 238, 0.35); }
 }
 
 @media (prefers-reduced-motion: reduce) {
   .badge.run { animation: none; }
-  .badge.run::after { display: none; animation: none; }
 }
 .badge.done { background: #f7f9fc; color: #64748b; }
 .badge.init { background: #eef2f7; color: #475569; }
 .badge.stopped { background: #f1f5f9; color: #475569; }
+
+/* Live thinking panel: centered, plain text, no controls. The gray surface separates it
+   from the white command cards; Stop closes it. */
+.console-thinking {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  z-index: 40;
+  width: min(520px, calc(100vw - 36px));
+  max-height: min(40vh, 340px);
+  overflow: auto;
+  padding: 18px 20px 17px;
+  border: 1px solid #d5dee8;
+  border-radius: 14px;
+  background: #f1f5f9;
+  box-shadow: 0 18px 40px rgba(15, 23, 42, 0.12);
+  color: #334155;
+  pointer-events: auto;
+}
+
+.console-thinking-head {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  color: #64748b;
+  font-size: 10px;
+  font-weight: 750;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+.console-thinking-dots { display: inline-flex; gap: 3px; }
+
+.console-thinking-dots i {
+  width: 4.5px;
+  height: 4.5px;
+  border-radius: 50%;
+  background: #0e7490;
+  animation: console-thinking-dot 1.15s ease-in-out infinite;
+}
+
+.console-thinking-dots i:nth-child(2) { animation-delay: 0.14s; }
+.console-thinking-dots i:nth-child(3) { animation-delay: 0.28s; }
+
+.console-thinking-body {
+  margin-top: 11px;
+  font-size: 13px;
+  line-height: 1.7;
+}
+
+.console-thinking-body p {
+  margin: 0 0 7px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.console-thinking-body p:last-child { margin-bottom: 0; }
+
+@keyframes console-thinking-dot {
+  0%, 100% { opacity: 0.28; transform: translateY(0); }
+  45% { opacity: 1; transform: translateY(-2px); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .console-thinking-dots i { animation: none; }
+}
 
 .cmd-line {
   margin: 6px 10px 0;
