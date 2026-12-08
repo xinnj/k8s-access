@@ -106,7 +106,7 @@ export default function CommandCard({
   return (
     <div className={`cmd cmd-${badgeClass}`}>
       <div className="cmd-top">
-        {/* The model's progress lives in the live thinking panel, never on the card. */}
+        {/* A card records the command; the model's thinking is narrated in the conversation. */}
         <span className={`badge ${run.Classification === 'read_only' ? 'ro' : 'mut'}`}>
           {run.Classification === 'read_only' ? 'read-only' : 'changes the cluster'}
         </span>

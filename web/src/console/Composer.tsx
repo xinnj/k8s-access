@@ -38,11 +38,8 @@ interface ComposerProps {
    * and the composer must name that phase rather than "waiting for the assistant". */
   commandRunning?: boolean;
   /** Called with the text of a send, so the transcript can show it at once instead of
-   * waiting for the stream to end and reload. The kind lets a question open the live
-   * thinking panel while a typed command does not. */
-  onSent?: (text: string, kind: 'command' | 'chat') => void;
-  /** Called when Stop is pressed, so the live thinking panel can close at once. */
-  onStopped?: () => void;
+   * waiting for the stream to end and reload. */
+  onSent?: (text: string) => void;
   /**
    * Text to put back into the box, e.g. a command the user canceled at the confirmation
    * card. The nonce makes the same text apply again on a later cancel.
@@ -73,7 +70,6 @@ export default function Composer({
   hasRunningRun = false,
   commandRunning = false,
   onSent,
-  onStopped,
   refill = null,
   onEvent,
   onFinished,
@@ -220,7 +216,6 @@ export default function Composer({
   // chat turn. The server holds one run per conversation, so the conversation is enough.
   const stop = async () => {
     if (!conversationId) return;
-    onStopped?.();
     setStopping(true);
     try {
       await stopConversation(conversationId);
@@ -251,7 +246,7 @@ export default function Composer({
     setBusyKind(kind);
     // Show the sent text in the conversation immediately; the server's copy replaces it
     // when the stream closes and the transcript reloads.
-    if (sentText.trim() !== '') onSent?.(sentText, kind);
+    if (sentText.trim() !== '') onSent?.(sentText);
     // The text now lives in the transcript, so the box empties at once. That is also
     // what lets the running placeholder be seen: a filled box hides it. Only a draft,
     // a refill or a restore may fill the box again while this send is open.

@@ -38,8 +38,8 @@ export type ThreadItem =
 
 /**
  * The cards the transcript shows. A user input that takes several model commands is one
- * thinking turn: only its final command keeps a card; the earlier steps live in the
- * thinking panel while the turn runs. Typed commands always keep their card.
+ * thinking turn: only its final command keeps a card; the earlier steps are narrated in
+ * the conversation. Typed commands always keep their card.
  */
 export function visibleRuns(
   messages: ConsoleMessage[],

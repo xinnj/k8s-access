@@ -22,10 +22,8 @@ import ConversationList from '../console/ConversationList';
 import { isAtBottom } from '../console/followScroll';
 import { applyLiveEvent, liveRunDTO, type LiveRun } from '../console/liveRun';
 import SearchBar from '../console/SearchBar';
-import ThinkingPanel from '../console/ThinkingPanel';
 import Transcript from '../console/Transcript';
 import { messageText, transcriptSearchItems, visibleRuns } from '../console/transcriptModel';
-import { nextThinking, startThinking, type ThinkingState } from '../console/thinking';
 import TitleBar from '../console/TitleBar';
 import { useTranscriptSearch } from '../console/useTranscriptSearch';
 import type { ConsoleEvent } from '../console/sse';
@@ -122,9 +120,6 @@ export default function ConsolePage({
   const liveRunRef = useRef<LiveRun | null>(null);
   const liveFlushedAt = useRef(0);
   const liveFlushTimer = useRef<number | null>(null);
-  // The model's live progress, shown centered while the turn thinks. `null` closes the
-  // panel. It is never stored, so the transcript does not show it after the run.
-  const [thinking, setThinking] = useState<ThinkingState | null>(null);
   // The composer's Up/Down history: what the user typed in this conversation.
   const userInputs = useMemo(
     () =>
@@ -187,15 +182,6 @@ export default function ConsolePage({
       },
     ]);
   }, []);
-
-  // A question opens the thinking panel at once; a typed command has no model turn.
-  const handleSent = useCallback(
-    (text: string, kind: 'command' | 'chat') => {
-      appendSentMessage(text);
-      if (kind === 'chat') setThinking(startThinking());
-    },
-    [appendSentMessage],
-  );
 
   const handleError = useCallback(
     (err: unknown) => {
@@ -347,7 +333,6 @@ export default function ConsolePage({
   useEffect(() => {
     liveRunRef.current = null;
     setLiveRun(null);
-    setThinking(null);
     if (liveFlushTimer.current !== null) {
       window.clearTimeout(liveFlushTimer.current);
       liveFlushTimer.current = null;
@@ -404,7 +389,6 @@ export default function ConsolePage({
 
   const onStreamEvent = useCallback(
     (event: ConsoleEvent) => {
-      setThinking((current) => nextThinking(current, event));
       const nextLive = applyLiveEvent(liveRunRef.current, event);
       if (nextLive !== liveRunRef.current) {
         liveRunRef.current = nextLive;
@@ -553,7 +537,7 @@ export default function ConsolePage({
         [...toolRuns.filter((run) => run.ID !== liveDTO.ID), liveDTO]
       : toolRuns;
     // A multi-step model turn keeps only its final command card; the earlier steps are
-    // the thinking panel's progress.
+    // narrated in the conversation.
     return visibleRuns(messages, runs);
   }, [toolRuns, liveDTO, messages]);
 
@@ -678,7 +662,6 @@ export default function ConsolePage({
                   onClick={jumpToLatest}
                 />
               ) : null}
-              {thinking ? <ThinkingPanel lines={thinking.lines} /> : null}
             </div>
             {confirmation ? (
               <ConfirmationCard
@@ -697,17 +680,13 @@ export default function ConsolePage({
               quotedRun={quotedRun}
               hasRunningRun={toolRuns.some((run) => run.Status === 'running')}
               commandRunning={liveRun !== null}
-              onSent={handleSent}
-              onStopped={() => setThinking(null)}
+              onSent={appendSentMessage}
               refill={composerRefill}
               onClearQuote={(runId) =>
                 setQuotedRun((current) => (current?.ID === runId ? null : current))
               }
               onEvent={onStreamEvent}
-              onFinished={() => {
-                setThinking(null);
-                void refreshAfterRun();
-              }}
+              onFinished={() => void refreshAfterRun()}
             />
           </main>
         </div>

@@ -90,31 +90,6 @@ test('renders the stored transcript and a command card', async ({ page }) => {
   await expect(page.getByText('assistant').first()).toBeVisible();
 });
 
-test('a stored card never shows the model purpose', async ({ page }) => {
-  // The server strips the purpose from stored rows; even if an old row still carries
-  // one, the card must not render it after the run.
-  await signedIn(page, {
-    '/api/v1/me/assistant/conversations/conv1': {
-      ...detail,
-      tool_runs: [{ ...toolRun, Purpose: 'Follow the Jenkins pod logs' }],
-    },
-  });
-  await page.goto('/#/console?cluster=c1&conversation=conv1');
-  const card = page.locator('div.cmd').first();
-  await expect(card).toBeVisible();
-  await expect(card.locator('.cmd-purpose')).toHaveCount(0);
-  await expect(card.locator('.cmd-line')).toContainText('kubectl get pods');
-});
-
-test('a typed card has no redundant title above it', async ({ page }) => {
-  await signedIn(page);
-  await page.goto('/#/console?cluster=c1&conversation=conv1');
-  // Wait for the card itself first; an empty page would pass a zero-count check.
-  await expect(page.locator('div.cmd').first()).toBeVisible();
-  // The default fixture is a typed command: the command line is the title.
-  await expect(page.locator('.cmd-purpose')).toHaveCount(0);
-});
-
 test('marks sensitive output as not sent to AI', async ({ page }) => {
   await signedIn(page, {
     '/api/v1/me/assistant/conversations/conv1': { ...detail, tool_runs: [sensitiveRun] },
@@ -622,7 +597,6 @@ test("live output stays pinned to its card's bottom", async ({ page }) => {
     command: 'kubectl -n my logs -f jenkins-0',
     classification: 'read_only',
     initiator: 'user',
-    purpose: 'Follow the Jenkins pod logs',
   });
   await signedIn(page, {
     '/api/v1/me/assistant/conversations/conv1': { ...detail, tool_runs: [] },
@@ -639,8 +613,6 @@ test("live output stays pinned to its card's bottom", async ({ page }) => {
   await page.getByRole('textbox', { name: /command or question/i }).fill('kubectl -n my logs -f jenkins-0');
   await page.getByRole('button', { name: 'Run' }).click();
   await expect(page.getByText('running').first()).toBeVisible();
-  // The purpose belongs to the thinking panel, never to the command card.
-  await expect(page.locator('.cmd-purpose')).toHaveCount(0);
   // Wait for the streamed text, not just the empty live card: an empty box is trivially
   // at its bottom.
   await expect(page.locator('.cmd-out pre')).toContainText('a fairly long log line');
@@ -654,7 +626,6 @@ test('the running badge shines while a command streams', async ({ page }) => {
     command: 'kubectl -n my logs -f jenkins-0',
     classification: 'read_only',
     initiator: 'user',
-    purpose: 'Follow the Jenkins pod logs',
   });
   await signedIn(page, {
     '/api/v1/me/assistant/conversations/conv1': { ...detail, tool_runs: [] },
@@ -674,81 +645,6 @@ test('the running badge shines while a command streams', async ({ page }) => {
   await expect(badge).toBeVisible();
   const animation = await badge.evaluate((el) => getComputedStyle(el).animationName);
   expect(animation).toBe('running-glow');
-});
-
-test('a question opens a conversation-centered thinking panel and Stop closes it', async ({ page }) => {
-  await signedIn(page, {
-    '/api/v1/me/assistant/conversations/conv1': { ...detail, tool_runs: [] },
-  });
-  // Hold the stream open: the panel lives from the send until Stop. A question posts to
-  // the conversation endpoint; only a typed command uses the console endpoint.
-  await page.route('**/k8s-access/api/v1/me/assistant/conversations/conv1/messages', () => {});
-  await page.route('**/k8s-access/api/v1/me/assistant/conversations/conv1/stop', (route) =>
-    route.fulfill({ status: 204 }),
-  );
-  await page.goto('/#/console?cluster=c1&conversation=conv1');
-  await page.getByRole('textbox', { name: /command or question/i }).fill('show me the ingress logs');
-  await page.getByRole('button', { name: 'Send' }).click();
-  // The input is in the transcript before the panel is on screen.
-  await expect(page.getByText('show me the ingress logs')).toBeVisible();
-  const panel = page.locator('.console-thinking');
-  await expect(panel).toBeVisible();
-  await expect(panel).toContainText('Thinking');
-  // No close button: Stop is the only way out.
-  await expect(panel.locator('button')).toHaveCount(0);
-  const box = await panel.boundingBox();
-  const thread = await page.locator('.console-thread-wrap').boundingBox();
-  expect(box).not.toBeNull();
-  expect(thread).not.toBeNull();
-  if (box && thread) {
-    expect(Math.abs(box.x + box.width / 2 - (thread.x + thread.width / 2))).toBeLessThanOrEqual(2);
-    expect(Math.abs(box.y + box.height / 2 - (thread.y + thread.height / 2))).toBeLessThanOrEqual(2);
-  }
-  await page.getByRole('button', { name: 'Stop' }).click();
-  await expect(panel).toHaveCount(0);
-});
-
-test('a follow command closes the thinking panel and shows its normal card', async ({ page }) => {
-  const started = JSON.stringify({
-    type: 'command_started',
-    tool_run_id: 'r1',
-    command: 'kubectl -n my logs -f jenkins-0',
-    classification: 'read_only',
-    initiator: 'assistant',
-    purpose: '持续跟踪 jenkins-0 的日志',
-    follow: true,
-  });
-  await signedIn(page, {
-    '/api/v1/me/assistant/conversations/conv1': { ...detail, tool_runs: [] },
-  });
-  await page.route('**/k8s-access/api/v1/me/assistant/conversations/conv1/messages', (route) =>
-    route.fulfill({
-      status: 200,
-      contentType: 'text/event-stream',
-      body: `data: ${started}\n\n`,
-    }),
-  );
-  await page.goto('/#/console?cluster=c1&conversation=conv1');
-  await page.getByRole('textbox', { name: /command or question/i }).fill('show the Jenkins logs');
-  await page.getByRole('button', { name: 'Send' }).click();
-  await expect(page.locator('.console-thinking')).toHaveCount(0);
-  const card = page.locator('div.cmd').first();
-  await expect(card).toBeVisible();
-  await expect(card.locator('.cmd-purpose')).toHaveCount(0);
-  await expect(card.locator('.cmd-line')).toContainText('kubectl -n my logs -f jenkins-0');
-});
-
-test('a typed command does not open the thinking panel', async ({ page }) => {
-  await signedIn(page, {
-    '/api/v1/me/assistant/conversations/conv1': { ...detail, tool_runs: [] },
-  });
-  await page.route('**/k8s-access/api/v1/me/assistant/console/messages', (route) =>
-    route.fulfill({ status: 200, contentType: 'text/event-stream', body: '' }),
-  );
-  await page.goto('/#/console?cluster=c1&conversation=conv1');
-  await page.getByRole('textbox', { name: /command or question/i }).fill('kubectl get pods');
-  await page.getByRole('button', { name: 'Run' }).click();
-  await expect(page.locator('.console-thinking')).toHaveCount(0);
 });
 
 test('a stored running row and its live card render as one card', async ({ page }) => {

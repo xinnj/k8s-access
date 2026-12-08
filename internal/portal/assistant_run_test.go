@@ -132,7 +132,7 @@ func setupAssistantRunWith(t *testing.T, responses []provider.Response, results 
 
 func toolTurn(command string) provider.Response {
 	input, _ := json.Marshal(map[string]any{
-		"command": command, "read_output": true, "purpose": "check",
+		"command": command, "read_output": true,
 	})
 	return provider.Response{
 		StopReason: "tool_use",
@@ -144,19 +144,7 @@ func toolTurn(command string) provider.Response {
 
 func toolTurnDisplay(command string) provider.Response {
 	input, _ := json.Marshal(map[string]any{
-		"command": command, "read_output": false, "purpose": "show",
-	})
-	return provider.Response{
-		StopReason: "tool_use",
-		Content: []provider.Block{
-			{Type: "tool_call", ToolCallID: "c1", ToolName: "run_command", Input: input},
-		},
-	}
-}
-
-func toolTurnDisplayWithPurpose(command, purpose string) provider.Response {
-	input, _ := json.Marshal(map[string]any{
-		"command": command, "read_output": false, "purpose": purpose,
+		"command": command, "read_output": false,
 	})
 	return provider.Response{
 		StopReason: "tool_use",
@@ -464,57 +452,6 @@ func TestApprovedMutationReusesTheConfirmationRow(t *testing.T) {
 	if runs[0].Status != "finished" {
 		t.Fatalf("run status = %q, want finished", runs[0].Status)
 	}
-	// The purpose is live-only now; the stored row must not keep it.
-	if runs[0].Purpose != "" {
-		t.Fatalf("stored purpose = %q, want empty", runs[0].Purpose)
-	}
-}
-
-func TestRunDoesNotStoreTheToolPurpose(t *testing.T) {
-	ts, login, _, _, conversationID := setupAssistantRun(t,
-		[]provider.Response{toolTurnDisplay("kubectl get pods"), textTurn("done")},
-		[]assistant.ExecResult{{ExitCode: 0}})
-	resp := startAssistantRun(t, ts, login, conversationID, "show the pods")
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("status = %d", resp.StatusCode)
-	}
-	body := readBody(t, resp)
-	// The live event carries the purpose for the thinking panel.
-	if !strings.Contains(body, `"purpose":"show"`) {
-		t.Fatalf("command_started does not carry the purpose:\n%s", body)
-	}
-	runs, err := ts.db.ListToolRuns(context.Background(), mustUUID(t, conversationID))
-	if err != nil || len(runs) != 1 {
-		t.Fatalf("tool runs = %d, err = %v", len(runs), err)
-	}
-	// It must not be stored: after the run, the transcript has no model text.
-	if runs[0].Purpose != "" {
-		t.Fatalf("stored purpose = %q, want empty", runs[0].Purpose)
-	}
-}
-
-func TestRunKeepsThePurposeLiveAndStoresNone(t *testing.T) {
-	const purpose = "定位 ingress-nginx Pod（需要读取输出才能拼出 logs 命令）"
-	ts, login, _, _, conversationID := setupAssistantRun(t,
-		[]provider.Response{toolTurnDisplayWithPurpose("kubectl get pods", purpose), textTurn("done")},
-		[]assistant.ExecResult{{ExitCode: 0}})
-	resp := startAssistantRun(t, ts, login, conversationID, "find the pods")
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("status = %d", resp.StatusCode)
-	}
-	body := readBody(t, resp)
-	// The thinking panel gets the full sentence, reasoning included.
-	if !strings.Contains(body, `"purpose":"`+purpose+`"`) {
-		t.Fatalf("command_started does not carry the full purpose:\n%s", body)
-	}
-	runs, err := ts.db.ListToolRuns(context.Background(), mustUUID(t, conversationID))
-	if err != nil || len(runs) != 1 {
-		t.Fatalf("tool runs = %d, err = %v", len(runs), err)
-	}
-	// Nothing about the thinking is stored for the reloaded transcript.
-	if runs[0].Purpose != "" {
-		t.Fatalf("stored purpose = %q, want empty", runs[0].Purpose)
-	}
 }
 
 func TestConversationDetailHidesAnOldPurpose(t *testing.T) {
@@ -546,21 +483,6 @@ func TestConversationDetailHidesAnOldPurpose(t *testing.T) {
 	}
 	if detail.ToolRuns[0].Purpose != "" {
 		t.Fatalf("response purpose = %q, want empty", detail.ToolRuns[0].Purpose)
-	}
-}
-
-func TestRunEventMarksAFollowCommand(t *testing.T) {
-	ts, login, _, _, conversationID := setupAssistantRun(t,
-		[]provider.Response{toolTurnDisplay("kubectl logs -f deploy/web"), textTurn("done")},
-		[]assistant.ExecResult{{ExitCode: 0}})
-	resp := startAssistantRun(t, ts, login, conversationID, "show the logs")
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("status = %d", resp.StatusCode)
-	}
-	body := readBody(t, resp)
-	// The client closes the thinking panel when the final follow command starts.
-	if !strings.Contains(body, `"follow":true`) {
-		t.Fatalf("command_started does not mark the follow command:\n%s", body)
 	}
 }
 

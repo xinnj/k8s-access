@@ -288,7 +288,7 @@ func (s *Server) runTypedCommand(ctx context.Context, conversation *store.Conver
 	if parsed.Verdict.Kind != assistant.KindMutation {
 		emit(assistant.Event{Type: "command_started", ToolRunID: toolRunID, Command: content,
 			Kind: parsed.Verdict.Reason, Classification: classificationName(parsed.Verdict.Kind),
-			Initiator: "user", Follow: parsed.Follow})
+			Initiator: "user"})
 	}
 	// The confirmer and the sink are separate objects; Finish records duration from
 	// started, so seed it here for the mutation path where Record was not called.
