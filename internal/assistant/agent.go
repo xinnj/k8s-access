@@ -3,6 +3,7 @@ package assistant
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -255,11 +256,21 @@ func runOneCommand(ctx context.Context, cfg AgentConfig, call provider.Block, em
 	})
 	if err != nil {
 		interrupted := ctx.Err() != nil
-		emit(Event{Type: "command_finished", ToolRunID: toolRunID, Command: input.Command, Reason: err.Error(), ExitCode: -1})
+		reason := err.Error()
+		toolMessage := fmt.Sprintf("command failed to run: %v", err)
+		if errors.Is(err, ErrUserStopped) {
+			// A follow the user ended with Stop is not a failure: its output stays in
+			// their card, and retrying it would just restart the same watch.
+			interrupted = true
+			reason = "stopped by the user"
+			toolMessage = "the user stopped this run. The output it produced stays in " +
+				"their command card and is not sent to you; do not retry unless the user asks."
+		}
+		emit(Event{Type: "command_finished", ToolRunID: toolRunID, Command: input.Command, Reason: reason, ExitCode: -1})
 		if cfg.Tools != nil {
 			_ = cfg.Tools.Finish(ctx, toolRunID, ExecResult{ExitCode: -1}, capture.Output(), interrupted, "")
 		}
-		return toolResult(call.ToolCallID, fmt.Sprintf("command failed to run: %v", err), true)
+		return toolResult(call.ToolCallID, toolMessage, true)
 	}
 
 	output := capture.Output()

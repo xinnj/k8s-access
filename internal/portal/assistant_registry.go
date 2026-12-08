@@ -20,8 +20,32 @@ type runHandle struct {
 	userID         uuid.UUID
 	Stream         *assistant.Stream
 	stop           func()
-	pendingMu      sync.Mutex
-	pending        map[string]chan bool
+	stopMu         sync.Mutex
+	// stopFollow cancels the display follow that is in flight, if any. While it is set,
+	// Stop ends that follow and leaves the turn alive so the model can answer.
+	stopFollow func()
+	pendingMu  sync.Mutex
+	pending    map[string]chan bool
+}
+
+// setFollowStop registers the cancel for the running display follow, or clears it.
+func (h *runHandle) setFollowStop(cancel func()) {
+	h.stopMu.Lock()
+	h.stopFollow = cancel
+	h.stopMu.Unlock()
+}
+
+// requestStop ends the running work: a display follow when one is in flight, else the
+// whole run.
+func (h *runHandle) requestStop() {
+	h.stopMu.Lock()
+	cancel := h.stopFollow
+	h.stopMu.Unlock()
+	if cancel != nil {
+		cancel()
+		return
+	}
+	h.stop()
 }
 
 // runRegistry tracks the one active run per conversation and the per-user cap.

@@ -44,6 +44,11 @@ type Executor interface {
 	Execute(ctx context.Context, req ExecRequest, onEvent func(ExecEvent)) (ExecResult, error)
 }
 
+// ErrUserStopped marks a display follow the user ended with Stop. It is not a failure:
+// the output so far stays in their card, and the model is told so instead of being handed
+// a raw cancellation.
+var ErrUserStopped = errors.New("stopped by the user")
+
 // SidecarExecutor talks to the executor sidecar over its unix socket.
 type SidecarExecutor struct {
 	socket string

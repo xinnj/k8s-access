@@ -531,3 +531,69 @@ func TestRunRecordsTheIdleReason(t *testing.T) {
 		t.Fatalf("stored finish reason = %q, want idle", runs[0].FinishReason)
 	}
 }
+
+func TestStopEndsOnlyTheRunningFollow(t *testing.T) {
+	// Stop during a model-driven display follow ends that follow, not the turn: the model
+	// must be told the user stopped it and get the chance to answer.
+	ts, login, fakeProvider, executorFake, conversationID := setupAssistantRunWith(t,
+		[]provider.Response{toolTurnDisplay("kubectl logs -f deploy/web"), textTurn("done")},
+		[]assistant.ExecResult{{ExitCode: -1}}, true)
+	requestDone := make(chan *http.Response, 1)
+	go func() {
+		requestDone <- startAssistantRun(t, ts, login, conversationID, "follow the logs")
+	}()
+	deadline := time.Now().Add(3 * time.Second)
+	for executorFake.count() == 0 && time.Now().Before(deadline) {
+		time.Sleep(20 * time.Millisecond)
+	}
+	if executorFake.count() == 0 {
+		t.Fatal("the follow never started")
+	}
+
+	stop := ts.doJSON(t, http.MethodPost,
+		"/api/v1/me/assistant/conversations/"+conversationID+"/stop", nil, login.CSRFToken)
+	_ = readBody(t, stop)
+	if stop.StatusCode != http.StatusNoContent {
+		t.Fatalf("stop status = %d, want 204", stop.StatusCode)
+	}
+	select {
+	case <-executorFake.cancelled:
+	case <-time.After(3 * time.Second):
+		t.Fatal("Stop did not cancel the follow")
+	}
+
+	// The turn continues: the model's next turn is delivered and the stream finishes.
+	var response *http.Response
+	select {
+	case response = <-requestDone:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the turn did not finish after the follow was stopped")
+	}
+	body := readBody(t, response)
+	if !strings.Contains(body, "done") {
+		t.Fatalf("the model did not answer after the stop:\n%s", body)
+	}
+	if !strings.Contains(body, `"reason":"stopped by the user"`) {
+		t.Fatalf("command_finished does not say the user stopped it:\n%s", body)
+	}
+
+	// The model received a tool result that names the stop, not a raw failure.
+	last := fakeProvider.requests[len(fakeProvider.requests)-1]
+	toolResult := ""
+	for _, block := range last.Messages[len(last.Messages)-1].Content {
+		if block.Type == "tool_result" {
+			toolResult = block.Text
+		}
+	}
+	if !strings.Contains(toolResult, "the user stopped this run") {
+		t.Fatalf("tool result = %q, want the stop named", toolResult)
+	}
+
+	runs, err := ts.db.ListToolRuns(context.Background(), mustUUID(t, conversationID))
+	if err != nil || len(runs) != 1 {
+		t.Fatalf("tool runs = %d, err = %v", len(runs), err)
+	}
+	if runs[0].Status != "interrupted" {
+		t.Fatalf("run status = %q, want interrupted", runs[0].Status)
+	}
+}

@@ -134,6 +134,9 @@ func (s *Server) startChatRun(w http.ResponseWriter, r *http.Request,
 		emit(assistant.Event{Type: "error", Reason: "could not prepare the chat token"})
 		return
 	}
+	// Stop must end a running display follow without killing the turn, so the model can
+	// still answer once the user has seen enough.
+	chatExec.followHandle = handle
 
 	systemPrompt := assistant.SystemPrompt(s.promptContext(ctx, user, conversation))
 	messages, err := s.conversationMessages(ctx, conversation.ID)
@@ -330,7 +333,7 @@ func (s *Server) handleAssistantStop(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "no active run")
 		return
 	}
-	handle.stop()
+	handle.requestStop()
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -620,6 +623,10 @@ type chatExecutor struct {
 	clusterName string
 	userEmail   string
 	base        assistant.Executor
+	// followHandle is the chat turn's run handle. When set, a display follow gets its own
+	// cancellation scope so Stop ends the follow and the turn continues; the typed path
+	// leaves it nil, because a typed Stop ends the whole run.
+	followHandle *runHandle
 }
 
 func (s *Server) newChatExecutor(ctx context.Context, user *store.User, conversation *store.Conversation) (*chatExecutor, error) {
@@ -661,9 +668,20 @@ func (c *chatExecutor) Execute(ctx context.Context, req assistant.ExecRequest, o
 		emit = func(assistant.ExecEvent) {}
 	}
 	req.Kubeconfig = kubeconfig
+	if req.Follow && c.followHandle != nil {
+		// A display follow runs in its own scope: Stop cancels it (with a cause the agent
+		// recognizes) and the turn ctx stays alive.
+		var stop context.CancelCauseFunc
+		ctx, stop = context.WithCancelCause(ctx)
+		c.followHandle.setFollowStop(func() { stop(assistant.ErrUserStopped) })
+		defer func() {
+			c.followHandle.setFollowStop(nil)
+			stop(nil)
+		}()
+	}
 	result, err := c.base.Execute(ctx, req, emit)
 	if err != nil {
-		return result, err
+		return result, stoppedError(ctx, err)
 	}
 	// Only a failed command is eligible. Streamed output is application data (it can be
 	// kubectl logs), so it is never inspected for authentication text.
@@ -678,7 +696,17 @@ func (c *chatExecutor) Execute(ctx context.Context, req assistant.ExecRequest, o
 	// The failed attempt's chunks already reached the card and the capture. Clear both;
 	// the handlers map this to a reset of the stored output.
 	emit(assistant.ExecEvent{Type: "reset"})
-	return c.base.Execute(ctx, req, emit)
+	result, err = c.base.Execute(ctx, req, emit)
+	return result, stoppedError(ctx, err)
+}
+
+// stoppedError translates the cancellation of a follow the user stopped into the sentinel
+// the agent recognizes; every other error is passed through unchanged.
+func stoppedError(ctx context.Context, err error) error {
+	if err != nil && errors.Is(context.Cause(ctx), assistant.ErrUserStopped) {
+		return assistant.ErrUserStopped
+	}
+	return err
 }
 
 // isUnauthorized matches the three places a rejected chat token is reported: the API
