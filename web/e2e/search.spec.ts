@@ -103,6 +103,18 @@ test('opens the same search bar with Ctrl+F', async ({ page }) => {
   await expect(page.getByRole('search')).toBeVisible();
 });
 
+test('closes the search bar on Escape from anywhere', async ({ page }) => {
+  await signedIn(page);
+  await page.goto('/#/console?cluster=c1&conversation=conv1');
+  await page.getByRole('button', { name: /search this conversation/i }).click();
+  await expect(page.getByRole('search')).toBeVisible();
+  // Focus leaves the search input when the user clicks a match or the transcript; Escape
+  // must still dismiss the bar.
+  await page.getByRole('textbox', { name: /command or question/i }).focus();
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('search')).toHaveCount(0);
+});
+
 test('counts matches in prose and inside command output', async ({ page }) => {
   await signedIn(page);
   await page.goto('/#/console?cluster=c1&conversation=conv1');

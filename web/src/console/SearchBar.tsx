@@ -28,6 +28,17 @@ export default function SearchBar({
     inputRef.current?.focus();
   }, []);
 
+  // Escape dismisses the bar even after focus moves to a match or the transcript.
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.isComposing) return;
+      event.preventDefault();
+      onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose]);
+
   const shown = total === 0 ? 0 : current + 1;
 
   return (
@@ -44,10 +55,6 @@ export default function SearchBar({
             event.preventDefault();
             if (event.shiftKey) onPrevious();
             else onNext();
-          }
-          if (event.key === 'Escape') {
-            event.preventDefault();
-            onClose();
           }
         }}
         allowClear={false}

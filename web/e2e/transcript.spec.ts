@@ -530,6 +530,35 @@ test("live output stays pinned to its card's bottom", async ({ page }) => {
   await expect.poll(() => outputDistance(page)).toBeLessThanOrEqual(24);
 });
 
+test('the running badge shines while a command streams', async ({ page }) => {
+  const started = JSON.stringify({
+    type: 'command_started',
+    tool_run_id: 'r1',
+    command: 'kubectl -n my logs -f jenkins-0',
+    classification: 'read_only',
+    initiator: 'user',
+    purpose: 'Follow the Jenkins pod logs',
+  });
+  await signedIn(page, {
+    '/api/v1/me/assistant/conversations/conv1': { ...detail, tool_runs: [] },
+  });
+  await page.route('**/k8s-access/api/v1/me/assistant/console/messages', (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: 'text/event-stream',
+      // No terminal event: the live card must stay in its running state.
+      body: `data: ${started}\n\n`,
+    }),
+  );
+  await page.goto('/#/console?cluster=c1&conversation=conv1');
+  await page.getByRole('textbox', { name: /command or question/i }).fill('kubectl -n my logs -f jenkins-0');
+  await page.getByRole('button', { name: 'Run' }).click();
+  const badge = page.locator('.badge.run');
+  await expect(badge).toBeVisible();
+  const animation = await badge.evaluate((el) => getComputedStyle(el).animationName);
+  expect(animation).not.toBe('none');
+});
+
 test('a stored running row and its live card render as one card', async ({ page }) => {
   // The transcript reload can fetch the row while its stream is still open. Drawing the
   // stored row too would show the same command twice, once stuck at "No output yet".

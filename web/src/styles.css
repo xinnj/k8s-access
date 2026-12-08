@@ -1232,7 +1232,39 @@ body {
 
 .badge.ro { background: #e7f6ec; color: #15803d; }
 .badge.mut { background: #fdf3dd; color: #b45309; }
-.badge.run { background: #e0f5f8; color: #0e7490; }
+.badge.run {
+  position: relative;
+  overflow: hidden;
+  background: #e0f5f8;
+  color: #0e7490;
+  animation: running-pulse 1.8s ease-in-out infinite;
+}
+
+/* A streaming command's badge catches the light: a soft pulse plus a sweep. */
+.badge.run::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  transform: translateX(-120%);
+  background: linear-gradient(105deg, transparent 30%, rgba(255, 255, 255, 0.8) 50%, transparent 70%);
+  animation: running-shine 1.8s ease-in-out infinite;
+}
+
+@keyframes running-pulse {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(14, 116, 144, 0); }
+  50% { box-shadow: 0 0 0 3px rgba(14, 116, 144, 0.16); }
+}
+
+@keyframes running-shine {
+  0%, 55% { transform: translateX(-120%); }
+  85%, 100% { transform: translateX(120%); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .badge.run { animation: none; }
+  .badge.run::after { display: none; animation: none; }
+}
 .badge.done { background: #f7f9fc; color: #64748b; }
 .badge.init { background: #eef2f7; color: #475569; }
 .badge.stopped { background: #f1f5f9; color: #475569; }
