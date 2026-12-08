@@ -168,6 +168,21 @@ export default function ConsolePage({
     setShowJump(false);
   };
 
+  // The transcript only reloads when the stream closes, and a follow can run for
+  // minutes. Show the sent text at once; the server's copy replaces it on reload.
+  const appendSentMessage = useCallback((text: string) => {
+    setMessages((current) => [
+      ...current,
+      {
+        ID: `pending-${Date.now()}-${Math.random().toString(36).slice(2)}`,
+        Role: 'user',
+        Content: [{ type: 'text', text }],
+        Seq: Number.MAX_SAFE_INTEGER,
+        CreatedAt: new Date().toISOString(),
+      },
+    ]);
+  }, []);
+
   const handleError = useCallback(
     (err: unknown) => {
       if (err instanceof ApiError && err.status === 401) {
@@ -237,12 +252,13 @@ export default function ConsolePage({
         const response = await fetchConversations(activeId);
         if (cancelled) return;
         setConversations(response.conversations);
-        // Open the conversation named in the URL, or the most recent one, so the
-        // composer always has somewhere to send a question.
-        const fromUrl = response.conversations.find((c) => c.id === conversationFromHash());
+        // The detail effect owns the conversation named in the URL, including the silent
+        // fallback when retention pruned it. Adopting the newest row here would change
+        // the open conversation first, cancel that request, and leave the dead id in the
+        // URL. Only an URL without a conversation picks the newest one.
+        if (conversationFromHash()) return;
         const fallback = response.conversations[0];
-        const next = fromUrl ?? fallback;
-        setActiveConversation(next ? next.id : '');
+        setActiveConversation(fallback ? fallback.id : '');
       } catch (err) {
         if (!cancelled) handleError(err);
       }
@@ -661,6 +677,9 @@ export default function ConsolePage({
               userInputs={userInputs}
               predictionKey={predictionKey}
               quotedRun={quotedRun}
+              hasRunningRun={toolRuns.some((run) => run.Status === 'running')}
+              commandRunning={liveRun !== null}
+              onSent={appendSentMessage}
               refill={composerRefill}
               onClearQuote={(runId) =>
                 setQuotedRun((current) => (current?.ID === runId ? null : current))

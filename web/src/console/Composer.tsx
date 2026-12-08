@@ -3,13 +3,22 @@ import { flushSync } from 'react-dom';
 import { Alert, Button, Input } from 'antd';
 import type { TextAreaRef } from 'antd/es/input/TextArea';
 import {
+  ApiError,
   BASE_PATH,
   fetchPrediction,
   isTypedCommand,
   stopConversation,
   type ToolRunDTO,
 } from '../api';
+import { commandPhase } from './composerPhase';
 import { streamAssistant, type ConsoleEvent } from './sse';
+
+/**
+ * A fetch the network layer rejected reports only "Failed to fetch"; a stream that ends
+ * early says the same thing in words the user can act on. Both mean the console lost
+ * the run, which the server marks interrupted.
+ */
+const CONNECTION_LOST = 'Connection lost before the command finished. Check the transcript.';
 
 interface ComposerProps {
   clusterId: string;
@@ -22,6 +31,15 @@ interface ComposerProps {
   /** The command whose output is attached; Send carries the user's question with it. */
   quotedRun?: ToolRunDTO | null;
   onClearQuote?: (runId: string) => void;
+  /** True when the transcript holds a run still marked running (another tab, or before
+   * a reload). Stop must stay reachable even though this tab has no stream to end. */
+  hasRunningRun?: boolean;
+  /** True while the live card shows a command streaming. A model turn can run a command,
+   * and the composer must name that phase rather than "waiting for the assistant". */
+  commandRunning?: boolean;
+  /** Called with the text of a send, so the transcript can show it at once instead of
+   * waiting for the stream to end and reload. */
+  onSent?: (text: string) => void;
   /**
    * Text to put back into the box, e.g. a command the user canceled at the confirmation
    * card. The nonce makes the same text apply again on a later cancel.
@@ -49,6 +67,9 @@ export default function Composer({
   predictionKey = '',
   quotedRun = null,
   onClearQuote,
+  hasRunningRun = false,
+  commandRunning = false,
+  onSent,
   refill = null,
   onEvent,
   onFinished,
@@ -115,13 +136,20 @@ export default function Composer({
   // A quote forces chat mode: the text is a requirement about the attached output, not a
   // command to run, even when it starts with kubectl or helm.
   const command = quotedRun ? false : isTypedCommand(text);
+  // The box empties on send, so the chip must remember what the open stream is doing;
+  // otherwise it would flip from "Command" to "Ask the AI" as soon as the text goes.
+  const commandMode = busy ? busyKind === 'command' : command;
   const trimmed = text.trim();
+
+  // A model turn that runs a command is in the command phase too: the live card is the
+  // evidence, whatever route the turn started on.
+  const runningPhase = commandPhase(busy, busyKind, commandRunning);
 
   const placeholder = useMemo(() => {
     // While something is in flight, say what it is. Send is disabled until it ends, so
     // inviting a send would be wrong.
     if (busy) {
-      return busyKind === 'command'
+      return runningPhase
         ? 'Command is running — Stop it or wait for it to finish.'
         : 'Waiting for the assistant…';
     }
@@ -131,13 +159,13 @@ export default function Composer({
     if (prediction) return prediction;
     if (aiEnabled) return 'Ask, or run a command…';
     return 'Run a command — kubectl … or helm …';
-  }, [busy, busyKind, prediction, aiEnabled, quotedRun]);
+  }, [busy, runningPhase, prediction, aiEnabled, quotedRun]);
 
   // The mode chip: a command runs directly. When AI is off, the chip must not invite a
   // question the Send button cannot send.
   const modeLabel = quotedRun
     ? 'Ask the AI · output attached'
-    : command
+    : commandMode
       ? 'Command · runs directly, no AI'
       : aiEnabled
         ? 'Ask the AI'
@@ -184,15 +212,23 @@ export default function Composer({
     }, trimmed, 'chat');
   };
 
-  // Stops the run this send started: a follow stream (logs -f, get -w) or a long chat
-  // turn. The server holds one run per conversation, so the conversation is enough.
+  // Stops the conversation's active run: a follow stream (logs -f, get -w) or a long
+  // chat turn. The server holds one run per conversation, so the conversation is enough.
   const stop = async () => {
     if (!conversationId) return;
     setStopping(true);
     try {
       await stopConversation(conversationId);
+      // A run stored by another tab (or before a reload) has no local stream whose close
+      // would reload the transcript; fetch the final row shortly after the stop.
+      if (!busy) window.setTimeout(() => onFinished?.(), 800);
     } catch (err) {
-      setNotice(err instanceof Error ? err.message : 'could not stop the run');
+      if (err instanceof ApiError && err.status === 404) {
+        // The run already ended; the refresh is what shows its final row.
+        window.setTimeout(() => onFinished?.(), 0);
+      } else {
+        setNotice(err instanceof Error ? err.message : 'could not stop the run');
+      }
     } finally {
       setStopping(false);
     }
@@ -208,6 +244,20 @@ export default function Composer({
     const refillsAtStart = refillNonce.current;
     setBusy(true);
     setBusyKind(kind);
+    // Show the sent text in the conversation immediately; the server's copy replaces it
+    // when the stream closes and the transcript reloads.
+    if (sentText.trim() !== '') onSent?.(sentText);
+    // The text now lives in the transcript, so the box empties at once. That is also
+    // what lets the running placeholder be seen: a filled box hides it. Only a draft,
+    // a refill or a restore may fill the box again while this send is open.
+    const setBoxText = (value: string) => {
+      textRef.current = value;
+      setText(value);
+    };
+    setBoxText('');
+    setPrediction('');
+    setHistoryIndex(-1);
+    draft.current = '';
     const controller = new AbortController();
     let finished = false;
     const trackFinish = (event: ConsoleEvent) => {
@@ -216,26 +266,31 @@ export default function Composer({
       }
       onEvent(event);
     };
+    // A send that never reached the cluster gives its text back; one the user replaced
+    // (a new draft or a canceled command handed back) must not be overwritten.
+    const restoreSentText = () => {
+      if (textRef.current !== '' || refillNonce.current !== refillsAtStart) return;
+      setBoxText(sentText);
+      inputRef.current?.focus();
+    };
     try {
       await streamAssistant(BASE_PATH, path, body, trackFinish, controller.signal);
       if (!finished) {
         // The stream ended mid-run: the command may still be running or the proxy cut it.
-        // Tell the user rather than leaving a spinner that never resolves.
-        setNotice('Connection lost before the command finished. Check the transcript.');
-      } else {
-        // Clear only what this send put there. A newer attachment or draft typed while
-        // the run was in flight must survive; analysis can take minutes. A refill that
-        // arrived since this send (a canceled confirmation) must survive too.
-        if (textRef.current === sentText && refillNonce.current === refillsAtStart) {
-          setText('');
-          setPrediction('');
-          setHistoryIndex(-1);
-          draft.current = '';
-        }
-        if (runId) onClearQuote?.(runId);
+        // Tell the user rather than leaving a spinner that never resolves, and let them
+        // retry with the text they sent.
+        setNotice(CONNECTION_LOST);
+        restoreSentText();
+      } else if (runId) {
+        // Only a send that finished clears its attachment; analysis can take minutes and
+        // another one may have been attached since.
+        onClearQuote?.(runId);
       }
     } catch (err) {
-      setNotice(err instanceof Error ? err.message : 'request failed');
+      setNotice(
+        err instanceof TypeError ? CONNECTION_LOST : err instanceof Error ? err.message : 'request failed',
+      );
+      restoreSentText();
     } finally {
       setBusy(false);
       setBusyKind(null);
@@ -332,7 +387,7 @@ export default function Composer({
         <span className={`console-mode${command ? ' cmd' : ''}`}>{modeLabel}</span>
         {/* One right-aligned group: Stop sits immediately left of the primary button. */}
         <div className="console-actions">
-          {busy && conversationId ? (
+          {(busy || hasRunningRun) && conversationId ? (
             <Button loading={stopping} onClick={() => void stop()}>
               Stop
             </Button>
@@ -343,7 +398,7 @@ export default function Composer({
             disabled={busy || (trimmed === '' && !quotedRun) || (!command && !aiEnabled)}
             onClick={() => void send()}
           >
-            {busy ? (busyKind === 'command' ? 'Running…' : 'Waiting…') : command ? 'Run' : 'Send'}
+            {busy ? (runningPhase ? 'Running…' : 'Waiting…') : command ? 'Run' : 'Send'}
           </Button>
         </div>
       </div>

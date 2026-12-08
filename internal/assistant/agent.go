@@ -57,7 +57,7 @@ type Confirmer interface {
 type ToolSink interface {
 	Record(ctx context.Context, call provider.Block, parsed *ParsedCommand, mode string) (toolRunID string, err error)
 	RecordExisting(ctx context.Context, toolRunID string, call provider.Block, parsed *ParsedCommand, mode string) error
-	Finish(ctx context.Context, toolRunID string, result ExecResult, output string, interrupted bool) error
+	Finish(ctx context.Context, toolRunID string, result ExecResult, output string, interrupted bool, reason string) error
 }
 
 // AgentConfig configures one agent run.
@@ -255,19 +255,19 @@ func runOneCommand(ctx context.Context, cfg AgentConfig, call provider.Block, em
 		interrupted := ctx.Err() != nil
 		emit(Event{Type: "command_finished", ToolRunID: toolRunID, Command: input.Command, Reason: err.Error(), ExitCode: -1})
 		if cfg.Tools != nil {
-			_ = cfg.Tools.Finish(ctx, toolRunID, ExecResult{ExitCode: -1}, capture.Output(), interrupted)
+			_ = cfg.Tools.Finish(ctx, toolRunID, ExecResult{ExitCode: -1}, capture.Output(), interrupted, "")
 		}
 		return toolResult(call.ToolCallID, fmt.Sprintf("command failed to run: %v", err), true)
 	}
 
 	output := capture.Output()
 	finishReason := ""
-	if result.ExitCode != 0 && result.StderrTail != "" && strings.HasPrefix(result.StderrTail, "idle timeout") {
+	if result.ExitCode != 0 && result.Reason == "idle" {
 		finishReason = "idle"
 	}
 	emit(Event{Type: "command_finished", ToolRunID: toolRunID, Command: input.Command, ExitCode: result.ExitCode, Reason: finishReason})
 	if cfg.Tools != nil {
-		_ = cfg.Tools.Finish(ctx, toolRunID, result, output, ctx.Err() != nil)
+		_ = cfg.Tools.Finish(ctx, toolRunID, result, output, ctx.Err() != nil, finishReason)
 	}
 	if result.ExitCode != 0 {
 		// The failure branch follows the same consent rule as success: sensitive output

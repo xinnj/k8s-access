@@ -83,7 +83,7 @@ func (f *fakeSink) RecordExisting(context.Context, string, provider.Block, *Pars
 	return nil
 }
 
-func (f *fakeSink) Finish(context.Context, string, ExecResult, string, bool) error {
+func (f *fakeSink) Finish(context.Context, string, ExecResult, string, bool, string) error {
 	f.finished++
 	return nil
 }
@@ -281,7 +281,9 @@ func TestAgentReportsWhichLimitStoppedACommand(t *testing.T) {
 		}},
 		{StopReason: "end_turn", Content: []provider.Block{{Type: "text", Text: "done"}}},
 	}}
-	executorFake := &fakeExecutor{result: ExecResult{ExitCode: -1, StderrTail: "idle timeout: no output for 5m0s"}}
+	// The sidecar names why it stopped on its exit event; that reason is what the card
+	// shows. The old stderr prefix this test used was never written by the sidecar.
+	executorFake := &fakeExecutor{result: ExecResult{ExitCode: -1, Reason: "idle"}}
 	var events []Event
 	if _, err := RunAgent(context.Background(), AgentConfig{
 		Provider: providerFake, Executor: executorFake, Confirmer: &fakeConfirmer{approved: true},

@@ -112,3 +112,33 @@ func TestSidecarExecutorReturnsStderrTail(t *testing.T) {
 		t.Fatalf("result = %+v", result)
 	}
 }
+
+func TestSidecarExecutorReturnsTheExitReason(t *testing.T) {
+	// The sidecar names why it stopped: idle, timeout, cancelled or failed. The portal
+	// needs the name so a quiet follow ends as "idle", not as a mysterious exit -1.
+	dir, err := os.MkdirTemp("/tmp", "k8sexec")
+	if err != nil {
+		t.Fatalf("mkdir temp: %v", err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	socket := filepath.Join(dir, "exec.sock")
+	listener, err := net.Listen("unix", socket)
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	server := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprintln(w, `{"type":"exit","exit_code":-1,"reason":"idle"}`)
+	})}
+	go server.Serve(listener)
+	defer server.Close()
+
+	result, err := NewSidecarExecutor(socket).Execute(context.Background(), ExecRequest{
+		Argv: []string{"kubectl", "logs", "-f", "deploy/web"}, Kubeconfig: []byte("x"),
+	}, func(ExecEvent) {})
+	if err != nil {
+		t.Fatalf("Execute: %v", err)
+	}
+	if result.ExitCode != -1 || result.Reason != "idle" {
+		t.Fatalf("result = %+v, want exit -1 with reason idle", result)
+	}
+}

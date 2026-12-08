@@ -92,6 +92,15 @@ func (s *Server) handleConsoleMessage(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
 	handle.stop = cancel
+	// A display follow is a watch: a sleeping tab or a network blip must not kill it.
+	// The run outlives the viewer's request, and Stop becomes the only early end; the
+	// follow and idle limits still bound it, and the stored row keeps its output.
+	if parsed.Follow && parsed.Verdict.Kind != assistant.KindMutation {
+		runCtx, runCancel := context.WithCancel(context.WithoutCancel(r.Context()))
+		defer runCancel()
+		ctx = runCtx
+		handle.stop = runCancel
+	}
 	if err := s.runs.start(conversation.ID, user.ID, handle); err != nil {
 		if errors.Is(err, errRunActive) {
 			writeError(w, http.StatusConflict, "the console is still working")
@@ -295,7 +304,7 @@ func (s *Server) runTypedCommand(ctx context.Context, conversation *store.Conver
 	executor, err := s.newChatExecutor(ctx, user, conversation)
 	if err != nil {
 		emit(assistant.Event{Type: "error", Reason: "could not prepare the chat token"})
-		_ = sink.Finish(ctx, toolRunID, assistant.ExecResult{ExitCode: -1}, "", ctx.Err() != nil)
+		_ = sink.Finish(ctx, toolRunID, assistant.ExecResult{ExitCode: -1}, "", ctx.Err() != nil, "")
 		return
 	}
 	result, err := executor.Execute(ctx, assistant.ExecRequest{
@@ -317,15 +326,15 @@ func (s *Server) runTypedCommand(ctx context.Context, conversation *store.Conver
 		interrupted := ctx.Err() != nil
 		// Store first, then announce: the console reloads the transcript on this event and
 		// must not see the row still running.
-		_ = sink.Finish(ctx, toolRunID, assistant.ExecResult{ExitCode: -1}, capture.Output(), interrupted)
+		_ = sink.Finish(ctx, toolRunID, assistant.ExecResult{ExitCode: -1}, capture.Output(), interrupted, "")
 		emit(assistant.Event{Type: "command_finished", ToolRunID: toolRunID, Command: content, Reason: err.Error(), ExitCode: -1})
 		return
 	}
 	finishReason := ""
-	if result.ExitCode != 0 && result.StderrTail != "" && strings.HasPrefix(result.StderrTail, "idle timeout") {
+	if result.ExitCode != 0 && result.Reason == "idle" {
 		finishReason = "idle"
 	}
-	_ = sink.Finish(ctx, toolRunID, result, capture.Output(), ctx.Err() != nil)
+	_ = sink.Finish(ctx, toolRunID, result, capture.Output(), ctx.Err() != nil, finishReason)
 	emit(assistant.Event{Type: "command_finished", ToolRunID: toolRunID, Command: content, ExitCode: result.ExitCode, Reason: finishReason})
 }
 

@@ -294,6 +294,8 @@ export interface ToolRunDTO {
   Output: string;
   OutputBytes: number;
   OutputLines: number;
+  /** Why the executor stopped the command: 'idle' after the no-output limit, else ''. */
+  FinishReason?: string;
   /** When the run started, used to place its card between the right messages. */
   CreatedAt?: string;
 }

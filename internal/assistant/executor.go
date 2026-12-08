@@ -34,6 +34,9 @@ type ExecEvent struct {
 type ExecResult struct {
 	ExitCode   int
 	StderrTail string
+	// Reason is why the sidecar stopped the command: "idle", "timeout", "cancelled",
+	// "failed", or empty when the command exited on its own.
+	Reason string
 }
 
 // Executor runs commands for the assistant.
@@ -134,6 +137,7 @@ func (e *SidecarExecutor) Execute(ctx context.Context, req ExecRequest, onEvent 
 		case "exit":
 			sawExit = true
 			result.ExitCode = event.ExitCode
+			result.Reason = event.Reason
 			if onEvent != nil {
 				onEvent(ExecEvent{Type: "exit", ExitCode: event.ExitCode})
 			}

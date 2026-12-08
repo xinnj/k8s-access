@@ -688,3 +688,120 @@ func TestTypedCommandOutputStaysOutOfModelContext(t *testing.T) {
 		}
 	}
 }
+
+func TestTypedIdleFollowRecordsTheIdleReason(t *testing.T) {
+	// A follow that goes quiet is stopped by the five-minute idle limit. That is not a
+	// failure: the card must be able to say "stopped after 5 minutes without output".
+	ts, login, _, _, cluster := setupTypedConsole(t,
+		[]assistant.ExecResult{{ExitCode: -1, Reason: "idle"}})
+	resp := ts.doJSON(t, http.MethodPost, "/api/v1/me/assistant/console/messages", map[string]any{
+		"cluster_id": cluster.ID.String(), "content": "kubectl logs -f deploy/web",
+	}, login.CSRFToken)
+	body := readBody(t, resp)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", resp.StatusCode, body)
+	}
+	if !strings.Contains(body, `"reason":"idle"`) {
+		t.Fatalf("command_finished does not carry the idle reason:\n%s", body)
+	}
+	admin, err := ts.db.GetUserByEmail(context.Background(), ts.cfg.DefaultAdminEmail)
+	if err != nil {
+		t.Fatalf("GetUserByEmail: %v", err)
+	}
+	list, err := ts.db.ListConversationsForUser(context.Background(), admin.ID, &cluster.ID)
+	if err != nil || len(list) != 1 {
+		t.Fatalf("conversations = %d, err = %v", len(list), err)
+	}
+	runs, err := ts.db.ListToolRuns(context.Background(), list[0].ID)
+	if err != nil || len(runs) != 1 {
+		t.Fatalf("tool runs = %d, err = %v", len(runs), err)
+	}
+	if runs[0].FinishReason != "idle" {
+		t.Fatalf("stored finish reason = %q, want idle", runs[0].FinishReason)
+	}
+}
+
+func TestTypedFollowSurvivesTheViewerDisconnect(t *testing.T) {
+	// A display follow is a watch: a sleeping tab or a network blip must not kill it.
+	// Only Stop ends it early; the follow and idle limits still bound it.
+	ts, login, _, fakeExecutor, cluster := setupTypedConsole(t,
+		[]assistant.ExecResult{{ExitCode: -1, Reason: "cancelled"}})
+	fakeExecutor.block = true
+	fakeExecutor.cancelled = make(chan struct{})
+	admin, err := ts.db.GetUserByEmail(context.Background(), ts.cfg.DefaultAdminEmail)
+	if err != nil {
+		t.Fatalf("GetUserByEmail: %v", err)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost,
+		ts.baseURL+"/api/v1/me/assistant/console/messages",
+		strings.NewReader(`{"cluster_id":"`+cluster.ID.String()+`","content":"kubectl logs -f deploy/web"}`))
+	if err != nil {
+		t.Fatalf("request: %v", err)
+	}
+	request.Header.Set("Content-Type", "application/json")
+	request.Header.Set(csrfHeaderName, login.CSRFToken)
+	done := make(chan error, 1)
+	go func() {
+		_, err := ts.client.Do(request)
+		done <- err
+	}()
+
+	var conversationID uuid.UUID
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		list, err := ts.db.ListConversationsForUser(context.Background(), admin.ID, &cluster.ID)
+		if err == nil && len(list) == 1 {
+			runs, err := ts.db.ListToolRuns(context.Background(), list[0].ID)
+			if err == nil && len(runs) == 1 && runs[0].Status == "running" {
+				conversationID = list[0].ID
+				break
+			}
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if conversationID == uuid.Nil {
+		cancel()
+		t.Fatal("the follow never started")
+	}
+
+	// The viewer goes away.
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(3 * time.Second):
+		t.Fatal("the request did not return after the disconnect")
+	}
+
+	time.Sleep(200 * time.Millisecond)
+	runs, err := ts.db.ListToolRuns(context.Background(), conversationID)
+	if err != nil || len(runs) != 1 {
+		t.Fatalf("tool runs = %d, err = %v", len(runs), err)
+	}
+	if runs[0].Status != "running" {
+		t.Fatalf("run status after the disconnect = %q, want still running", runs[0].Status)
+	}
+
+	// Stop is the only way to end it, and it must still find the detached run.
+	stopResp := ts.doJSON(t, http.MethodPost,
+		"/api/v1/me/assistant/conversations/"+conversationID.String()+"/stop", nil, login.CSRFToken)
+	_ = readBody(t, stopResp)
+	if stopResp.StatusCode != http.StatusNoContent {
+		t.Fatalf("stop status = %d, want 204", stopResp.StatusCode)
+	}
+	select {
+	case <-fakeExecutor.cancelled:
+	case <-time.After(3 * time.Second):
+		t.Fatal("Stop did not cancel the detached follow")
+	}
+	deadline = time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		runs, err = ts.db.ListToolRuns(context.Background(), conversationID)
+		if err == nil && len(runs) == 1 && runs[0].Status == "interrupted" {
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatalf("run status after Stop = %q, want interrupted", runs[0].Status)
+}

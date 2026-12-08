@@ -77,16 +77,19 @@ export default function CommandCard({
   // An interrupted run was stopped before it finished; drawn as "live" the card looks
   // like the command is still running.
   const stopped = run.Status === 'interrupted';
+  // A follow the executor stopped for silence is a stop, not a failure: the exit code
+  // would read as a crash, so the card shows the reason instead.
+  const idle = run.FinishReason === 'idle';
   // A stored row still marked running (started by another tab) or the live row built
   // from stream events both carry the running badge (D77).
   const isRunning = running || run.Status === 'running';
   const badgeClass =
-    run.Status === 'finished'
-      ? 'done'
-      : run.Status === 'awaiting_confirmation'
-        ? 'confirm'
-        : stopped
-          ? 'stopped'
+    run.Status === 'awaiting_confirmation'
+      ? 'confirm'
+      : stopped || idle
+        ? 'stopped'
+        : run.Status === 'finished'
+          ? 'done'
           : 'live';
   const initiatedBy = run.Initiator === 'user' ? 'you' : 'assistant';
 
@@ -110,7 +113,7 @@ export default function CommandCard({
         <span className="badge init">{initiatedBy}</span>
         {isRunning ? (
           <span className="badge run">running</span>
-        ) : stopped ? (
+        ) : stopped || idle ? (
           <span className="badge stopped">stopped</span>
         ) : run.ExitCode !== undefined && run.ExitCode !== null ? (
           <span className="badge done">
@@ -158,6 +161,7 @@ export default function CommandCard({
       <div className="cmd-foot">
         <span>
           {run.OutputBytes} bytes
+          {idle ? ' · stopped after 5 minutes without output' : ''}
           {run.Sensitive ? ' · not sent to AI' : ''}
         </span>
         <span className="cmd-acts">

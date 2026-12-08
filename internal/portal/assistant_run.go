@@ -551,7 +551,7 @@ func (sink *runToolSink) RecordExisting(ctx context.Context, toolRunID string, c
 	})
 }
 
-func (sink *runToolSink) Finish(ctx context.Context, toolRunID string, result assistant.ExecResult, output string, interrupted bool) error {
+func (sink *runToolSink) Finish(ctx context.Context, toolRunID string, result assistant.ExecResult, output string, interrupted bool, reason string) error {
 	id, err := uuid.Parse(toolRunID)
 	if err != nil {
 		return err
@@ -575,6 +575,7 @@ func (sink *runToolSink) Finish(ctx context.Context, toolRunID string, result as
 	if err := sink.s.db.UpdateToolRun(persistCtx, id, store.ToolRunUpdate{
 		Status: status, ExitCode: &exit, Output: &output,
 		OutputBytes: &bytes, OutputLines: &lines, FinishedAt: &finished,
+		FinishReason: reason,
 	}); err != nil {
 		return err
 	}

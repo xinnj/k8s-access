@@ -63,9 +63,12 @@ type ToolRun struct {
 	Output         string
 	OutputBytes    int64
 	OutputLines    int64
-	CreatedAt      time.Time
-	StartedAt      *time.Time
-	FinishedAt     *time.Time
+	// FinishReason names why an executor stopped the command (idle, timeout, cancelled);
+	// empty for a command that exited on its own.
+	FinishReason string
+	CreatedAt    time.Time
+	StartedAt    *time.Time
+	FinishedAt   *time.Time
 }
 
 // NewToolRun describes a tool run to create.
@@ -81,16 +84,17 @@ type NewToolRun struct {
 
 // ToolRunUpdate sets only the non-zero fields.
 type ToolRunUpdate struct {
-	Status      string
-	Mode        string
-	Command     string
-	Sensitive   *bool
-	ExitCode    *int
-	Output      *string
-	OutputBytes *int64
-	OutputLines *int64
-	StartedAt   *time.Time
-	FinishedAt  *time.Time
+	Status       string
+	Mode         string
+	Command      string
+	Sensitive    *bool
+	ExitCode     *int
+	Output       *string
+	OutputBytes  *int64
+	OutputLines  *int64
+	StartedAt    *time.Time
+	FinishedAt   *time.Time
+	FinishReason string
 }
 
 // CreateConversation inserts a conversation and returns it with the cluster name.
@@ -303,7 +307,7 @@ func (db *DB) CreateToolRun(ctx context.Context, p NewToolRun) (*ToolRun, error)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
 		RETURNING id, conversation_id, message_id, tool_call_id, command, classification,
 		          mode, initiator, status, sensitive, exit_code, output, output_bytes, output_lines,
-		          created_at, started_at, finished_at`,
+		          created_at, started_at, finished_at, finish_reason`,
 		uuid.New(), p.ConversationID, p.ToolCallID, p.Command, p.Classification,
 		p.Mode, p.Initiator, p.Status)
 	run, err := scanToolRun(row)
@@ -333,10 +337,11 @@ func (db *DB) UpdateToolRun(ctx context.Context, id uuid.UUID, p ToolRunUpdate) 
 		    output_bytes = COALESCE($8, output_bytes),
 		    output_lines = COALESCE($9, output_lines),
 		    started_at = COALESCE($10, started_at),
-		    finished_at = COALESCE($11, finished_at)
+		    finished_at = COALESCE($11, finished_at),
+		    finish_reason = COALESCE(NULLIF($12, ''), finish_reason)
 		WHERE id = $1`,
 		id, p.Status, p.Mode, p.Command, p.Sensitive, p.ExitCode, p.Output, p.OutputBytes,
-		p.OutputLines, startedAt, finishedAt)
+		p.OutputLines, startedAt, finishedAt, p.FinishReason)
 	if err != nil {
 		return fmt.Errorf("update tool run: %w", err)
 	}
@@ -351,7 +356,7 @@ func (db *DB) ListToolRuns(ctx context.Context, conversationID uuid.UUID) ([]Too
 	rows, err := db.Pool.Query(ctx, `
 		SELECT id, conversation_id, message_id, tool_call_id, command, classification,
 		       mode, initiator, status, sensitive, exit_code, output, output_bytes, output_lines,
-		       created_at, started_at, finished_at
+		       created_at, started_at, finished_at, finish_reason
 		FROM assistant_tool_runs
 		WHERE conversation_id = $1
 		ORDER BY created_at, id`, conversationID)
@@ -379,7 +384,7 @@ func (db *DB) GetToolRunForUser(ctx context.Context, id, userID uuid.UUID) (*Too
 	row := db.Pool.QueryRow(ctx, `
 		SELECT r.id, r.conversation_id, r.message_id, r.tool_call_id, r.command,
 		       r.classification, r.mode, r.initiator, r.status, r.sensitive, r.exit_code, r.output,
-		       r.output_bytes, r.output_lines, r.created_at, r.started_at, r.finished_at
+		       r.output_bytes, r.output_lines, r.created_at, r.started_at, r.finished_at, r.finish_reason
 		FROM assistant_tool_runs r
 		JOIN assistant_conversations c ON c.id = r.conversation_id
 		WHERE r.id = $1 AND c.user_id = $2`, id, userID)
@@ -434,7 +439,7 @@ func scanToolRun(row rowScanner) (*ToolRun, error) {
 		&run.ID, &run.ConversationID, &run.MessageID, &run.ToolCallID, &run.Command,
 		&run.Classification, &run.Mode, &run.Initiator, &run.Status, &run.Sensitive, &run.ExitCode,
 		&run.Output, &run.OutputBytes, &run.OutputLines, &run.CreatedAt,
-		&run.StartedAt, &run.FinishedAt,
+		&run.StartedAt, &run.FinishedAt, &run.FinishReason,
 	); err != nil {
 		return nil, err
 	}

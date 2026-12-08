@@ -548,6 +548,30 @@ test('a stored running row and its live card render as one card', async ({ page 
   await expect(page.locator('div.cmd')).toHaveCount(1);
 });
 
+test('an idle-stopped follow says why instead of exit -1', async ({ page }) => {
+  // The executor stops a follow after five minutes without output. That is a stop, not
+  // a crash: the card must say so and must not offer a failure-looking exit -1.
+  const idleRun = {
+    ...toolRun,
+    ID: 'run-idle',
+    Command: 'kubectl -n my logs -f deploy/web',
+    Status: 'finished',
+    FinishReason: 'idle',
+    ExitCode: -1,
+    Output: 'first line\nsecond line',
+    OutputBytes: 23,
+    OutputLines: 2,
+  };
+  await signedIn(page, {
+    '/api/v1/me/assistant/conversations/conv1': { ...detail, tool_runs: [idleRun] },
+  });
+  await page.goto('/#/console?cluster=c1&conversation=conv1');
+  const card = page.locator('div.cmd', { hasText: 'kubectl -n my logs -f deploy/web' });
+  await expect(card.locator('.badge.stopped')).toHaveText('stopped');
+  await expect(card.getByText(/stopped after 5 minutes without output/i)).toBeVisible();
+  await expect(card.getByText('exit -1')).toHaveCount(0);
+});
+
 test('a medium output fits without a scrollbar', async ({ page }) => {
   // 15 lines overflow the old 96px cap. They should still fit: a scrollbar is for very
   // long output, not for an ordinary pod list.
@@ -607,4 +631,7 @@ test('survives a truncated stream without hanging on working', async ({ page }) 
   // say so rather than spinning forever.
   await expect(page.getByText(/connection lost/i).first()).toBeVisible();
   await expect(page.getByRole('button', { name: 'Run' })).toBeEnabled();
+  // The box emptied on send; a connection that died mid-run gives the text back.
+  await expect(page.getByRole('textbox', { name: /command or question/i }))
+    .toHaveValue('kubectl get pods');
 });

@@ -484,3 +484,25 @@ func TestRunUsesConfiguredLimitsAndMaxTokens(t *testing.T) {
 		t.Fatalf("max tokens = %v, want the settings value 8192", fakeProvider.requests[0].MaxTokens)
 	}
 }
+
+func TestRunRecordsTheIdleReason(t *testing.T) {
+	// The model-driven follow stops on the same idle limit; its card must say why too.
+	ts, login, _, _, conversationID := setupAssistantRun(t,
+		[]provider.Response{toolTurnDisplay("kubectl logs -f deploy/web"), textTurn("done")},
+		[]assistant.ExecResult{{ExitCode: -1, Reason: "idle"}})
+	resp := startAssistantRun(t, ts, login, conversationID, "watch the logs")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d", resp.StatusCode)
+	}
+	body := readBody(t, resp)
+	if !strings.Contains(body, `"reason":"idle"`) {
+		t.Fatalf("command_finished does not carry the idle reason:\n%s", body)
+	}
+	runs, err := ts.db.ListToolRuns(context.Background(), mustUUID(t, conversationID))
+	if err != nil || len(runs) != 1 {
+		t.Fatalf("tool runs = %d, err = %v", len(runs), err)
+	}
+	if runs[0].FinishReason != "idle" {
+		t.Fatalf("stored finish reason = %q, want idle", runs[0].FinishReason)
+	}
+}
