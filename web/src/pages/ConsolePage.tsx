@@ -19,6 +19,7 @@ import {
 import Composer from '../console/Composer';
 import ConfirmationCard from '../console/ConfirmationCard';
 import ConversationList from '../console/ConversationList';
+import { isAtBottom } from '../console/followScroll';
 import { applyLiveEvent, liveRunDTO, type LiveRun } from '../console/liveRun';
 import SearchBar from '../console/SearchBar';
 import Transcript from '../console/Transcript';
@@ -142,8 +143,7 @@ export default function ConsolePage({
   const updateJump = useCallback(() => {
     const thread = threadRef.current;
     if (!thread) return;
-    const distance = thread.scrollHeight - thread.clientHeight - thread.scrollTop;
-    const atBottom = distance <= 24;
+    const atBottom = isAtBottom(thread.scrollTop, thread.scrollHeight, thread.clientHeight);
     stuckToBottom.current = atBottom;
     setShowJump(!atBottom && thread.scrollHeight > thread.clientHeight);
   }, []);
@@ -152,12 +152,13 @@ export default function ConsolePage({
   // reading the bottom. Scrolling up turns that off until they jump back. `loading` and
   // the cluster list are dependencies because they gate whether the thread is mounted:
   // messages can arrive before either gate opens, leaving the ref null when this first
-  // runs — and a missing ref must not lose the initial scroll.
+  // runs — and a missing ref must not lose the initial scroll. `liveRun` is a dependency
+  // because a streaming command grows its card between transcript reloads.
   useEffect(() => {
     const thread = threadRef.current;
     if (!thread || !stuckToBottom.current) return;
     thread.scrollTop = thread.scrollHeight;
-  }, [messages, toolRuns, loading, clusters.length]);
+  }, [messages, toolRuns, loading, clusters.length, liveRun]);
 
   const jumpToLatest = () => {
     const thread = threadRef.current;
@@ -513,7 +514,13 @@ export default function ConsolePage({
   // badges a stored row carries.
   const liveDTO = useMemo(() => (liveRun ? liveRunDTO(liveRun) : null), [liveRun]);
   const displayRuns = useMemo(
-    () => (liveDTO ? [...toolRuns, liveDTO] : toolRuns),
+    () =>
+      liveDTO
+        ? // A transcript reload can fetch the stored row while its stream is still open.
+          // The live card carries the output; the stored row would repeat the command as
+          // a second, empty card.
+          [...toolRuns.filter((run) => run.ID !== liveDTO.ID), liveDTO]
+        : toolRuns,
     [toolRuns, liveDTO],
   );
 

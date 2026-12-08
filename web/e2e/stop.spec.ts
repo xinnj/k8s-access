@@ -86,6 +86,84 @@ test('Stop appears while a send is in flight and stops the conversation run', as
   await expect(page.getByRole('button', { name: /^stop$/i })).toHaveCount(0);
 });
 
+test('a running command shows Running, a stop hint, and Stop just left of it', async ({ page }) => {
+  await signedIn(page);
+  let pending: Route | null = null;
+  await page.route('**/k8s-access/api/v1/me/assistant/console/messages', (route) => {
+    pending = route;
+  });
+
+  await page.goto('/#/console?cluster=c1&conversation=conv1');
+  const input = page.getByRole('textbox', { name: /command or question/i });
+  await input.fill('kubectl get pods -w');
+  await page.getByRole('button', { name: 'Run' }).click();
+
+  // The primary button keeps its place but names the state, and the placeholder says what
+  // is happening now instead of inviting a send the busy console would reject.
+  const running = page.getByRole('button', { name: 'Running…' });
+  await expect(running).toBeVisible();
+  await expect(running).toBeDisabled();
+  await expect(input).toHaveAttribute('placeholder', /command is running/i);
+  const stop = page.getByRole('button', { name: /^stop$/i });
+  await expect(stop).toBeVisible();
+
+  // The two buttons form one right-aligned group: Stop sits immediately left of the
+  // primary button, which still ends at the composer's right edge.
+  const stopBox = await stop.boundingBox();
+  const runningBox = await running.boundingBox();
+  const inputBox = await input.boundingBox();
+  expect(stopBox && runningBox && inputBox).toBeTruthy();
+  expect(stopBox!.x + stopBox!.width).toBeLessThanOrEqual(runningBox!.x);
+  expect(runningBox!.x - (stopBox!.x + stopBox!.width)).toBeLessThanOrEqual(24);
+  expect(Math.abs(inputBox!.x + inputBox!.width - (runningBox!.x + runningBox!.width)))
+    .toBeLessThanOrEqual(16);
+
+  await pending?.abort();
+});
+
+test('a question in flight shows Waiting and its own placeholder', async ({ page }) => {
+  await signedIn(page);
+  let pending: Route | null = null;
+  await page.route('**/k8s-access/api/v1/me/assistant/conversations/conv1/messages', (route) => {
+    pending = route;
+  });
+
+  await page.goto('/#/console?cluster=c1&conversation=conv1');
+  const input = page.getByRole('textbox', { name: /command or question/i });
+  await input.fill('how many pods are running?');
+  await page.getByRole('button', { name: 'Send' }).click();
+
+  const waiting = page.getByRole('button', { name: 'Waiting…' });
+  await expect(waiting).toBeVisible();
+  await expect(waiting).toBeDisabled();
+  await expect(input).toHaveAttribute('placeholder', /waiting for the assistant/i);
+  await expect(page.getByRole('button', { name: /^stop$/i })).toBeVisible();
+
+  await pending?.abort();
+});
+
+test('Enter cannot start a second run while one is in flight', async ({ page }) => {
+  await signedIn(page);
+  let posts = 0;
+  let pending: Route | null = null;
+  await page.route('**/k8s-access/api/v1/me/assistant/console/messages', (route) => {
+    posts += 1;
+    pending = route;
+  });
+
+  await page.goto('/#/console?cluster=c1&conversation=conv1');
+  const input = page.getByRole('textbox', { name: /command or question/i });
+  await input.fill('kubectl get pods -w');
+  await input.press('Enter');
+  await expect(page.getByRole('button', { name: 'Running…' })).toBeVisible();
+
+  await input.press('Enter');
+  await page.waitForTimeout(200);
+  expect(posts).toBe(1);
+
+  await pending?.abort();
+});
+
 test('no Stop button while nothing is in flight', async ({ page }) => {
   await signedIn(page);
   await page.route('**/k8s-access/api/v1/me/assistant/console/messages', (route) =>

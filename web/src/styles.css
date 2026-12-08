@@ -1062,7 +1062,12 @@ body {
   line-height: 1;
 }
 
-.console-composer-row .ant-btn {
+/* The buttons form one right-aligned group, so Stop sits beside Run/Send instead of
+   the free space being split between two auto margins. */
+.console-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   margin-left: auto;
 }
 

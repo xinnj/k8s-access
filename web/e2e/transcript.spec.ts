@@ -424,8 +424,129 @@ function outputMetrics(page: Page) {
   return page.locator('.cmd-out').first().evaluate((el) => ({
     clientHeight: el.clientHeight,
     scrollHeight: el.scrollHeight,
+    scrollTop: el.scrollTop,
   }));
 }
+
+/** The distance from the output box's visible bottom to the end of its content. */
+async function outputDistance(page: Page) {
+  const metrics = await outputMetrics(page);
+  return metrics.scrollHeight - metrics.clientHeight - metrics.scrollTop;
+}
+
+const manyLines = Array.from(
+  { length: 300 },
+  (_, index) => `${String(index).padStart(3, '0')}  2026-12-04T10:00:00Z  a fairly long log line for the pod`,
+).join('\n');
+
+test('an interrupted follow opens at its last lines', async ({ page }) => {
+  // A stopped `logs -f` was being watched at the bottom; reloading the conversation must
+  // show the tail the user was reading, not the first line from hours ago.
+  const stopped = {
+    ...toolRun,
+    ID: 'run9',
+    Command: 'kubectl -n my logs -f jenkins-0',
+    Status: 'interrupted',
+    ExitCode: null,
+    Output: manyLines,
+    OutputBytes: manyLines.length,
+    OutputLines: 300,
+  };
+  await signedIn(page, {
+    '/api/v1/me/assistant/conversations/conv1': { ...detail, tool_runs: [stopped] },
+  });
+  await page.goto('/#/console?cluster=c1&conversation=conv1');
+  await expect.poll(() => outputMetrics(page).then((m) => m.scrollTop)).toBeGreaterThan(0);
+  expect(await outputDistance(page)).toBeLessThanOrEqual(24);
+});
+
+test('a finished long output still opens at its top', async ({ page }) => {
+  const finished = {
+    ...toolRun,
+    Output: manyLines,
+    OutputBytes: manyLines.length,
+    OutputLines: 300,
+  };
+  await signedIn(page, {
+    '/api/v1/me/assistant/conversations/conv1': { ...detail, tool_runs: [finished] },
+  });
+  await page.goto('/#/console?cluster=c1&conversation=conv1');
+  await expect(page.getByRole('button', { name: 'Expand' })).toBeVisible();
+  expect((await outputMetrics(page)).scrollTop).toBe(0);
+});
+
+test("live output stays pinned to its card's bottom", async ({ page }) => {
+  const chunk = JSON.stringify({ type: 'output_chunk', stream: 'stdout', data: `${manyLines}\n` });
+  const started = JSON.stringify({
+    type: 'command_started',
+    tool_run_id: 'r1',
+    command: 'kubectl -n my logs -f jenkins-0',
+    classification: 'read_only',
+    initiator: 'user',
+  });
+  await signedIn(page, {
+    '/api/v1/me/assistant/conversations/conv1': { ...detail, tool_runs: [] },
+  });
+  await page.route('**/k8s-access/api/v1/me/assistant/console/messages', (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: 'text/event-stream',
+      // No terminal event: the card must show what was streamed.
+      body: `data: ${started}\n\ndata: ${chunk}\n\n`,
+    }),
+  );
+  await page.goto('/#/console?cluster=c1&conversation=conv1');
+  await page.getByRole('textbox', { name: /command or question/i }).fill('kubectl -n my logs -f jenkins-0');
+  await page.getByRole('button', { name: 'Run' }).click();
+  await expect(page.getByText('running').first()).toBeVisible();
+  // Wait for the streamed text, not just the empty live card: an empty box is trivially
+  // at its bottom.
+  await expect(page.locator('.cmd-out pre')).toContainText('a fairly long log line');
+  await expect.poll(() => outputDistance(page)).toBeLessThanOrEqual(24);
+});
+
+test('a stored running row and its live card render as one card', async ({ page }) => {
+  // The transcript reload can fetch the row while its stream is still open. Drawing the
+  // stored row too would show the same command twice, once stuck at "No output yet".
+  const running = {
+    ...toolRun,
+    ID: 'r1',
+    Command: 'kubectl -n my logs -f jenkins-0',
+    Status: 'running',
+    ExitCode: null,
+    Output: '',
+    OutputBytes: 0,
+    OutputLines: 0,
+  };
+  await signedIn(page, {
+    '/api/v1/me/assistant/conversations/conv1': { ...detail, tool_runs: [running] },
+  });
+  const started = JSON.stringify({
+    type: 'command_started',
+    tool_run_id: 'r1',
+    command: 'kubectl -n my logs -f jenkins-0',
+    classification: 'read_only',
+    initiator: 'user',
+  });
+  const chunk = JSON.stringify({
+    type: 'output_chunk',
+    stream: 'stdout',
+    data: 'a line that only the live stream has\n',
+  });
+  await page.route('**/k8s-access/api/v1/me/assistant/console/messages', (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: 'text/event-stream',
+      body: `data: ${started}\n\ndata: ${chunk}\n\n`,
+    }),
+  );
+  await page.goto('/#/console?cluster=c1&conversation=conv1');
+  await page.getByRole('textbox', { name: /command or question/i }).fill('kubectl -n my logs -f jenkins-0');
+  await page.getByRole('button', { name: 'Run' }).click();
+
+  await expect(page.locator('.cmd-out pre')).toContainText('only the live stream has');
+  await expect(page.locator('div.cmd')).toHaveCount(1);
+});
 
 test('a medium output fits without a scrollbar', async ({ page }) => {
   // 15 lines overflow the old 96px cap. They should still fit: a scrollbar is for very

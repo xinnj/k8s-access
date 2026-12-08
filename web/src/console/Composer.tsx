@@ -55,6 +55,9 @@ export default function Composer({
 }: ComposerProps) {
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
+  // What the open stream is doing: a command run or a model turn. The button label and
+  // the placeholder name it while the user cannot send anything else.
+  const [busyKind, setBusyKind] = useState<'command' | 'chat' | null>(null);
   const [stopping, setStopping] = useState(false);
   const [notice, setNotice] = useState('');
   // The model's likely next message, shown as the empty box's placeholder.
@@ -115,13 +118,20 @@ export default function Composer({
   const trimmed = text.trim();
 
   const placeholder = useMemo(() => {
+    // While something is in flight, say what it is. Send is disabled until it ends, so
+    // inviting a send would be wrong.
+    if (busy) {
+      return busyKind === 'command'
+        ? 'Command is running — Stop it or wait for it to finish.'
+        : 'Waiting for the assistant…';
+    }
     if (quotedRun) return 'Ask about this output — blank asks the default question.';
     // The prediction replaces the hint only while the box is empty (placeholders hide
     // as soon as there is text).
     if (prediction) return prediction;
     if (aiEnabled) return 'Ask, or run a command…';
     return 'Run a command — kubectl … or helm …';
-  }, [prediction, aiEnabled, quotedRun]);
+  }, [busy, busyKind, prediction, aiEnabled, quotedRun]);
 
   // The mode chip: a command runs directly. When AI is off, the chip must not invite a
   // question the Send button cannot send.
@@ -134,6 +144,9 @@ export default function Composer({
         : 'AI off — commands only';
 
   const send = async () => {
+    // Stop is the only action while a run is in flight; Enter must not start a second
+    // stream the server would reject.
+    if (busy) return;
     if (trimmed === '' && !quotedRun) return;
     setNotice('');
     if (quotedRun) {
@@ -146,6 +159,7 @@ export default function Composer({
         `/api/v1/me/assistant/conversations/${conversationId}/tool-runs/${quotedRun.ID}/analyze`,
         { question: trimmed },
         trimmed,
+        'chat',
         quotedRun.ID,
       );
       return;
@@ -155,6 +169,7 @@ export default function Composer({
         '/api/v1/me/assistant/console/messages',
         { cluster_id: clusterId, conversation_id: conversationId ?? undefined, content: trimmed },
         trimmed,
+        'command',
       );
       return;
     }
@@ -166,7 +181,7 @@ export default function Composer({
     }
     await post(`/api/v1/me/assistant/conversations/${conversationId}/messages`, {
       content: trimmed,
-    }, trimmed);
+    }, trimmed, 'chat');
   };
 
   // Stops the run this send started: a follow stream (logs -f, get -w) or a long chat
@@ -183,9 +198,16 @@ export default function Composer({
     }
   };
 
-  const post = async (path: string, body: unknown, sentText: string, runId?: string) => {
+  const post = async (
+    path: string,
+    body: unknown,
+    sentText: string,
+    kind: 'command' | 'chat',
+    runId?: string,
+  ) => {
     const refillsAtStart = refillNonce.current;
     setBusy(true);
+    setBusyKind(kind);
     const controller = new AbortController();
     let finished = false;
     const trackFinish = (event: ConsoleEvent) => {
@@ -216,6 +238,7 @@ export default function Composer({
       setNotice(err instanceof Error ? err.message : 'request failed');
     } finally {
       setBusy(false);
+      setBusyKind(null);
       // The stream is closed, so the server has finished storing: reload now. Terminal
       // events also trigger a reload, but they can arrive just before the row is written.
       onFinished?.();
@@ -307,19 +330,22 @@ export default function Composer({
       {notice ? <Alert type="info" showIcon message={notice} /> : null}
       <div className="console-composer-row">
         <span className={`console-mode${command ? ' cmd' : ''}`}>{modeLabel}</span>
-        {busy && conversationId ? (
-          <Button loading={stopping} onClick={() => void stop()}>
-            Stop
+        {/* One right-aligned group: Stop sits immediately left of the primary button. */}
+        <div className="console-actions">
+          {busy && conversationId ? (
+            <Button loading={stopping} onClick={() => void stop()}>
+              Stop
+            </Button>
+          ) : null}
+          <Button
+            type="primary"
+            loading={busy}
+            disabled={busy || (trimmed === '' && !quotedRun) || (!command && !aiEnabled)}
+            onClick={() => void send()}
+          >
+            {busy ? (busyKind === 'command' ? 'Running…' : 'Waiting…') : command ? 'Run' : 'Send'}
           </Button>
-        ) : null}
-        <Button
-          type="primary"
-          loading={busy}
-          disabled={(trimmed === '' && !quotedRun) || (!command && !aiEnabled)}
-          onClick={() => void send()}
-        >
-          {command ? 'Run' : 'Send'}
-        </Button>
+        </div>
       </div>
     </div>
   );

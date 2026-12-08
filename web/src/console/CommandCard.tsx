@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Button, message } from 'antd';
 import { copyText, type ToolRunDTO } from '../api';
+import { isAtBottom } from './followScroll';
 import { countOccurrences } from './highlight';
 import MarkedText from './MarkedText';
 
@@ -89,6 +90,16 @@ export default function CommandCard({
           : 'live';
   const initiatedBy = run.Initiator === 'user' ? 'you' : 'assistant';
 
+  // The output box follows its own bottom while the reader stays at the bottom. A live
+  // follow starts following, and a stopped follow reopens at the lines that were being
+  // watched; every other stored card opens at its top.
+  const followBottom = useRef(isRunning || stopped);
+  useEffect(() => {
+    const box = outRef.current;
+    if (!box || !followBottom.current) return;
+    box.scrollTop = box.scrollHeight;
+  }, [output, expanded]);
+
   return (
     <div className={`cmd cmd-${badgeClass}`}>
       <div className="cmd-top">
@@ -119,7 +130,15 @@ export default function CommandCard({
       {run.Sensitive ? (
         <div className="cmd-out withheld">Output is not sent to AI because it may contain Secrets.</div>
       ) : (
-        <div className={`cmd-out${expanded ? ' open' : ''}`} ref={outRef}>
+        <div
+          className={`cmd-out${expanded ? ' open' : ''}`}
+          ref={outRef}
+          // Scrolling up detaches from the end; returning to the bottom re-attaches.
+          onScroll={(event) => {
+            const box = event.currentTarget;
+            followBottom.current = isAtBottom(box.scrollTop, box.scrollHeight, box.clientHeight);
+          }}
+        >
           <pre>
             {output ? (
               <MarkedText
