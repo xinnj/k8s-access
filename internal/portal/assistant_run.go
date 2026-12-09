@@ -443,8 +443,17 @@ func (s *Server) promptContext(ctx context.Context, user *store.User, conversati
 	return prompt
 }
 
+// maxReplayedToolOutputs bounds how many successful analysis outputs enter the provider
+// history in full. Older output is bulky and rarely matters once newer commands have run;
+// the tool call and its result stay paired, with only the text replaced.
+const maxReplayedToolOutputs = 12
+
+// clearedOutputMarker replaces an old command output in the provider history.
+const clearedOutputMarker = "[older command output cleared from context]"
+
 // conversationMessages rebuilds the provider history from stored messages. Display-mode
-// and sensitive output never enters it; older outputs collapse to a marker.
+// and sensitive output never enters it; only the newest analysis outputs keep their
+// excerpt, and older ones collapse to a marker.
 func (s *Server) conversationMessages(ctx context.Context, conversationID uuid.UUID) ([]provider.Message, error) {
 	messages, err := s.db.ListMessages(ctx, conversationID)
 	if err != nil {
@@ -465,25 +474,78 @@ func (s *Server) conversationMessages(ctx context.Context, conversationID uuid.U
 		if err := json.Unmarshal(message.Content, &blocks); err != nil {
 			continue
 		}
-		for i := range blocks {
-			if blocks[i].Type != "tool_result" {
-				continue
-			}
-			run, ok := byToolCall[blocks[i].ToolCallID]
-			switch {
-			case !ok:
-				blocks[i].Text = assistant.WithheldMarker
-			case run.Mode != "analysis" || run.Sensitive:
-				blocks[i].Text = assistant.WithheldMarker
-			case run.Status != "finished" || run.ExitCode == nil || *run.ExitCode != 0:
-				blocks[i].Text = fmt.Sprintf("[command did not succeed: %s]", run.Status)
-			default:
-				blocks[i].Text = assistant.Excerpt(run.Output, 16*1024, 16*1024)
-			}
-		}
 		result = append(result, provider.Message{Role: message.Role, Content: blocks})
 	}
+	replayed := recentOutputIDs(result, byToolCall)
+
+	for i := range result {
+		for j := range result[i].Content {
+			block := &result[i].Content[j]
+			if block.Type == "tool_call" {
+				// The purpose is shown from the run row; replaying it would duplicate the
+				// narration the model already wrote.
+				block.Input = withoutPurpose(block.Input)
+				continue
+			}
+			if block.Type != "tool_result" {
+				continue
+			}
+			run, ok := byToolCall[block.ToolCallID]
+			switch {
+			case !ok:
+				block.Text = assistant.WithheldMarker
+			case run.Mode != "analysis" || run.Sensitive:
+				block.Text = assistant.WithheldMarker
+			case run.Status != "finished" || run.ExitCode == nil || *run.ExitCode != 0:
+				block.Text = fmt.Sprintf("[command did not succeed: %s]", run.Status)
+			case !replayed[block.ToolCallID]:
+				block.Text = clearedOutputMarker
+			default:
+				block.Text = assistant.Excerpt(run.Output, 16*1024, 16*1024)
+			}
+		}
+	}
 	return result, nil
+}
+
+// recentOutputIDs returns the tool call ids whose successful analysis output should be
+// replayed in full: the newest maxReplayedToolOutputs of them.
+func recentOutputIDs(messages []provider.Message, byToolCall map[string]store.ToolRun) map[string]bool {
+	recent := make(map[string]bool, maxReplayedToolOutputs)
+	for i := len(messages) - 1; i >= 0 && len(recent) < maxReplayedToolOutputs; i-- {
+		blocks := messages[i].Content
+		for j := len(blocks) - 1; j >= 0 && len(recent) < maxReplayedToolOutputs; j-- {
+			if blocks[j].Type != "tool_result" {
+				continue
+			}
+			run, ok := byToolCall[blocks[j].ToolCallID]
+			if !ok || run.Mode != "analysis" || run.Sensitive || run.Status != "finished" ||
+				run.ExitCode == nil || *run.ExitCode != 0 {
+				continue
+			}
+			recent[blocks[j].ToolCallID] = true
+		}
+	}
+	return recent
+}
+
+// withoutPurpose drops the user-facing step sentence from a replayed tool call. The
+// sentence was already seen when the model wrote it, and the command plus its flags are
+// all the model needs to read its own past call.
+func withoutPurpose(input json.RawMessage) json.RawMessage {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(input, &fields); err != nil {
+		return input
+	}
+	if _, ok := fields["purpose"]; !ok {
+		return input
+	}
+	delete(fields, "purpose")
+	cleaned, err := json.Marshal(fields)
+	if err != nil {
+		return input
+	}
+	return cleaned
 }
 
 // runToolSink persists tool runs for the active run.

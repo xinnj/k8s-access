@@ -3,6 +3,7 @@ package portal
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"strings"
 	"testing"
@@ -129,6 +130,108 @@ func TestConversationMessagesWithholdsSensitiveOutputOnLaterTurns(t *testing.T) 
 	}
 	if !sawToolResult {
 		t.Fatalf("tool result was not rebuilt, so withholding was never exercised: %+v", messages)
+	}
+}
+
+func TestConversationMessagesClearsOldToolOutputs(t *testing.T) {
+	// Every analysis output would otherwise be replayed at 32 KB on every later turn.
+	// The newest few stay; older output becomes a marker, with the tool call and its
+	// result still paired.
+	ts, _, _, _, conversationID := setupAssistantRun(t, nil, nil)
+	ctx := context.Background()
+	conversationUUID := mustUUID(t, conversationID)
+
+	const outputs = maxReplayedToolOutputs + 1
+	for i := 0; i < outputs; i++ {
+		callID := fmt.Sprintf("c%d", i)
+		run, err := ts.db.CreateToolRun(ctx, store.NewToolRun{
+			ConversationID: conversationUUID, ToolCallID: callID,
+			Command: "kubectl get pods", Classification: "read_only",
+			Mode: "analysis", Initiator: "assistant", Status: "running",
+		})
+		if err != nil {
+			t.Fatalf("CreateToolRun: %v", err)
+		}
+		finished := time.Now()
+		exit := 0
+		output := fmt.Sprintf("output-%d", i)
+		if err := ts.db.UpdateToolRun(ctx, run.ID, store.ToolRunUpdate{
+			Status: "finished", Output: &output, ExitCode: &exit, FinishedAt: &finished,
+		}); err != nil {
+			t.Fatalf("UpdateToolRun: %v", err)
+		}
+		content, err := json.Marshal([]provider.Block{
+			{Type: "tool_result", ToolCallID: callID, Text: "placeholder"},
+		})
+		if err != nil {
+			t.Fatalf("marshal: %v", err)
+		}
+		if _, err := ts.db.AppendMessage(ctx, store.NewMessage{
+			ConversationID: conversationUUID, Role: "user", Content: content,
+		}); err != nil {
+			t.Fatalf("AppendMessage: %v", err)
+		}
+	}
+
+	messages, err := ts.server.conversationMessages(ctx, conversationUUID)
+	if err != nil {
+		t.Fatalf("conversationMessages: %v", err)
+	}
+	encoded, err := json.Marshal(messages)
+	if err != nil {
+		t.Fatalf("Marshal: %v", err)
+	}
+	history := string(encoded)
+	if strings.Contains(history, "output-0") {
+		t.Fatalf("the oldest output was still replayed: %q", history)
+	}
+	if !strings.Contains(history, clearedOutputMarker) {
+		t.Fatalf("the cleared marker is missing: %q", history)
+	}
+	if !strings.Contains(history, fmt.Sprintf("output-%d", outputs-1)) {
+		t.Fatalf("the newest output was cleared: %q", history)
+	}
+}
+
+func TestConversationMessagesStripsTheStepPurposeFromToolCalls(t *testing.T) {
+	// The purpose sentence is display text, already seen when the model wrote it. Replaying
+	// it in every later request only duplicates the narration.
+	ts, _, _, _, conversationID := setupAssistantRun(t, nil, nil)
+	ctx := context.Background()
+	conversationUUID := mustUUID(t, conversationID)
+
+	input, err := json.Marshal(map[string]any{
+		"command": "kubectl get pods", "read_output": true, "purpose": "find the pods",
+	})
+	if err != nil {
+		t.Fatalf("marshal input: %v", err)
+	}
+	content, err := json.Marshal([]provider.Block{
+		{Type: "tool_call", ToolCallID: "c1", ToolName: "run_command", Input: input},
+	})
+	if err != nil {
+		t.Fatalf("marshal content: %v", err)
+	}
+	if _, err := ts.db.AppendMessage(ctx, store.NewMessage{
+		ConversationID: conversationUUID, Role: "assistant", Content: content,
+	}); err != nil {
+		t.Fatalf("AppendMessage: %v", err)
+	}
+
+	messages, err := ts.server.conversationMessages(ctx, conversationUUID)
+	if err != nil {
+		t.Fatalf("conversationMessages: %v", err)
+	}
+	encoded, err := json.Marshal(messages)
+	if err != nil {
+		t.Fatalf("Marshal: %v", err)
+	}
+	history := string(encoded)
+	if strings.Contains(history, "find the pods") || strings.Contains(history, `"purpose"`) {
+		t.Fatalf("the purpose was replayed: %q", history)
+	}
+	if !strings.Contains(history, "kubectl get pods") || !strings.Contains(history, `"read_output":true`) {
+		t.Fatalf("the machine arguments were lost: %q", history)
 	}
 }
 
