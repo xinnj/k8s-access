@@ -21,7 +21,7 @@ import ConfirmationCard from '../console/ConfirmationCard';
 import ConversationList from '../console/ConversationList';
 import { isAtBottom } from '../console/followScroll';
 import { applyLiveEvent, liveRunDTO, mergeLiveRun, type LiveRun } from '../console/liveRun';
-import SearchBar from '../console/SearchBar';
+import InlineSearch from '../console/InlineSearch';
 import Transcript from '../console/Transcript';
 import { messageText, transcriptSearchItems, visibleRuns } from '../console/transcriptModel';
 import TitleBar from '../console/TitleBar';
@@ -109,6 +109,7 @@ export default function ConsolePage({
   const refillCount = useRef(0);
   // Follow the newest turn unless the user has scrolled up; then offer a jump back.
   const threadRef = useRef<HTMLDivElement | null>(null);
+  const mainRef = useRef<HTMLElement | null>(null);
   const stuckToBottom = useRef(true);
   const [showJump, setShowJump] = useState(false);
 
@@ -162,6 +163,27 @@ export default function ConsolePage({
     if (!thread || !stuckToBottom.current) return;
     thread.scrollTop = thread.scrollHeight;
   }, [messages, toolRuns, loading, clusters.length, liveRun]);
+
+  // The transcript's scrollbar takes width from the thread but not from the composer
+  // below it, so their right edges step apart. Mirror that width as a CSS variable and
+  // let the footer column reserve it too. Overlay scrollbars measure 0: nothing changes.
+  useEffect(() => {
+    const scroller = threadRef.current;
+    const main = mainRef.current;
+    if (!scroller || !main) return;
+    const sync = () => {
+      const width = scroller.offsetWidth - scroller.clientWidth;
+      main.style.setProperty('--console-scrollbar', `${width}px`);
+    };
+    sync();
+    const observer = new ResizeObserver(sync);
+    observer.observe(scroller);
+    window.addEventListener('resize', sync);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener('resize', sync);
+    };
+  }, [loading, clusters.length]);
 
   const jumpToLatest = () => {
     const thread = threadRef.current;
@@ -558,17 +580,6 @@ export default function ConsolePage({
   );
   const search = useTranscriptSearch(searchItems);
 
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent) => {
-      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'f') {
-        event.preventDefault();
-        search.open();
-      }
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [search]);
-
   if (loading) {
     return (
       <div className="centered-loading">
@@ -606,8 +617,7 @@ export default function ConsolePage({
         conversation={activeConversationMeta}
         listVisible={listVisible}
         onToggleList={toggleList}
-        onNew={() => void startConversation()}
-        onSearch={() => search.open()}
+        search={<InlineSearch search={search} />}
       />
       {error ? <Alert type="error" showIcon message={error} /> : null}
       {clusters.length === 0 ? (
@@ -625,22 +635,12 @@ export default function ConsolePage({
               activeId={activeConversation}
               limit={status?.conversation_limit}
               onSelect={openConversation}
+              onNew={() => void startConversation()}
               onRename={renameConversation}
               onDelete={removeConversation}
             />
           ) : null}
-          <main className="console-main">
-            {search.isOpen ? (
-              <SearchBar
-                query={search.query}
-                onQuery={search.setQuery}
-                current={search.current}
-                total={search.matches.length}
-                onNext={search.next}
-                onPrevious={search.previous}
-                onClose={search.close}
-              />
-            ) : null}
+          <main className="console-main" ref={mainRef}>
             <div className="console-thread-wrap">
               <div
                 className="console-thread-scroll"
@@ -675,31 +675,33 @@ export default function ConsolePage({
                 />
               ) : null}
             </div>
-            {confirmation ? (
-              <ConfirmationCard
-                command={confirmation.command}
-                reason={confirmation.reason}
-                busy={deciding}
-                onDecision={(approved) => void decide(approved)}
+            <div className="console-foot">
+              {confirmation ? (
+                <ConfirmationCard
+                  command={confirmation.command}
+                  reason={confirmation.reason}
+                  busy={deciding}
+                  onDecision={(approved) => void decide(approved)}
+                />
+              ) : null}
+              <Composer
+                clusterId={activeId}
+                conversationId={activeConversation || null}
+                aiEnabled={Boolean(status?.ai_enabled)}
+                userInputs={userInputs}
+                predictionKey={predictionKey}
+                quotedRun={quotedRun}
+                hasRunningRun={toolRuns.some((run) => run.Status === 'running')}
+                commandRunning={liveRun !== null && !liveRun.finished}
+                onSent={appendSentMessage}
+                refill={composerRefill}
+                onClearQuote={(runId) =>
+                  setQuotedRun((current) => (current?.ID === runId ? null : current))
+                }
+                onEvent={onStreamEvent}
+                onFinished={() => void refreshAfterRun()}
               />
-            ) : null}
-            <Composer
-              clusterId={activeId}
-              conversationId={activeConversation || null}
-              aiEnabled={Boolean(status?.ai_enabled)}
-              userInputs={userInputs}
-              predictionKey={predictionKey}
-              quotedRun={quotedRun}
-              hasRunningRun={toolRuns.some((run) => run.Status === 'running')}
-              commandRunning={liveRun !== null && !liveRun.finished}
-              onSent={appendSentMessage}
-              refill={composerRefill}
-              onClearQuote={(runId) =>
-                setQuotedRun((current) => (current?.ID === runId ? null : current))
-              }
-              onEvent={onStreamEvent}
-              onFinished={() => void refreshAfterRun()}
-            />
+            </div>
           </main>
         </div>
       )}

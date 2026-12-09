@@ -13,7 +13,7 @@ export interface SearchMatch {
   occurrence: number;
 }
 
-interface SearchState {
+export interface SearchState {
   query: string;
   setQuery: (query: string) => void;
   /** Every occurrence, in transcript order, so next/previous walk individual matches. */

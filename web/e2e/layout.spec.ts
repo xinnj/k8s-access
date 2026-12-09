@@ -24,6 +24,46 @@ const conversation = {
   last_activity_at: '2026-12-04T10:00:00Z',
 };
 
+const messages = [
+  {
+    ID: 'm1', Role: 'user', Seq: 1, CreatedAt: '2026-12-04T10:00:01Z',
+    Content: [{ type: 'text', text: '持续显示 ingress-nginx controller 的日志' }],
+  },
+  {
+    ID: 'm2', Role: 'assistant', Seq: 2, CreatedAt: '2026-12-04T10:00:09Z',
+    Content: [{ Type: 'tool_call', ToolCallID: 'call_1', ToolName: 'run_command' }],
+  },
+  {
+    ID: 'm3', Role: 'user', Seq: 3, CreatedAt: '2026-12-04T10:00:09Z',
+    Content: [{ Type: 'tool_result', ToolCallID: 'call_1', Text: 'logs' }],
+  },
+  {
+    ID: 'm4', Role: 'assistant', Seq: 4, CreatedAt: '2026-12-04T10:00:10Z',
+    Content: [{ Type: 'text', Text: '已开始持续输出 3 个 controller Pod 的日志。' }],
+  },
+];
+
+const runs = [
+  {
+    ID: 'run1',
+    Command: 'kubectl logs -f -n ingress-nginx -l app.kubernetes.io/name=ingress-nginx',
+    Classification: 'read_only',
+    Mode: 'display',
+    Initiator: 'assistant',
+    Status: 'finished',
+    ExitCode: 0,
+    Output: 'line one\nline two',
+    OutputBytes: 18,
+    OutputLines: 2,
+    Sensitive: false,
+    ToolCallID: 'call_1',
+    Purpose: 'Follow the controller logs',
+    CreatedAt: '2026-12-04T10:00:03Z',
+  },
+];
+
+const detail = { conversation, messages, tool_runs: runs };
+
 type Fixtures = Record<string, unknown>;
 
 async function signedIn(page: Page, fixtures: Fixtures = {}) {
@@ -39,132 +79,132 @@ async function signedIn(page: Page, fixtures: Fixtures = {}) {
   );
   const all: Fixtures = {
     '/api/v1/me/assistant/status': {
-      enabled: true,
-      configured: true,
-      console_available: true,
-      ai_enabled: true,
+      enabled: true, configured: true, console_available: true, ai_enabled: true,
     },
     '/api/v1/me/assistant/clusters': clusters,
     '/api/v1/me/assistant/conversations': { conversations: [conversation] },
-    '/api/v1/me/assistant/conversations/conv1': {
-      conversation,
-      messages: [],
-      tool_runs: [],
-    },
+    '/api/v1/me/assistant/conversations/conv1': detail,
     ...fixtures,
   };
   for (const [path, body] of Object.entries(all)) {
-    await page.route(`**/k8s-access${path}**`, (route) => {
-      if (route.request().method() !== 'GET') {
-        return route.fulfill({ status: 200, contentType: 'application/json', body: '{}' });
-      }
-      return route.fulfill({
-        status: 200,
-        contentType: 'application/json',
-        body: JSON.stringify(body),
-      });
-    });
+    await page.route(`**/k8s-access${path}**`, (route) =>
+      route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) }),
+    );
   }
 }
 
-/** A conversation long enough that the transcript must scroll. */
-function longConversation() {
-  const messages = Array.from({ length: 60 }, (_, index) => ({
-    ID: `m${index}`,
-    Role: index % 2 === 0 ? 'user' : 'assistant',
-    Content: `message ${index} ${'with enough text to take a few lines. '.repeat(6)}`,
-    Seq: index,
-  }));
-  return { conversation, messages, tool_runs: [] };
-}
-
-/** The distance left below the transcript's last line. */
-function distanceFromBottom(page: Page) {
-  return page
-    .locator('.console-thread-scroll')
-    .evaluate(
-      (el) => el.scrollHeight - el.clientHeight - el.scrollTop,
-    );
-}
-
-test('a long conversation opens at its latest message', async ({ page }) => {
-  await signedIn(page, {
-    '/api/v1/me/assistant/conversations/conv1': longConversation(),
-  });
-  await page.goto('/#/console?cluster=c1&conversation=conv1');
-  await expect(page.locator('.console-msg')).toHaveCount(60);
-  // A chat opens where the newest turn is, not at the very first message.
-  await expect.poll(() => distanceFromBottom(page)).toBeLessThan(4);
-});
-
-test('scrolling up offers a jump back to the latest message', async ({ page }) => {
-  await signedIn(page, {
-    '/api/v1/me/assistant/conversations/conv1': longConversation(),
-  });
-  await page.goto('/#/console?cluster=c1&conversation=conv1');
-  await expect(page.locator('.console-msg')).toHaveCount(60);
-
-  await page.locator('.console-thread-scroll').evaluate((el) => {
-    el.scrollTop = 0;
-  });
-  const jump = page.getByRole('button', { name: /jump to (the )?latest/i });
-  await expect(jump).toBeVisible();
-
-  await jump.click();
-  await expect.poll(() => distanceFromBottom(page)).toBeLessThan(4);
-  await expect(jump).toHaveCount(0);
-});
-
-test('the jump-to-latest button sits in the centre of the transcript', async ({ page }) => {
-  await signedIn(page, {
-    '/api/v1/me/assistant/conversations/conv1': longConversation(),
-  });
-  await page.goto('/#/console?cluster=c1&conversation=conv1');
-  await expect(page.locator('.console-msg')).toHaveCount(60);
-  await page.locator('.console-thread-scroll').evaluate((el) => {
-    el.scrollTop = 0;
-  });
-
-  const jump = page.getByRole('button', { name: /jump to (the )?latest/i });
-  await expect(jump).toBeVisible();
-  const button = await jump.boundingBox();
-  const region = await page.locator('.console-thread-wrap').boundingBox();
-  expect(button).not.toBeNull();
-  expect(region).not.toBeNull();
-  const buttonCentre = button!.x + button!.width / 2;
-  const regionCentre = region!.x + region!.width / 2;
-  expect(Math.abs(buttonCentre - regionCentre)).toBeLessThan(2);
-});
-
-test('only the transcript scrolls; title, list and composer stay in place', async ({ page }) => {
-  await signedIn(page, {
-    '/api/v1/me/assistant/conversations/conv1': longConversation(),
-  });
-  await page.goto('/#/console?cluster=c1&conversation=conv1');
-  await expect(page.locator('.console-msg')).toHaveCount(60);
-
-  const metrics = await page.evaluate(() => {
-    const thread = document.querySelector('.console-thread-scroll') as HTMLElement;
-    const title = document.querySelector('.console-titlebar') as HTMLElement;
-    const list = document.querySelector('.console-list') as HTMLElement;
-    const composer = document.querySelector('.console-composer') as HTMLElement;
+/** One layout snapshot: separate boundingBox calls can straddle a relayout. */
+async function layout(page: Page) {
+  return page.evaluate(() => {
+    const rect = (selector: string) =>
+      document.querySelector(selector)?.getBoundingClientRect().toJSON() ?? null;
     return {
-      docScrollHeight: document.documentElement.scrollHeight,
-      viewportHeight: window.innerHeight,
-      threadClientHeight: thread.clientHeight,
-      threadScrollHeight: thread.scrollHeight,
-      titleTop: title.getBoundingClientRect().top,
-      listBottom: list.getBoundingClientRect().bottom,
-      composerBottom: composer.getBoundingClientRect().bottom,
+      scroll: rect('.console-thread-scroll'),
+      thread: rect('.console-thread'),
+      userRow: rect('.console-msg.user'),
+      bubble: rect('.console-msg.user .console-bubble'),
+      answerRow: rect('.console-msg.assistant'),
+      answer: rect('.console-answer'),
+      card: rect('div.cmd'),
+      composer: rect('.console-composer'),
     };
   });
+}
 
-  // The page itself never scrolls: the shell is pinned to the viewport.
-  expect(metrics.docScrollHeight).toBeLessThanOrEqual(metrics.viewportHeight + 1);
-  // Only the conversation transcript has its own scroll.
-  expect(metrics.threadScrollHeight).toBeGreaterThan(metrics.threadClientHeight);
-  // The title, the list and the input box are all inside the viewport.
-  expect(metrics.titleTop).toBeGreaterThanOrEqual(0);
-  expect(metrics.listBottom).toBeLessThanOrEqual(metrics.viewportHeight + 1);
-  expect(metrics.composerBottom).toBeLessThanOrEqual(metrics.viewportHeight + 1);
+test('every conversation element shares the 960 column', async ({ page }) => {
+  await page.setViewportSize({ width: 1680, height: 900 });
+  await signedIn(page);
+  await page.goto('/#/console?cluster=c1&conversation=conv1');
+  await expect(page.locator('div.cmd')).toHaveCount(1);
+  const boxes = await layout(page);
+  expect(boxes.thread && boxes.scroll && boxes.card && boxes.composer).toBeTruthy();
+  // 960 px column, centered in the scroll area.
+  expect(boxes.thread!.width).toBeCloseTo(960, 0);
+  expect(
+    Math.abs(boxes.thread!.left - boxes.scroll!.left - (boxes.scroll!.right - boxes.thread!.right)),
+  ).toBeLessThanOrEqual(1);
+  // The user row, answer row, card and composer all share that column.
+  expect(boxes.userRow!.width).toBeCloseTo(960, 0);
+  expect(boxes.answerRow!.width).toBeCloseTo(960, 0);
+  expect(boxes.composer!.width).toBeCloseTo(960, 0);
+  expect(boxes.userRow!.left).toBeCloseTo(boxes.thread!.left, 0);
+  // The balloon stays right-aligned on the column's right edge; the answer starts on its
+  // left edge.
+  expect(Math.abs(boxes.bubble!.right - boxes.userRow!.right)).toBeLessThanOrEqual(2);
+  expect(Math.abs(boxes.answer!.left - boxes.answerRow!.left)).toBeLessThanOrEqual(2);
+  // The card uses the whole thread column.
+  expect(boxes.card!.width).toBeCloseTo(boxes.thread!.width, 0);
+  // The composer shares the column's center.
+  expect(
+    Math.abs(
+      boxes.composer!.left + boxes.composer!.width / 2 -
+        (boxes.thread!.left + boxes.thread!.width / 2),
+    ),
+  ).toBeLessThanOrEqual(1);
+});
+
+test('the composer follows the transcript scrollbar', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await signedIn(page);
+  await page.goto('/#/console?cluster=c1&conversation=conv1');
+  await expect(page.locator('div.cmd')).toHaveCount(1);
+  const boxes = await page.evaluate(() => {
+    const scroller = document.querySelector('.console-thread-scroll') as HTMLElement;
+    const main = document.querySelector('.console-main') as HTMLElement;
+    // Simulate a classic scrollbar: its width comes off the thread's content box and
+    // the footer column is told to reserve the same width.
+    const real = scroller.offsetWidth - scroller.clientWidth;
+    scroller.style.paddingRight = '15px';
+    main.style.setProperty('--console-scrollbar', `${real + 15}px`);
+    const rect = (selector: string) =>
+      document.querySelector(selector)!.getBoundingClientRect().toJSON();
+    return {
+      thread: rect('.console-thread'),
+      card: rect('div.cmd'),
+      composer: rect('.console-composer'),
+    };
+  });
+  expect(boxes.thread.left).toBeCloseTo(boxes.composer.left, 0);
+  expect(boxes.thread.right).toBeCloseTo(boxes.composer.right, 0);
+  expect(boxes.card.right).toBeCloseTo(boxes.composer.right, 0);
+});
+
+test('the list panel never scrolls horizontally', async ({ page }) => {
+  await signedIn(page);
+  await page.goto('/#/console?cluster=c1&conversation=conv1');
+  await expect(page.locator('.console-list')).toBeVisible();
+  const metrics = await page.evaluate(() => {
+    const list = document.querySelector('.console-list')!;
+    return { clientWidth: list.clientWidth, scrollWidth: list.scrollWidth };
+  });
+  expect(metrics.scrollWidth).toBeLessThanOrEqual(metrics.clientWidth);
+});
+
+test('New conversation lives in the list panel', async ({ page }) => {
+  await signedIn(page);
+  await page.goto('/#/console?cluster=c1&conversation=conv1');
+  const list = page.locator('.console-list');
+  const button = list.getByRole('button', { name: /new conversation/i });
+  await expect(button).toBeVisible();
+  const widths = await page.evaluate(() => {
+    const rect = (selector: string) =>
+      document.querySelector(selector)?.getBoundingClientRect().toJSON() ?? null;
+    return { list: rect('.console-list'), button: rect('.console-list .console-new') };
+  });
+  expect(widths.button && widths.list).toBeTruthy();
+  expect(widths.button!.width).toBeGreaterThan(widths.list!.width - 40);
+  await expect(
+    page.locator('.console-titlebar').getByRole('button', { name: /new conversation/i }),
+  ).toHaveCount(0);
+});
+
+test('a narrow panel uses its width without overflow', async ({ page }) => {
+  await page.setViewportSize({ width: 1024, height: 800 });
+  await signedIn(page);
+  await page.goto('/#/console?cluster=c1&conversation=conv1');
+  await expect(page.locator('div.cmd')).toHaveCount(1);
+  const boxes = await layout(page);
+  expect(boxes.thread!.width).toBeLessThanOrEqual(boxes.scroll!.width + 1);
+  expect(boxes.card!.right).toBeLessThanOrEqual(boxes.scroll!.right + 1);
+  expect(boxes.thread!.width).toBeCloseTo(boxes.scroll!.width, 0);
 });

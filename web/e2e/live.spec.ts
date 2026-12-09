@@ -225,12 +225,12 @@ test('live console: search finds text inside a command card', async ({ page }) =
   const card = await runCommand(page, 'kubectl version');
   await expect(card).toContainText('exit 0', { timeout: 60_000 });
 
-  await page.getByRole('button', { name: 'Search this conversation' }).click();
   const search = page.getByRole('textbox', { name: 'Search this conversation' });
   await search.fill('Kustomize');
   await expect(page.locator('.console-search-count')).not.toHaveText('0 / 0');
   await page.getByRole('button', { name: 'Close search' }).click();
-  await expect(search).toHaveCount(0);
+  await expect(search).toHaveValue('');
+  await expect(page.locator('.console-search-pill .console-search-count')).toHaveCount(0);
 });
 
 test('live console: a follow streams live output and Stop marks it stopped', async ({ page }) => {

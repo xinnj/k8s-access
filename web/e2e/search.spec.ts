@@ -86,39 +86,129 @@ async function signedIn(page: Page, fixtures: Fixtures = {}) {
   }
 }
 
-test('opens search from the title-bar button', async ({ page }) => {
+test('the search pill is in the title bar', async ({ page }) => {
   await signedIn(page);
   await page.goto('/#/console?cluster=c1&conversation=conv1');
-  await page.getByRole('button', { name: /search this conversation/i }).click();
-  await expect(page.getByRole('search')).toBeVisible();
-  await expect(page.getByRole('textbox', { name: /search this conversation/i })).toBeFocused();
+  const input = page.getByRole('textbox', { name: /search this conversation/i });
+  await expect(input).toBeVisible();
+  await expect(input).toHaveAttribute('placeholder', 'Search in conversation');
+  await expect(page.locator('.console-titlebar').getByRole('search')).toBeVisible();
+  await expect(page.locator('.console-search-pill .console-search-count')).toHaveCount(0);
 });
 
-test('opens the same search bar with Ctrl+F', async ({ page }) => {
+/** The pill's visible width; 240 closed, 360 active. */
+async function pillWidth(page: Page): Promise<number> {
+  const box = await page.locator('.console-search-pill').boundingBox();
+  return Math.round(box?.width ?? 0);
+}
+
+test('Ctrl+F opens the search pill and focuses it', async ({ page }) => {
   await signedIn(page);
   await page.goto('/#/console?cluster=c1&conversation=conv1');
-  // Wait for the page to mount before sending the key, or the listener is not attached.
-  await expect(page.getByRole('button', { name: /search this conversation/i })).toBeVisible();
+  const input = page.getByRole('textbox', { name: /search this conversation/i });
+  const pill = page.locator('.console-search-pill');
+  await expect(input).toBeVisible();
+  // Closed: a short grey pill.
+  expect(await pillWidth(page)).toBe(240);
+  await expect(pill).toHaveCSS('background-color', 'rgb(237, 244, 249)');
   await page.keyboard.press('Control+f');
-  await expect(page.getByRole('search')).toBeVisible();
+  await expect(input).toBeFocused();
+  // Active: wider and white, so the shortcut has a visible effect.
+  expect(await pillWidth(page)).toBe(360);
+  await expect(pill).toHaveCSS('background-color', 'rgb(255, 255, 255)');
 });
 
-test('closes the search bar on Escape from anywhere', async ({ page }) => {
+test('an empty search folds when focus leaves the pill', async ({ page }) => {
   await signedIn(page);
   await page.goto('/#/console?cluster=c1&conversation=conv1');
-  await page.getByRole('button', { name: /search this conversation/i }).click();
-  await expect(page.getByRole('search')).toBeVisible();
-  // Focus leaves the search input when the user clicks a match or the transcript; Escape
-  // must still dismiss the bar.
+  await expect(
+    page.getByRole('textbox', { name: /search this conversation/i }),
+  ).toBeVisible();
+  await page.keyboard.press('Control+f');
+  await expect.poll(() => pillWidth(page)).toBe(360);
+  await page.getByRole('textbox', { name: /command or question/i }).focus();
+  await expect.poll(() => pillWidth(page)).toBe(240);
+});
+
+test('Escape clears the search from anywhere', async ({ page }) => {
+  await signedIn(page);
+  await page.goto('/#/console?cluster=c1&conversation=conv1');
+  const input = page.getByRole('textbox', { name: /search this conversation/i });
+  await input.fill('oomkilled');
+  await expect(page.locator('.console-search-count')).toBeVisible();
+  await expect(page.locator('.console-search-pill')).toHaveClass(/active/);
+  // Focus leaves the input when the user clicks a match or the transcript; Escape must
+  // still clear the query and fold the controls away.
   await page.getByRole('textbox', { name: /command or question/i }).focus();
   await page.keyboard.press('Escape');
-  await expect(page.getByRole('search')).toHaveCount(0);
+  await expect(input).toHaveValue('');
+  await expect(page.locator('.console-search-pill .console-search-count')).toHaveCount(0);
+  await expect(page.locator('.console-search-pill')).not.toHaveClass(/active/);
+  expect(await pillWidth(page)).toBe(240);
+});
+
+test('Escape returns focus to where the search was opened from', async ({ page }) => {
+  await signedIn(page);
+  await page.goto('/#/console?cluster=c1&conversation=conv1');
+  const composer = page.getByRole('textbox', { name: /command or question/i });
+  const input = page.getByRole('textbox', { name: /search this conversation/i });
+  await composer.focus();
+  await page.keyboard.press('Control+f');
+  await expect(input).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(composer).toBeFocused();
+});
+
+test('the close button returns focus to where the search was opened from', async ({ page }) => {
+  await signedIn(page);
+  await page.goto('/#/console?cluster=c1&conversation=conv1');
+  const composer = page.getByRole('textbox', { name: /command or question/i });
+  const input = page.getByRole('textbox', { name: /search this conversation/i });
+  await composer.focus();
+  await page.keyboard.press('Control+f');
+  await input.fill('oomkilled');
+  await page.getByRole('button', { name: 'Close search' }).click();
+  await expect(composer).toBeFocused();
+});
+
+test('closing a search opened from the title bar focuses the composer', async ({ page }) => {
+  await signedIn(page);
+  await page.goto('/#/console?cluster=c1&conversation=conv1');
+  const composer = page.getByRole('textbox', { name: /command or question/i });
+  const input = page.getByRole('textbox', { name: /search this conversation/i });
+  // A click opens the search; there is no earlier element to return to.
+  await input.click();
+  await input.fill('oomkilled');
+  await page.getByRole('button', { name: 'Close search' }).click();
+  await expect(composer).toBeFocused();
+});
+
+test('Ctrl+F refocuses an open search after focus moved away', async ({ page }) => {
+  await signedIn(page);
+  await page.goto('/#/console?cluster=c1&conversation=conv1');
+  const composer = page.getByRole('textbox', { name: /command or question/i });
+  const input = page.getByRole('textbox', { name: /search this conversation/i });
+  await input.fill('oomkilled');
+  await composer.focus();
+  await page.keyboard.press('Control+f');
+  await expect(input).toBeFocused();
+});
+
+test('Escape does not move focus that is already outside the search', async ({ page }) => {
+  await signedIn(page);
+  await page.goto('/#/console?cluster=c1&conversation=conv1');
+  const composer = page.getByRole('textbox', { name: /command or question/i });
+  const input = page.getByRole('textbox', { name: /search this conversation/i });
+  await input.fill('oomkilled');
+  await composer.focus();
+  await page.keyboard.press('Escape');
+  await expect(input).toHaveValue('');
+  await expect(composer).toBeFocused();
 });
 
 test('counts matches in prose and inside command output', async ({ page }) => {
   await signedIn(page);
   await page.goto('/#/console?cluster=c1&conversation=conv1');
-  await page.getByRole('button', { name: /search this conversation/i }).click();
   await page.getByRole('textbox', { name: /search this conversation/i }).fill('oomkilled');
   // Two places: the assistant's sentence and the command output.
   await expect(page.getByText('1 / 2')).toBeVisible();
@@ -146,7 +236,6 @@ test('counts hits inside a markdown table in reading order', async ({ page }) =>
   });
   await page.goto('/#/console?cluster=c1&conversation=conv1');
   await expect(page.locator('.md-table')).toBeVisible();
-  await page.getByRole('button', { name: /search this conversation/i }).click();
   await page.getByRole('textbox', { name: /search this conversation/i }).fill('default');
   await expect(page.getByText('1 / 2')).toBeVisible();
   await expect(page.locator('mark.search-hit')).toHaveCount(2);
@@ -180,7 +269,6 @@ test('counts every occurrence, not every matching card', async ({ page }) => {
     },
   });
   await page.goto('/#/console?cluster=c1&conversation=conv1');
-  await page.getByRole('button', { name: /search this conversation/i }).click();
   await page.getByRole('textbox', { name: /search this conversation/i }).fill('oomkilled');
 
   await expect(page.getByText('1 / 6')).toBeVisible();
@@ -225,7 +313,6 @@ test('next and previous scroll to the active occurrence', async ({ page }) => {
   await page.goto('/#/console?cluster=c1&conversation=conv1');
   await expect(page.locator('.console-msg')).toHaveCount(30);
 
-  await page.getByRole('button', { name: /search this conversation/i }).click();
   await page.getByRole('textbox', { name: /search this conversation/i }).fill('needle');
   await expect(page.getByText('1 / 2')).toBeVisible();
   await expect(page.locator('mark.search-current')).toHaveCount(1);
@@ -244,7 +331,6 @@ test('expands a collapsed card that holds a match', async ({ page }) => {
   await signedIn(page);
   await page.goto('/#/console?cluster=c1&conversation=conv1');
   // The card starts collapsed: its output is present but short.
-  await page.getByRole('button', { name: /search this conversation/i }).click();
   await page.getByRole('textbox', { name: /search this conversation/i }).fill('terminated');
   await expect(page.getByText('1 / 1')).toBeVisible();
   await expect(page.getByText(/Reason: OOMKilled/)).toBeVisible();
@@ -253,7 +339,6 @@ test('expands a collapsed card that holds a match', async ({ page }) => {
 test('shows no matches for an absent term', async ({ page }) => {
   await signedIn(page);
   await page.goto('/#/console?cluster=c1&conversation=conv1');
-  await page.getByRole('button', { name: /search this conversation/i }).click();
   await page.getByRole('textbox', { name: /search this conversation/i }).fill('nonexistent');
   await expect(page.getByText('0 / 0')).toBeVisible();
 });

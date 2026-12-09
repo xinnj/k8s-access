@@ -170,15 +170,21 @@ export default function CommandCard({
               Ask the AI about this
             </Button>
           ) : null}
-          <Button
-            size="small"
-            type="link"
-            onClick={() => {
-              void copyText(run.Command).then(() => message.success('Copied.'));
-            }}
-          >
-            Copy
-          </Button>
+          {run.Sensitive || run.Output === '' ? null : (
+            <Button
+              size="small"
+              type="link"
+              onClick={() => {
+                // The output is the artifact people take out of a card; the command
+                // stays selectable in the card for anyone who wants to rerun it.
+                void copyText(run.Output)
+                  .then(() => message.success('Copied.'))
+                  .catch(() => message.error('Copy failed.'));
+              }}
+            >
+              Copy output
+            </Button>
+          )}
           {run.Sensitive || !clipped ? null : (
             <Button size="small" type="link" onClick={() => setOpen((value) => !value)}>
               {expanded ? 'Collapse' : 'Expand'}

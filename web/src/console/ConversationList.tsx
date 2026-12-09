@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Button, Dropdown, Input, Modal, Tooltip, message } from 'antd';
-import { DeleteOutlined, EditOutlined, MoreOutlined } from '@ant-design/icons';
+import { DeleteOutlined, EditOutlined, MoreOutlined, PlusOutlined } from '@ant-design/icons';
 import type { ConsoleConversation } from '../api';
 
 interface ConversationListProps {
@@ -11,6 +11,7 @@ interface ConversationListProps {
    * conversations whose only content is a canceled command. */
   limit?: number;
   onSelect: (id: string) => void;
+  onNew: () => void;
   onRename: (id: string, title: string) => Promise<void>;
   onDelete: (id: string) => Promise<void>;
 }
@@ -25,6 +26,7 @@ export default function ConversationList({
   activeId,
   limit,
   onSelect,
+  onNew,
   onRename,
   onDelete,
 }: ConversationListProps) {
@@ -76,6 +78,15 @@ export default function ConversationList({
           </span>
         </Tooltip>
       </div>
+      <Button
+        type="primary"
+        block
+        icon={<PlusOutlined />}
+        className="console-new"
+        onClick={onNew}
+      >
+        New conversation
+      </Button>
       {atCap ? (
         <div className="console-list-hint">The next new conversation deletes the oldest one.</div>
       ) : null}

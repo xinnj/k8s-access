@@ -831,6 +831,8 @@ body {
   min-width: 0;
   min-height: 0;
   overflow-y: auto;
+  /* A vertical scrollbar must never turn a few stray pixels into a horizontal one. */
+  overflow-x: hidden;
 }
 
 .console-list-label {
@@ -854,6 +856,12 @@ body {
 }
 
 .console-count.full { color: #b45309; }
+
+/* Flush with the panel's content box: a block button at width:100% plus side margins
+   overflows its container by exactly those margins. */
+.console-new {
+  margin: 2px 0 6px;
+}
 
 .console-list-hint {
   margin: -2px 4px 6px;
@@ -961,6 +969,8 @@ body {
   display: flex;
   flex-direction: column;
   gap: 8px;
+  width: min(100%, 960px);
+  margin-inline: auto;
   padding: 12px 14px;
   border: 1px solid #fecaca;
   border-radius: 10px;
@@ -997,12 +1007,24 @@ body {
   gap: 8px;
 }
 
+/* The footer column reserves the same width as the transcript's scrollbar, so the
+   composer and confirmation card end on the same edge as the thread. The variable is 0
+   for overlay scrollbars and measured from the DOM otherwise. */
+.console-foot {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: 100%;
+  margin-top: auto;
+  padding-right: var(--console-scrollbar, 0px);
+}
+
 .console-composer {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  width: 100%;
-  margin-top: auto;
+  width: min(100%, 960px);
+  margin-inline: auto;
 }
 
 .console-composer-row {
@@ -1144,11 +1166,22 @@ body {
 .console-thread {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 12px;
+  /* One column for everything: the balloon, steps, answer, cards and composer all use
+     960px, so no element is wider than another. */
+  width: min(100%, 960px);
+  margin: 0 auto;
+}
+
+/* A little extra air before each new user turn; within a turn the 12px gap holds. */
+.console-msg.user:not(:first-child) {
+  margin-top: 14px;
 }
 
 .console-msg {
   display: flex;
+  width: min(100%, 960px);
+  margin: 0 auto;
 }
 
 .console-msg.user {
@@ -1156,18 +1189,20 @@ body {
 }
 
 .console-bubble {
-  /* The user's input: a balloon. Prose still stops at a readable column. */
-  max-width: min(86%, 960px);
+  /* The user's input: a balloon, right-aligned on the column's right edge. */
+  max-width: 78%;
   padding: 8px 12px;
   border: 1px solid #d3e2fb;
   border-radius: 10px;
   background: #e8f0fe;
 }
 
-/* The assistant's answer is conversation text, not a balloon. */
+/* The assistant's answer is conversation text, not a balloon. It may use the whole
+   column, and the extra leading keeps 960px lines comfortable. */
 .console-answer {
-  max-width: min(86%, 960px);
+  max-width: 100%;
   min-width: 0;
+  line-height: 1.7;
 }
 
 .console-bubble p {
@@ -1182,6 +1217,8 @@ body {
   flex-direction: column;
   align-items: flex-start;
   gap: 6px;
+  width: min(100%, 960px);
+  margin: 0 auto;
 }
 
 .trace-toggle {
@@ -1365,6 +1402,7 @@ body {
   display: flex;
   align-items: center;
   gap: 10px;
+  width: 100%;
   padding: 6px 2px 10px;
   border-bottom: 1px solid #d5dee8;
 }
@@ -1422,22 +1460,56 @@ body {
   flex: 0 0 auto;
 }
 
-.console-search {
+.console-search-pill {
   display: flex;
   align-items: center;
-  gap: 6px;
-  width: 100%;
-  padding: 6px 8px;
-  border: 1px solid #f1d9a8;
-  border-radius: 8px;
-  background: #fffdf5;
+  gap: 2px;
+  width: min(240px, 42vw);
+  height: 34px;
+  padding: 0 6px 0 8px;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  background: #edf4f9;
+}
+
+.console-search-pill.active {
+  width: min(360px, 55vw);
+  border-color: #d9d9d9;
+  background: #fff;
+}
+
+.console-search-pill .ant-input-affix-wrapper,
+.console-search-pill .ant-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  font-size: 13px;
+}
+
+.console-search-pill .ant-input::placeholder {
+  color: #8a9aa9;
+}
+
+.console-search-pill .ant-input-prefix {
+  color: #7c8ea3;
+  margin-inline-end: 6px;
+}
+
+.console-search-pill .ant-btn {
+  width: 22px;
+  min-width: 22px;
+  padding: 0;
 }
 
 .console-search-count {
   font-size: 11.5px;
-  color: #92400e;
+  color: #64748b;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
+  padding: 0 2px;
 }
 
 mark.search-hit {
@@ -1461,7 +1533,7 @@ mark.search-hit.search-current {
 .md {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 8px;
 }
 
 .md-para,

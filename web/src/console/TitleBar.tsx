@@ -1,10 +1,6 @@
+import type { ReactNode } from 'react';
 import { Button } from 'antd';
-import {
-  MenuFoldOutlined,
-  MenuUnfoldOutlined,
-  PlusOutlined,
-  SearchOutlined,
-} from '@ant-design/icons';
+import { MenuFoldOutlined, MenuUnfoldOutlined } from '@ant-design/icons';
 import type { ConsoleCluster, ConsoleConversation, ConsoleStatus } from '../api';
 import AIFlag from './AIFlag';
 
@@ -15,14 +11,14 @@ interface TitleBarProps {
   conversation: ConsoleConversation | null;
   listVisible: boolean;
   onToggleList: () => void;
-  onNew: () => void;
-  onSearch: () => void;
+  /** The inline conversation search, rendered at the right end of the bar. */
+  search?: ReactNode;
 }
 
 /**
  * One title bar for the console: the list toggle, the cluster, the AI state and the open
- * conversation, then New conversation and search. Per-conversation actions live on each
- * row of the list, not here.
+ * conversation, then search. New conversation lives in the list panel. Per-conversation
+ * actions live on each row of the list, not here.
  *
  * Order follows the mockup: list toggle, cluster, AI flag, divider, conversation title.
  */
@@ -32,8 +28,7 @@ export default function TitleBar({
   conversation,
   listVisible,
   onToggleList,
-  onNew,
-  onSearch,
+  search,
 }: TitleBarProps) {
   return (
     <div className="console-titlebar">
@@ -55,18 +50,7 @@ export default function TitleBar({
       <span className="console-tb-title">
         {conversation ? conversation.title || 'Untitled' : 'Cluster console'}
       </span>
-      <span className="console-tb-actions">
-        <Button type="primary" icon={<PlusOutlined />} onClick={onNew}>
-          New conversation
-        </Button>
-        <Button
-          aria-label="Search this conversation"
-          title="Search this conversation (Ctrl/Cmd+F)"
-          icon={<SearchOutlined />}
-          onClick={onSearch}
-          disabled={!conversation}
-        />
-      </span>
+      <span className="console-tb-actions">{search}</span>
     </div>
   );
 }

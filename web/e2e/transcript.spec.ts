@@ -90,6 +90,34 @@ test('renders the stored transcript and a command card', async ({ page }) => {
   await expect(page.getByText('assistant').first()).toBeVisible();
 });
 
+test('copies the command output, not the command', async ({ page, context }) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  await signedIn(page);
+  await page.goto('/#/console?cluster=c1&conversation=conv1');
+  await page.getByRole('button', { name: 'Copy output' }).click();
+  await expect(page.getByText('Copied.')).toBeVisible();
+  const copied = await page.evaluate(() => navigator.clipboard.readText());
+  expect(copied).toBe('NAME READY\napi 1/1');
+  expect(copied).not.toContain('kubectl get pods');
+});
+
+test('a sensitive run has no copy output action', async ({ page }) => {
+  await signedIn(page, {
+    '/api/v1/me/assistant/conversations/conv1': { ...detail, tool_runs: [sensitiveRun] },
+  });
+  await page.goto('/#/console?cluster=c1&conversation=conv1');
+  await expect(page.getByRole('button', { name: 'Copy output' })).toHaveCount(0);
+});
+
+test('a run with no output has no copy output action', async ({ page }) => {
+  const empty = { ...toolRun, ID: 'run4', Output: '', OutputBytes: 0, OutputLines: 0 };
+  await signedIn(page, {
+    '/api/v1/me/assistant/conversations/conv1': { ...detail, tool_runs: [empty] },
+  });
+  await page.goto('/#/console?cluster=c1&conversation=conv1');
+  await expect(page.getByRole('button', { name: 'Copy output' })).toHaveCount(0);
+});
+
 test('marks sensitive output as not sent to AI', async ({ page }) => {
   await signedIn(page, {
     '/api/v1/me/assistant/conversations/conv1': { ...detail, tool_runs: [sensitiveRun] },
@@ -136,7 +164,7 @@ test('a conversation opened by URL is named even when the list is stale', async 
     location.hash = '#/console?cluster=c1&conversation=conv1';
   });
   await expect(page.locator('.console-tb-title')).toHaveText('existing chat');
-  await expect(page.getByRole('button', { name: 'Search this conversation' })).toBeEnabled();
+  await expect(page.getByRole('textbox', { name: 'Search this conversation' })).toBeVisible();
 });
 
 test('a missing conversation falls back to the newest without an error', async ({ page }) => {
@@ -514,7 +542,6 @@ test('search opens a folded trace at the matching step', async ({ page }) => {
   await page.goto('/#/console?cluster=c1&conversation=conv1');
   await expect(page.getByText('查找 ingress-nginx 的 Pod')).toHaveCount(0);
 
-  await page.getByRole('button', { name: /search this conversation/i }).click();
   await page.getByRole('textbox', { name: /search this conversation/i }).fill('查找 ingress');
   await expect(page.getByText('查找 ingress-nginx 的 Pod')).toBeVisible();
   await expect(page.locator('mark.search-current')).toHaveCount(1);
