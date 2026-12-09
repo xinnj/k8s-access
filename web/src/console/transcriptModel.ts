@@ -32,9 +32,15 @@ export function messageText(content: unknown): string {
   return content.map(blockText).filter(Boolean).join('\n');
 }
 
+export interface TraceStep {
+  /** The run's step id (`thinking-<run id>`), used by search. */
+  id: string;
+  text: string;
+}
+
 export type ThreadItem =
   | { kind: 'message'; message: ConsoleMessage }
-  | { kind: 'thinking'; id: string; text: string }
+  | { kind: 'trace'; id: string; steps: TraceStep[] }
   | { kind: 'run'; run: ToolRunDTO };
 
 /**
@@ -111,22 +117,62 @@ function toolCallIDs(content: unknown): string[] {
 }
 
 /** The step sentence the run announced, then its card unless it is an intermediate step. */
-function runItems(run: ToolRunDTO): ThreadItem[] {
-  const items: ThreadItem[] = [];
+type RawItem = ThreadItem | { kind: 'step'; id: string; text: string };
+
+function runItems(run: ToolRunDTO): RawItem[] {
+  const items: RawItem[] = [];
   const purpose = run.Purpose?.trim() ?? '';
   if (purpose !== '') {
-    items.push({ kind: 'thinking', id: `thinking-${run.ID}`, text: purpose });
+    items.push({ kind: 'step', id: `thinking-${run.ID}`, text: purpose });
   }
   if (!run.HideCard) items.push({ kind: 'run', run });
   return items;
 }
 
+/** A message the user typed; tool results and the empty plumbing are not turns. */
+function isUserText(message: ConsoleMessage): boolean {
+  return message.Role === 'user' && messageText(message.Content).trim() !== '';
+}
+
+/**
+ * Collects the turn's step sentences into one trace at the position of its first step.
+ * The trace sits above the turn's card and answer; the raw step items disappear.
+ */
+function groupSteps(items: RawItem[]): ThreadItem[] {
+  const result: ThreadItem[] = [];
+  let steps: TraceStep[] = [];
+  let insertAt = -1;
+  let turn = '';
+  const flush = () => {
+    if (steps.length > 0) {
+      const id = turn !== '' ? `trace-${turn}` : `trace-${steps[0].id}`;
+      result.splice(insertAt, 0, { kind: 'trace', id, steps });
+    }
+    steps = [];
+    insertAt = -1;
+  };
+  for (const item of items) {
+    if (item.kind === 'message' && isUserText(item.message)) {
+      flush();
+      turn = item.message.ID;
+    }
+    if (item.kind === 'step') {
+      if (steps.length === 0) insertAt = result.length;
+      steps.push({ id: item.id, text: item.text });
+      continue;
+    }
+    result.push(item);
+  }
+  flush();
+  return result;
+}
+
 /**
  * Messages and tool runs in the order they happened. A run belongs to the assistant
  * message whose tool call it executed. That message is saved after the whole turn, so
- * its timestamp is later than the run's; matching the tool call id keeps the narration
- * before its card. Runs without a matching message (typed commands, the live card) still
- * interleave by time.
+ * its timestamp is later than the run's; matching the tool call id keeps the run in its
+ * turn. Runs without a matching message (typed commands, the live card) still interleave
+ * by time. Assistant messages that carry a tool call are narration: they are not items.
  */
 export function transcriptItems(
   messages: ConsoleMessage[],
@@ -153,7 +199,7 @@ export function transcriptItems(
     }
   }
 
-  const items: ThreadItem[] = [];
+  const items: RawItem[] = [];
   const placed = new Set<string>();
   let runIndex = 0;
   for (const message of sortedMessages) {
@@ -172,7 +218,10 @@ export function transcriptItems(
         break;
       }
     }
-    items.push({ kind: 'message', message });
+    // A tool call's announcing message is narration. The console shows the step sentence
+    // and the card instead, so the message itself never becomes a transcript item.
+    const toolTurn = message.Role === 'assistant' && toolCallIDs(message.Content).length > 0;
+    if (!toolTurn) items.push({ kind: 'message', message });
     // The step sentence comes first; the card is the tool call it announced.
     for (const id of toolCallIDs(message.Content)) {
       for (const run of byToolCall.get(id) ?? []) {
@@ -190,7 +239,7 @@ export function transcriptItems(
     }
     runIndex += 1;
   }
-  return items;
+  return groupSteps(items);
 }
 
 /** The text a tool run contributes to search: its command, and its output unless the
@@ -214,8 +263,10 @@ export function transcriptSearchItems(
       }
       continue;
     }
-    if (item.kind === 'thinking') {
-      items.push({ kind: 'message', id: item.id, text: item.text });
+    if (item.kind === 'trace') {
+      for (const step of item.steps) {
+        items.push({ kind: 'message', id: step.id, text: step.text });
+      }
       continue;
     }
     items.push({ kind: 'output', id: item.run.ID, text: runSearchText(item.run) });

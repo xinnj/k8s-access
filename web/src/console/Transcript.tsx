@@ -3,6 +3,7 @@ import type { ConsoleMessage, ToolRunDTO } from '../api';
 import CommandCard from './CommandCard';
 import MarkedText from './MarkedText';
 import Markdown from './MarkdownView';
+import TraceSteps from './TraceSteps';
 import { messageText, runSearchText, transcriptItems } from './transcriptModel';
 import type { SearchMatch } from './useTranscriptSearch';
 
@@ -15,6 +16,8 @@ interface TranscriptProps {
   activeMatch?: SearchMatch | null;
   /** Whether the conversation can reach the model, so analysis is possible. */
   aiEnabled?: boolean;
+  /** True while the assistant turn that produced the last trace is still running. */
+  turnRunning?: boolean;
   onQuote?: (run: ToolRunDTO) => void;
 }
 
@@ -28,25 +31,13 @@ export default function Transcript({
   query = '',
   activeMatch = null,
   aiEnabled = false,
+  turnRunning = false,
   onQuote,
 }: TranscriptProps) {
   const items = transcriptItems(messages, toolRuns);
+  const lastTraceId = [...items].reverse().find((item) => item.kind === 'trace')?.id ?? '';
   const needle = query.trim();
   const threadRef = useRef<HTMLDivElement | null>(null);
-  // Option A: cards do not reset a sender run. Only the first assistant bubble of a run
-  // shows the icon; user bubbles never show a visible label.
-  let lastVisibleRole: string | null = null;
-  const senderIcon = (
-    <span className="console-sender" title="Assistant" aria-hidden="true">
-      {/* A provider-neutral sparkle, legible at the transcript's small size. */}
-      <svg viewBox="0 0 1024 1024" className="console-sender-glyph" focusable="false">
-        <path
-          fill="currentColor"
-          d="M512 64C544 320 704 480 960 512C704 544 544 704 512 960C480 704 320 544 64 512C320 480 480 320 512 64Z"
-        />
-      </svg>
-    </span>
-  );
 
   // Follow the search cursor: whenever it moves, bring the active hit into the middle of
   // the transcript. A card that holds a match renders open (forceOpen), so its mark exists
@@ -78,27 +69,17 @@ export default function Transcript({
           );
         }
 
-        // The purpose sentence is a normal assistant message: the step the model took
-        // before its command. Intermediate steps have no card, only this text.
-        if (item.kind === 'thinking') {
-          const text = item.text;
-          const hasMatch = needle !== '' && text.toLowerCase().includes(needle);
-          const activeOccurrence =
-            activeMatch?.itemId === item.id ? activeMatch.occurrence : null;
-          const showSender = lastVisibleRole !== 'assistant';
-          lastVisibleRole = 'assistant';
+        // The turn's step sentences, folded into one quiet line. It opens while the turn
+        // runs (or when search finds a step) and folds once the turn ends.
+        if (item.kind === 'trace') {
           return (
-            <div key={item.id} className="console-msg">
-              <div className={`console-bubble${hasMatch ? ' search-hit' : ''}`}>
-                {showSender ? senderIcon : null}
-                <span className="console-who sr-only">Assistant</span>
-                <Markdown
-                  source={text}
-                  highlight={hasMatch ? needle : ''}
-                  activeOccurrence={activeOccurrence}
-                />
-              </div>
-            </div>
+            <TraceSteps
+              key={item.id}
+              steps={item.steps}
+              running={turnRunning && item.id === lastTraceId}
+              query={query}
+              activeMatch={activeMatch}
+            />
           );
         }
 
@@ -106,31 +87,19 @@ export default function Transcript({
         if (message.Role === 'tool') return null;
         const text = messageText(message.Content);
         // A model turn that only called tools has no text; the command card for that run
-        // already represents it, so an empty "Assistant" bubble would be pure noise.
+        // already represents it, so an empty "Assistant" block would be pure noise.
         if (text.trim() === '') return null;
         const hasMatch = needle !== '' && text.toLowerCase().includes(needle);
         const activeOccurrence =
           activeMatch?.itemId === message.ID ? activeMatch.occurrence : null;
-        const showSender = message.Role === 'assistant' && lastVisibleRole !== 'assistant';
-        lastVisibleRole = message.Role;
+        const isUser = message.Role === 'user';
         return (
-          <div
-            key={message.ID}
-            className={`console-msg${message.Role === 'user' ? ' user' : ''}`}
-          >
-            <div className={`console-bubble${hasMatch ? ' search-hit' : ''}`}>
-              {showSender ? senderIcon : null}
-              {/* Spoken by screen readers on every bubble; only the icon above is visible. */}
-              <span className="console-who sr-only">
-                {message.Role === 'user' ? 'You' : 'Assistant'}
-              </span>
-              {message.Role === 'assistant' ? (
-                <Markdown
-                  source={text}
-                  highlight={hasMatch ? needle : ''}
-                  activeOccurrence={activeOccurrence}
-                />
-              ) : (
+          <div key={message.ID} className={`console-msg${isUser ? ' user' : ' assistant'}`}>
+            {/* The user's input is a balloon; the assistant's answer is plain text.
+                The roles stay in the DOM for screen readers, visually hidden. */}
+            {isUser ? (
+              <div className={`console-bubble${hasMatch ? ' search-hit' : ''}`}>
+                <span className="console-who sr-only">You</span>
                 <p>
                   <MarkedText
                     text={text}
@@ -138,8 +107,17 @@ export default function Transcript({
                     active={activeOccurrence}
                   />
                 </p>
-              )}
-            </div>
+              </div>
+            ) : (
+              <div className="console-answer">
+                <span className="console-who sr-only">Assistant</span>
+                <Markdown
+                  source={text}
+                  highlight={hasMatch ? needle : ''}
+                  activeOccurrence={activeOccurrence}
+                />
+              </div>
+            )}
           </div>
         );
       })}

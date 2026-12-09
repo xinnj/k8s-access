@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { ConsoleMessage, ToolRunDTO } from '../api';
-import { messageText, transcriptItems, visibleRuns } from './transcriptModel.ts';
+import { messageText, transcriptItems, transcriptSearchItems, visibleRuns } from './transcriptModel.ts';
 
 function toolRun(overrides: Partial<ToolRunDTO> = {}): ToolRunDTO {
   return {
@@ -54,6 +54,19 @@ function userTurn(overrides: Partial<ConsoleMessage>): ConsoleMessage {
 
 function modelRun(overrides: Partial<ToolRunDTO>): ToolRunDTO {
   return toolRun({ Initiator: 'assistant', ...overrides });
+}
+
+/** The rendered items only: empty plumbing messages are dropped, like the Transcript does. */
+function renderedSummary(items: ReturnType<typeof transcriptItems>): string[] {
+  return items
+    .filter((item) => item.kind !== 'message' || messageText(item.message.Content).trim() !== '')
+    .map((item) =>
+      item.kind === 'trace'
+        ? `trace:${item.steps.map((step) => step.text).join('|')}`
+        : item.kind === 'run'
+          ? 'run'
+          : `${item.message.Role}:${messageText(item.message.Content)}`,
+    );
 }
 
 test('only the final model command in a user turn keeps its card', () => {
@@ -117,10 +130,8 @@ test('a live intermediate step keeps its sentence but no card', () => {
   });
   const runs = visibleRuns(messages, [live]);
   assert.equal(runs[0].HideCard, true);
-  const items = transcriptItems(messages, runs).map((item) =>
-    item.kind === 'thinking' ? `step:${item.text}` : item.kind === 'run' ? 'run' : 'msg',
-  );
-  assert.deepEqual(items, ['msg', 'step:查找 controller Pod']);
+  const items = renderedSummary(transcriptItems(messages, runs));
+  assert.deepEqual(items, ['user:show the logs', 'trace:查找 controller Pod']);
 });
 
 test('an analysis-only turn keeps no card', () => {
@@ -143,7 +154,14 @@ test('an analysis-only turn keeps no card', () => {
   );
   const items = transcriptItems(messages, visible);
   assert.equal(items.filter((item) => item.kind === 'run').length, 0);
-  assert.equal(items.filter((item) => item.kind === 'thinking').length, 2);
+  const traces = items.filter((item) => item.kind === 'trace');
+  assert.equal(traces.length, 1);
+  if (traces[0].kind === 'trace') {
+    assert.deepEqual(
+      traces[0].steps.map((step) => step.text),
+      ['Find the pods', 'Count them'],
+    );
+  }
 });
 
 test('a turn still keeps a card when its last command is display', () => {
@@ -195,7 +213,7 @@ test('the optimistic echo does not start a new turn', () => {
   );
 });
 
-test('a purpose sentence is a step, and an intermediate step has no card', () => {
+test('a turn folds its step sentences into one trace', () => {
   const messages: ConsoleMessage[] = [
     {
       ID: 'm1', Role: 'user', Seq: 1, CreatedAt: '2026-12-04T10:00:01Z',
@@ -223,26 +241,58 @@ test('a purpose sentence is a step, and an intermediate step has no card', () =>
     CreatedAt: '2026-12-04T10:00:03Z',
   });
   const items = transcriptItems(messages, visibleRuns(messages, [discovery, logs]));
-  const summary = items.map((item) =>
-    item.kind === 'thinking'
-      ? `step:${item.text}`
-      : item.kind === 'run'
-        ? 'run'
-        : 'msg',
-  );
-  assert.deepEqual(summary, [
-    'msg',
-    'msg',
-    'step:查找 ingress-nginx Pod',
-    'msg',
-    'step:找到 3 个 Pod，下面启动日志跟随',
+  assert.deepEqual(renderedSummary(items), [
+    'user:show the logs',
+    'trace:查找 ingress-nginx Pod|找到 3 个 Pod，下面启动日志跟随',
     'run',
   ]);
+  const trace = items.find((item) => item.kind === 'trace');
+  assert.equal(trace?.kind === 'trace' ? trace.id : '', 'trace-m1');
 });
 
-test('a card follows the narration that announced it', () => {
-  // The assistant message is saved after the whole turn, so its CreatedAt is later than
-  // the run's. Matching the tool call id keeps the narration before its card anyway.
+test('two turns keep separate traces', () => {
+  const messages: ConsoleMessage[] = [
+    { ID: 'u1', Role: 'user', Seq: 1, CreatedAt: '2026-12-04T10:00:01Z', Content: [{ type: 'text', text: 'first' }] },
+    { ID: 'm1', Role: 'assistant', Seq: 2, CreatedAt: '2026-12-04T10:00:09Z', Content: [{ Type: 'tool_call', ToolCallID: 'c1' }] },
+    { ID: 'm2', Role: 'assistant', Seq: 3, CreatedAt: '2026-12-04T10:00:10Z', Content: [{ Type: 'text', Text: 'one' }] },
+    { ID: 'u2', Role: 'user', Seq: 4, CreatedAt: '2026-12-04T10:00:20Z', Content: [{ type: 'text', text: 'second' }] },
+    { ID: 'm3', Role: 'assistant', Seq: 5, CreatedAt: '2026-12-04T10:00:29Z', Content: [{ Type: 'tool_call', ToolCallID: 'c2' }] },
+    { ID: 'm4', Role: 'assistant', Seq: 6, CreatedAt: '2026-12-04T10:00:30Z', Content: [{ Type: 'text', Text: 'two' }] },
+  ];
+  const runs = [
+    modelRun({ ID: 'r1', ToolCallID: 'c1', Purpose: 'first step', CreatedAt: '2026-12-04T10:00:02Z' }),
+    modelRun({ ID: 'r2', ToolCallID: 'c2', Purpose: 'second step', CreatedAt: '2026-12-04T10:00:21Z' }),
+  ];
+  const traces = transcriptItems(messages, visibleRuns(messages, runs)).filter(
+    (item) => item.kind === 'trace',
+  );
+  assert.deepEqual(
+    traces.map((item) => (item.kind === 'trace' ? [item.id, item.steps.map((step) => step.text)] : [])),
+    [
+      ['trace-u1', ['first step']],
+      ['trace-u2', ['second step']],
+    ],
+  );
+});
+
+test('a typed run alone produces no trace', () => {
+  const messages = [userTurn({})];
+  const typed = toolRun({ ID: 'typed', Initiator: 'user', CreatedAt: '2026-12-04T10:00:02Z' });
+  const items = transcriptItems(messages, [typed]);
+  assert.equal(items.filter((item) => item.kind === 'trace').length, 0);
+  assert.equal(items.filter((item) => item.kind === 'run').length, 1);
+});
+
+test('the pending echo starts its own trace', () => {
+  const messages = [userTurn({ ID: 'pending-1', CreatedAt: '2026-12-04T10:00:01Z' })];
+  const run = modelRun({ ID: 'r1', Purpose: 'Find the pods', CreatedAt: '2026-12-04T10:00:02Z' });
+  const items = transcriptItems(messages, visibleRuns(messages, [run]));
+  const trace = items.find((item) => item.kind === 'trace');
+  assert.equal(trace?.kind === 'trace' ? trace.id : '', 'trace-pending-1');
+  assert.deepEqual(renderedSummary(items), ['user:show the logs', 'trace:Find the pods', 'run']);
+});
+
+test('the model narration is hidden but the final answer remains', () => {
   const messages: ConsoleMessage[] = [
     {
       ID: 'm1', Role: 'user', Seq: 1, CreatedAt: '2026-12-04T10:00:01Z',
@@ -264,26 +314,31 @@ test('a card follows the narration that announced it', () => {
       Content: [{ type: 'text', text: '你在运行途中停止了这次跟踪。' }],
     },
   ];
-  const run = toolRun({
-    ID: 'run1',
-    ToolCallID: 'call_1',
-    CreatedAt: '2026-12-04T10:00:03Z',
+  const run = modelRun({
+    ID: 'run1', ToolCallID: 'call_1', Purpose: 'Follow the logs', CreatedAt: '2026-12-04T10:00:03Z',
   });
   const items = transcriptItems(messages, [run]);
-  const summary = items.map((item) =>
-    item.kind === 'run'
-      ? 'run'
-      : item.kind === 'thinking'
-        ? `step:${item.text}`
-        : `${item.message.Role}:${messageText(item.message.Content)}`,
-  );
-  assert.deepEqual(summary, [
+  assert.deepEqual(renderedSummary(items), [
     'user:show the logs',
-    'assistant:明白，我再执行一次持续跟踪。',
+    'trace:Follow the logs',
     'run',
-    'user:',
     'assistant:你在运行途中停止了这次跟踪。',
   ]);
+  assert.ok(!JSON.stringify(items).includes('明白，我再执行一次持续跟踪。'));
+});
+
+test('trace steps are searchable', () => {
+  const messages = [userTurn({})];
+  const first = modelRun({ ID: 'r1', Purpose: '查找 ingress-nginx Pod', CreatedAt: '2026-12-04T10:00:02Z' });
+  const second = modelRun({ ID: 'r2', Purpose: '找到 3 个 Pod', CreatedAt: '2026-12-04T10:00:03Z' });
+  const searches = transcriptSearchItems(messages, visibleRuns(messages, [first, second]));
+  assert.deepEqual(
+    searches.filter((item) => item.id.startsWith('thinking-')),
+    [
+      { kind: 'message', id: 'thinking-r1', text: '查找 ingress-nginx Pod' },
+      { kind: 'message', id: 'thinking-r2', text: '找到 3 个 Pod' },
+    ],
+  );
 });
 
 test('messageText prefers display_text over the full prompt', () => {

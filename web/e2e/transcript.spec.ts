@@ -292,7 +292,9 @@ test('command cards stay beside the turn that produced them', async ({ page }) =
   await expect(page.getByText(/output withheld/)).toHaveCount(0);
 });
 
-test('a command card follows the narration that announced it', async ({ page }) => {
+test('the hidden narration does not disturb the card', async ({ page }) => {
+  // The model's narration is stored with its tool call, but the console shows the step
+  // sentence instead. The card and the final answer keep their places.
   const messages = [
     {
       ID: 'm1', Role: 'user', Seq: 1, CreatedAt: '2026-12-04T10:00:01Z',
@@ -336,6 +338,7 @@ test('a command card follows the narration that announced it', async ({ page }) 
   await page.goto('/#/console?cluster=c1&conversation=conv1');
   await expect(page.locator('div.cmd')).toHaveCount(1);
   await expect(page.getByText('你在运行途中停止了这次跟踪。')).toBeVisible();
+  await expect(page.getByText('明白，我再执行一次持续跟踪。这次我加上时间戳。')).toHaveCount(0);
   const order = await page.locator('.console-thread > *').evaluateAll((elements) =>
     elements.map((element) => {
       if (element.classList.contains('cmd')) return 'cmd';
@@ -345,7 +348,6 @@ test('a command card follows the narration that announced it', async ({ page }) 
   );
   expect(order).toEqual([
     'msg:持续显示ingress nginx controller的日志',
-    'msg:明白，我再执行一次持续跟踪。这次我加上时间戳。',
     'cmd',
     'msg:你在运行途中停止了这次跟踪。',
   ]);
@@ -402,13 +404,17 @@ test('a multi-step turn shows only the final command card', async ({ page }) => 
     },
   });
   await page.goto('/#/console?cluster=c1&conversation=conv1');
-  // Both steps are assistant messages; only the final command keeps a card.
-  await expect(page.getByText('查找 ingress-nginx Pod')).toBeVisible();
-  await expect(page.getByText('找到 3 个 Pod，下面启动日志跟随')).toBeVisible();
-  await expect(page.locator('div.cmd')).toHaveCount(1);
+  // The stored turn is not running, so its steps are folded; only the final card and the
+  // answer are visible.
+  const trace = page.locator('.console-trace');
+  await expect(trace).toHaveCount(1);
+  await expect(trace.locator('.trace-toggle')).toContainText('2 steps');
+  await expect(page.getByText('查找 ingress-nginx Pod')).toHaveCount(0);
+  await expect(page.getByText('找到 3 个 Pod，下面启动日志跟随')).toHaveCount(0);
   const order = await page.locator('.console-thread > *').evaluateAll((elements) =>
     elements.map((element) => {
       if (element.classList.contains('cmd')) return 'cmd';
+      if (element.classList.contains('console-trace')) return 'trace';
       const who = element.querySelector('.console-who')?.textContent ?? '';
       const text = element.querySelector('p, .md-para')?.textContent ?? '';
       return `${who}:${text}`;
@@ -416,11 +422,16 @@ test('a multi-step turn shows only the final command card', async ({ page }) => 
   );
   expect(order).toEqual([
     'You:持续显示ingress nginx controller的日志',
-    'Assistant:查找 ingress-nginx Pod',
-    'Assistant:找到 3 个 Pod，下面启动日志跟随',
+    'trace',
     'cmd',
     'Assistant:Started.',
   ]);
+  // The fold opens to the turn's steps and closes again.
+  await trace.locator('.trace-toggle').click();
+  await expect(page.getByText('查找 ingress-nginx Pod')).toBeVisible();
+  await expect(page.getByText('找到 3 个 Pod，下面启动日志跟随')).toBeVisible();
+  await trace.locator('.trace-toggle').click();
+  await expect(page.getByText('查找 ingress-nginx Pod')).toHaveCount(0);
   await expect(page.locator('div.cmd')).toHaveCount(1);
   await expect(page.locator('.cmd-line')).toContainText('kubectl -n ingress-nginx logs -f');
   await expect(page.getByText('kubectl get pods -A', { exact: false })).toHaveCount(0);
@@ -459,36 +470,77 @@ test('an analysis-only turn shows its steps and no card', async ({ page }) => {
     '/api/v1/me/assistant/conversations/conv1': { conversation, messages, tool_runs: [analysis] },
   });
   await page.goto('/#/console?cluster=c1&conversation=conv1');
+  const trace = page.locator('.console-trace');
+  await expect(trace).toHaveCount(1);
+  await expect(trace.locator('.trace-toggle')).toContainText('1 step');
+  await expect(page.getByText('读取 ingress-nginx 的 Pod 列表')).toHaveCount(0);
+  await trace.locator('.trace-toggle').click();
   await expect(page.getByText('读取 ingress-nginx 的 Pod 列表')).toBeVisible();
   await expect(page.getByText('共有 3 个 Pod。')).toBeVisible();
   await expect(page.locator('div.cmd')).toHaveCount(0);
 });
 
-test('groups assistant turns under one icon and never labels the user', async ({ page }) => {
-  // Option A: command cards do not reset a sender run. The user never gets a visible
-  // label; the assistant gets one small icon at the start of each run. Both keep an
-  // off-screen label so screen readers still hear who is speaking.
+test('search opens a folded trace at the matching step', async ({ page }) => {
+  // The step text exists only inside the folded trace; the hit must open it and mark it.
   const messages = [
-    { ID: 'm1', Role: 'user', Seq: 1, CreatedAt: '2026-12-04T10:00:01Z', Content: [{ type: 'text', text: 'first command' }] },
-    { ID: 'm2', Role: 'assistant', Seq: 2, CreatedAt: '2026-12-04T10:00:02Z', Content: [{ type: 'text', text: 'first answer' }] },
-    { ID: 'm3', Role: 'assistant', Seq: 3, CreatedAt: '2026-12-04T10:00:04Z', Content: [{ type: 'text', text: 'second answer' }] },
-    { ID: 'm4', Role: 'user', Seq: 4, CreatedAt: '2026-12-04T10:00:05Z', Content: [{ type: 'text', text: 'follow up' }] },
-    { ID: 'm5', Role: 'assistant', Seq: 5, CreatedAt: '2026-12-04T10:00:06Z', Content: [{ type: 'text', text: 'third answer' }] },
+    {
+      ID: 'm1', Role: 'user', Seq: 1, CreatedAt: '2026-12-04T10:00:00Z',
+      Content: [{ type: 'text', text: '看看 ingress-nginx 的 Pod' }],
+    },
+    {
+      ID: 'm2', Role: 'assistant', Seq: 2, CreatedAt: '2026-12-04T10:00:02Z',
+      Content: [{ Type: 'tool_call', ToolCallID: 'call_1', ToolName: 'run_command' }],
+    },
+    {
+      ID: 'm3', Role: 'user', Seq: 3, CreatedAt: '2026-12-04T10:00:03Z',
+      Content: [{ Type: 'tool_result', ToolCallID: 'call_1', Text: 'pod list' }],
+    },
+    {
+      ID: 'm4', Role: 'assistant', Seq: 4, CreatedAt: '2026-12-04T10:00:04Z',
+      Content: [{ Type: 'text', Text: '共有 3 个 Pod。' }],
+    },
   ];
-  const runs = [{ ...toolRun, ID: 'run1', CreatedAt: '2026-12-04T10:00:03Z' }];
+  const analysis = {
+    ...toolRun,
+    ID: 'run-search',
+    ToolCallID: 'call_1',
+    Mode: 'analysis',
+    Purpose: '查找 ingress-nginx 的 Pod',
+    CreatedAt: '2026-12-04T10:00:01Z',
+  };
   await signedIn(page, {
-    '/api/v1/me/assistant/conversations/conv1': { conversation, messages, tool_runs: runs },
+    '/api/v1/me/assistant/conversations/conv1': { conversation, messages, tool_runs: [analysis] },
   });
   await page.goto('/#/console?cluster=c1&conversation=conv1');
-  await expect(page.locator('.console-msg')).toHaveCount(5);
+  await expect(page.getByText('查找 ingress-nginx 的 Pod')).toHaveCount(0);
 
-  // One icon for the first assistant run (m2, despite the card before m3) and one for
-  // the run after the user spoke again (m5).
-  await expect(page.locator('.console-sender')).toHaveCount(2);
-  await expect(page.locator('.console-msg.user .console-sender')).toHaveCount(0);
-  // The role text still exists for assistive tech, but visually hidden.
+  await page.getByRole('button', { name: /search this conversation/i }).click();
+  await page.getByRole('textbox', { name: /search this conversation/i }).fill('查找 ingress');
+  await expect(page.getByText('查找 ingress-nginx 的 Pod')).toBeVisible();
+  await expect(page.locator('mark.search-current')).toHaveCount(1);
+});
+
+test('assistant answers are plain text and user inputs are balloons', async ({ page }) => {
+  // The assistant's answer is conversation text, not a bubble, and it carries no icon.
+  // The user's input keeps the balloon; the speaker labels stay for assistive tech.
+  const messages = [
+    { ID: 'm1', Role: 'user', Seq: 1, CreatedAt: '2026-12-04T10:00:01Z', Content: [{ type: 'text', text: 'first question' }] },
+    { ID: 'm2', Role: 'assistant', Seq: 2, CreatedAt: '2026-12-04T10:00:02Z', Content: [{ type: 'text', text: 'first answer' }] },
+    { ID: 'm3', Role: 'user', Seq: 3, CreatedAt: '2026-12-04T10:00:04Z', Content: [{ type: 'text', text: 'second question' }] },
+    { ID: 'm4', Role: 'assistant', Seq: 4, CreatedAt: '2026-12-04T10:00:05Z', Content: [{ type: 'text', text: 'second answer' }] },
+  ];
+  await signedIn(page, {
+    '/api/v1/me/assistant/conversations/conv1': { conversation, messages, tool_runs: [] },
+  });
+  await page.goto('/#/console?cluster=c1&conversation=conv1');
+
+  await expect(page.locator('.console-sender')).toHaveCount(0);
+  await expect(page.locator('.console-msg.user .console-bubble')).toHaveCount(2);
+  await expect(page.locator('.console-answer')).toHaveCount(2);
+  await expect(page.locator('.console-bubble', { hasText: 'first answer' })).toHaveCount(0);
+  await expect(page.locator('.console-bubble', { hasText: 'second answer' })).toHaveCount(0);
   await expect(page.locator('.console-who').first()).toHaveClass(/sr-only/);
-  await expect(page.locator('.console-who', { hasText: 'Assistant' })).toHaveCount(3);
+  await expect(page.locator('.console-who', { hasText: 'Assistant' })).toHaveCount(2);
 });
 
 test('renders a markdown table from the assistant as a real table', async ({ page }) => {

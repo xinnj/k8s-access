@@ -118,6 +118,9 @@ export default function ConsolePage({
   // trailing timer keeps a lone chunk (a quiet watch) from being swallowed by the gate.
   const [liveRun, setLiveRun] = useState<LiveRun | null>(null);
   const liveRunRef = useRef<LiveRun | null>(null);
+  // True from the assistant's first command until run_finished. The last turn's trace
+  // stays open while it is true and folds when the turn ends.
+  const [turnActive, setTurnActive] = useState(false);
   const liveFlushedAt = useRef(0);
   const liveFlushTimer = useRef<number | null>(null);
   // The composer's Up/Down history: what the user typed in this conversation.
@@ -333,6 +336,7 @@ export default function ConsolePage({
   useEffect(() => {
     liveRunRef.current = null;
     setLiveRun(null);
+    setTurnActive(false);
     if (liveFlushTimer.current !== null) {
       window.clearTimeout(liveFlushTimer.current);
       liveFlushTimer.current = null;
@@ -389,6 +393,14 @@ export default function ConsolePage({
 
   const onStreamEvent = useCallback(
     (event: ConsoleEvent) => {
+      // The assistant turn starts at its first command and ends with run_finished. The
+      // trace stays open across command_finished and a denial; only the turn's end folds it.
+      if (event.type === 'command_started' && event.initiator === 'assistant') {
+        setTurnActive(true);
+      }
+      if (event.type === 'run_finished' || event.type === 'error') {
+        setTurnActive(false);
+      }
       const nextLive = applyLiveEvent(liveRunRef.current, event);
       if (nextLive !== liveRunRef.current) {
         liveRunRef.current = nextLive;
@@ -645,6 +657,7 @@ export default function ConsolePage({
                     query={search.query}
                     activeMatch={search.currentMatch}
                     aiEnabled={Boolean(status?.ai_enabled)}
+                    turnRunning={turnActive}
                     onQuote={(run) => setQuotedRun(run)}
                   />
                 ) : (

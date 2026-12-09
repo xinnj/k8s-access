@@ -95,9 +95,9 @@ test('an assistant answer stays a readable column on a wide screen', async ({ pa
     }),
   );
   await page.goto('/#/console?cluster=c1&conversation=conv1');
-  const bubble = page.locator('.console-bubble').first();
-  await expect(bubble).toBeVisible();
-  const width = await bubble.evaluate((element) => element.getBoundingClientRect().width);
+  const answer = page.locator('.console-answer').first();
+  await expect(answer).toBeVisible();
+  const width = await answer.evaluate((element) => element.getBoundingClientRect().width);
   // Full width for command cards, but prose stops at 960px; 86% of the thread would be
   // roughly 1160px here.
   expect(width).toBeLessThan(1000);

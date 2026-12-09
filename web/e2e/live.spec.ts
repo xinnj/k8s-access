@@ -163,7 +163,7 @@ test('live console: a question reaches the model and the answer is stored', asyn
   await expect(stop).toHaveCount(0, { timeout: 150_000 });
   // The answer is stored when the stream closes and then loaded into the transcript.
   await expect.poll(() => assistantTurns.count(), { timeout: 30_000 }).toBeGreaterThan(before);
-  await expect(page.locator('.console-bubble').last()).not.toBeEmpty();
+  await expect(page.locator('.console-answer').last()).not.toBeEmpty();
   await expect(page.getByText(/Connection lost/i)).toHaveCount(0);
 });
 
