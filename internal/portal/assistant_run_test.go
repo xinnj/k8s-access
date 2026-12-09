@@ -132,7 +132,7 @@ func setupAssistantRunWith(t *testing.T, responses []provider.Response, results 
 
 func toolTurn(command string) provider.Response {
 	input, _ := json.Marshal(map[string]any{
-		"command": command, "read_output": true,
+		"command": command, "read_output": true, "purpose": "check",
 	})
 	return provider.Response{
 		StopReason: "tool_use",
@@ -144,7 +144,7 @@ func toolTurn(command string) provider.Response {
 
 func toolTurnDisplay(command string) provider.Response {
 	input, _ := json.Marshal(map[string]any{
-		"command": command, "read_output": false,
+		"command": command, "read_output": false, "purpose": "show",
 	})
 	return provider.Response{
 		StopReason: "tool_use",
@@ -441,7 +441,12 @@ func TestApprovedMutationReusesTheConfirmationRow(t *testing.T) {
 	if decision.StatusCode != http.StatusNoContent {
 		t.Fatalf("decision status = %d", decision.StatusCode)
 	}
-	_ = readBody(t, <-requestDone)
+	body := readBody(t, <-requestDone)
+	// The confirmation event opens the live run before the agent repeats it with the
+	// purpose. Both must mark the analysis run so the console never draws its card.
+	if got := strings.Count(body, `"read_output":true`); got != 2 {
+		t.Fatalf("command_started events carrying the output mode = %d, want 2:\n%s", got, body)
+	}
 	if executorFake.count() != 1 {
 		t.Fatalf("executor calls = %d, want 1", executorFake.count())
 	}
@@ -452,9 +457,34 @@ func TestApprovedMutationReusesTheConfirmationRow(t *testing.T) {
 	if runs[0].Status != "finished" {
 		t.Fatalf("run status = %q, want finished", runs[0].Status)
 	}
+	// The confirmation row is updated with the model's step sentence.
+	if runs[0].Purpose != "check" {
+		t.Fatalf("stored purpose = %q, want check", runs[0].Purpose)
+	}
 }
 
-func TestConversationDetailHidesAnOldPurpose(t *testing.T) {
+func TestRunStoresThePurpose(t *testing.T) {
+	ts, login, _, _, conversationID := setupAssistantRun(t,
+		[]provider.Response{toolTurnDisplay("kubectl get pods"), textTurn("done")},
+		[]assistant.ExecResult{{ExitCode: 0}})
+	resp := startAssistantRun(t, ts, login, conversationID, "show the pods")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d", resp.StatusCode)
+	}
+	body := readBody(t, resp)
+	if !strings.Contains(body, `"purpose":"show"`) {
+		t.Fatalf("command_started does not carry the purpose:\n%s", body)
+	}
+	runs, err := ts.db.ListToolRuns(context.Background(), mustUUID(t, conversationID))
+	if err != nil || len(runs) != 1 {
+		t.Fatalf("tool runs = %d, err = %v", len(runs), err)
+	}
+	if runs[0].Purpose != "show" {
+		t.Fatalf("stored purpose = %q, want show", runs[0].Purpose)
+	}
+}
+
+func TestConversationDetailReturnsThePurpose(t *testing.T) {
 	ts, login, _, _, conversationID := setupAssistantRun(t, nil, nil)
 	_, err := ts.db.CreateToolRun(context.Background(), store.NewToolRun{
 		ConversationID: mustUUID(t, conversationID),
@@ -481,8 +511,8 @@ func TestConversationDetailHidesAnOldPurpose(t *testing.T) {
 	if len(detail.ToolRuns) != 1 {
 		t.Fatalf("tool runs = %d, want 1", len(detail.ToolRuns))
 	}
-	if detail.ToolRuns[0].Purpose != "" {
-		t.Fatalf("response purpose = %q, want empty", detail.ToolRuns[0].Purpose)
+	if detail.ToolRuns[0].Purpose != "定位 ingress-nginx Pod（需要读取输出才能拼出 logs 命令）" {
+		t.Fatalf("response purpose = %q, want the stored step sentence", detail.ToolRuns[0].Purpose)
 	}
 }
 

@@ -16,6 +16,10 @@ export type ConsoleEvent = {
   /** command_started carries these so the live card needs no stored row yet. */
   classification?: 'read_only' | 'mutation';
   initiator?: 'user' | 'assistant';
+  /** The step sentence shown in the conversation before this command. */
+  purpose?: string;
+  /** true when this command is an intermediate step whose output goes to the model. */
+  read_output?: boolean;
 };
 
 /**

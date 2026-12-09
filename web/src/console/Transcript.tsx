@@ -36,6 +36,17 @@ export default function Transcript({
   // Option A: cards do not reset a sender run. Only the first assistant bubble of a run
   // shows the icon; user bubbles never show a visible label.
   let lastVisibleRole: string | null = null;
+  const senderIcon = (
+    <span className="console-sender" title="Assistant" aria-hidden="true">
+      {/* A provider-neutral sparkle, legible at the transcript's small size. */}
+      <svg viewBox="0 0 1024 1024" className="console-sender-glyph" focusable="false">
+        <path
+          fill="currentColor"
+          d="M512 64C544 320 704 480 960 512C704 544 544 704 512 960C480 704 320 544 64 512C320 480 480 320 512 64Z"
+        />
+      </svg>
+    </span>
+  );
 
   // Follow the search cursor: whenever it moves, bring the active hit into the middle of
   // the transcript. A card that holds a match renders open (forceOpen), so its mark exists
@@ -67,6 +78,30 @@ export default function Transcript({
           );
         }
 
+        // The purpose sentence is a normal assistant message: the step the model took
+        // before its command. Intermediate steps have no card, only this text.
+        if (item.kind === 'thinking') {
+          const text = item.text;
+          const hasMatch = needle !== '' && text.toLowerCase().includes(needle);
+          const activeOccurrence =
+            activeMatch?.itemId === item.id ? activeMatch.occurrence : null;
+          const showSender = lastVisibleRole !== 'assistant';
+          lastVisibleRole = 'assistant';
+          return (
+            <div key={item.id} className="console-msg">
+              <div className={`console-bubble${hasMatch ? ' search-hit' : ''}`}>
+                {showSender ? senderIcon : null}
+                <span className="console-who sr-only">Assistant</span>
+                <Markdown
+                  source={text}
+                  highlight={hasMatch ? needle : ''}
+                  activeOccurrence={activeOccurrence}
+                />
+              </div>
+            </div>
+          );
+        }
+
         const message = item.message;
         if (message.Role === 'tool') return null;
         const text = messageText(message.Content);
@@ -84,17 +119,7 @@ export default function Transcript({
             className={`console-msg${message.Role === 'user' ? ' user' : ''}`}
           >
             <div className={`console-bubble${hasMatch ? ' search-hit' : ''}`}>
-              {showSender ? (
-                <span className="console-sender" title="Assistant" aria-hidden="true">
-                  {/* A provider-neutral sparkle, legible at the transcript's small size. */}
-                  <svg viewBox="0 0 1024 1024" className="console-sender-glyph" focusable="false">
-                    <path
-                      fill="currentColor"
-                      d="M512 64C544 320 704 480 960 512C704 544 544 704 512 960C480 704 320 544 64 512C320 480 480 320 512 64Z"
-                    />
-                  </svg>
-                </span>
-              ) : null}
+              {showSender ? senderIcon : null}
               {/* Spoken by screen readers on every bubble; only the icon above is visible. */}
               <span className="console-who sr-only">
                 {message.Role === 'user' ? 'You' : 'Assistant'}

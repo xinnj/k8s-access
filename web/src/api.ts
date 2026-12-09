@@ -300,6 +300,8 @@ export interface ToolRunDTO {
   Purpose?: string;
   /** The model's tool call this run executed; empty for a typed command. */
   ToolCallID?: string;
+  /** UI-only: an intermediate step keeps its purpose sentence but shows no card. */
+  HideCard?: boolean;
   /** When the run started, used to place its card between the right messages. */
   CreatedAt?: string;
 }

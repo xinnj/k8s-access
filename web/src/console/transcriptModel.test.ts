@@ -61,8 +61,11 @@ test('only the final model command in a user turn keeps its card', () => {
   const discovery = modelRun({ ID: 'r1', CreatedAt: '2026-12-04T10:00:02Z' });
   const logs = modelRun({ ID: 'r2', CreatedAt: '2026-12-04T10:00:03Z' });
   assert.deepEqual(
-    visibleRuns(messages, [discovery, logs]).map((run) => run.ID),
-    ['r2'],
+    visibleRuns(messages, [discovery, logs]).map((run) => [run.ID, run.HideCard === true]),
+    [
+      ['r1', true],
+      ['r2', false],
+    ],
   );
 });
 
@@ -78,8 +81,13 @@ test('each user turn keeps its own final command', () => {
     modelRun({ ID: 'r4', CreatedAt: '2026-12-04T10:00:06Z' }),
   ];
   assert.deepEqual(
-    visibleRuns(messages, runs).map((run) => run.ID),
-    ['r2', 'r4'],
+    visibleRuns(messages, runs).map((run) => [run.ID, run.HideCard === true]),
+    [
+      ['r1', true],
+      ['r2', false],
+      ['r3', true],
+      ['r4', false],
+    ],
   );
 });
 
@@ -88,9 +96,31 @@ test('a typed command always keeps its card', () => {
   const typed = toolRun({ ID: 'typed', CreatedAt: '2026-12-04T10:00:02Z' });
   const model = modelRun({ ID: 'model', CreatedAt: '2026-12-04T10:00:03Z' });
   assert.deepEqual(
-    visibleRuns(messages, [typed, model]).map((run) => run.ID),
-    ['typed', 'model'],
+    visibleRuns(messages, [typed, model]).map((run) => [run.ID, run.HideCard === true]),
+    [
+      ['typed', false],
+      ['model', false],
+    ],
   );
+});
+
+test('a live intermediate step keeps its sentence but no card', () => {
+  // The console marks the live DTO itself: an analysis run is a step, not the result.
+  // visibleRuns must not clear that flag even though the live run is the turn's latest.
+  const messages = [userTurn({})];
+  const live = modelRun({
+    ID: 'live',
+    Mode: 'analysis',
+    Purpose: '查找 controller Pod',
+    HideCard: true,
+    CreatedAt: '2026-12-04T10:00:02Z',
+  });
+  const runs = visibleRuns(messages, [live]);
+  assert.equal(runs[0].HideCard, true);
+  const items = transcriptItems(messages, runs).map((item) =>
+    item.kind === 'thinking' ? `step:${item.text}` : item.kind === 'run' ? 'run' : 'msg',
+  );
+  assert.deepEqual(items, ['msg', 'step:查找 controller Pod']);
 });
 
 test('the live model command hides the stored intermediate', () => {
@@ -98,8 +128,11 @@ test('the live model command hides the stored intermediate', () => {
   const stored = modelRun({ ID: 'discovery', CreatedAt: '2026-12-04T10:00:02Z' });
   const live = modelRun({ ID: 'live', CreatedAt: '2026-12-04T10:00:03Z' });
   assert.deepEqual(
-    visibleRuns(messages, [stored, live]).map((run) => run.ID),
-    ['live'],
+    visibleRuns(messages, [stored, live]).map((run) => [run.ID, run.HideCard === true]),
+    [
+      ['discovery', true],
+      ['live', false],
+    ],
   );
 });
 
@@ -113,9 +146,57 @@ test('the optimistic echo does not start a new turn', () => {
     modelRun({ ID: 'r2', CreatedAt: '2026-12-04T10:00:03Z' }),
   ];
   assert.deepEqual(
-    visibleRuns(messages, runs).map((run) => run.ID),
-    ['r2'],
+    visibleRuns(messages, runs).map((run) => [run.ID, run.HideCard === true]),
+    [
+      ['r1', true],
+      ['r2', false],
+    ],
   );
+});
+
+test('a purpose sentence is a step, and an intermediate step has no card', () => {
+  const messages: ConsoleMessage[] = [
+    {
+      ID: 'm1', Role: 'user', Seq: 1, CreatedAt: '2026-12-04T10:00:01Z',
+      Content: [{ type: 'text', text: 'show the logs' }],
+    },
+    {
+      ID: 'm2', Role: 'assistant', Seq: 2, CreatedAt: '2026-12-04T10:00:09Z',
+      Content: [{ Type: 'tool_call', ToolCallID: 'c1' }],
+    },
+    {
+      ID: 'm3', Role: 'assistant', Seq: 3, CreatedAt: '2026-12-04T10:00:10Z',
+      Content: [{ Type: 'tool_call', ToolCallID: 'c2' }],
+    },
+  ];
+  const discovery = modelRun({
+    ID: 'r1',
+    ToolCallID: 'c1',
+    Purpose: '查找 ingress-nginx Pod',
+    CreatedAt: '2026-12-04T10:00:02Z',
+  });
+  const logs = modelRun({
+    ID: 'r2',
+    ToolCallID: 'c2',
+    Purpose: '找到 3 个 Pod，下面启动日志跟随',
+    CreatedAt: '2026-12-04T10:00:03Z',
+  });
+  const items = transcriptItems(messages, visibleRuns(messages, [discovery, logs]));
+  const summary = items.map((item) =>
+    item.kind === 'thinking'
+      ? `step:${item.text}`
+      : item.kind === 'run'
+        ? 'run'
+        : 'msg',
+  );
+  assert.deepEqual(summary, [
+    'msg',
+    'msg',
+    'step:查找 ingress-nginx Pod',
+    'msg',
+    'step:找到 3 个 Pod，下面启动日志跟随',
+    'run',
+  ]);
 });
 
 test('a card follows the narration that announced it', () => {
@@ -149,7 +230,11 @@ test('a card follows the narration that announced it', () => {
   });
   const items = transcriptItems(messages, [run]);
   const summary = items.map((item) =>
-    item.kind === 'run' ? 'run' : `${item.message.Role}:${messageText(item.message.Content)}`,
+    item.kind === 'run'
+      ? 'run'
+      : item.kind === 'thinking'
+        ? `step:${item.text}`
+        : `${item.message.Role}:${messageText(item.message.Content)}`,
   );
   assert.deepEqual(summary, [
     'user:show the logs',

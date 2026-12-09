@@ -116,10 +116,21 @@ test('a running command shows Running, a stop hint, and Stop just left of it', a
   ).toBeVisible();
 
   // The two buttons form one right-aligned group: Stop sits immediately left of the
-  // primary button, which still ends at the composer's right edge.
-  const stopBox = await stop.boundingBox();
-  const runningBox = await running.boundingBox();
-  const inputBox = await input.boundingBox();
+  // primary button, which still ends at the composer's right edge. Measure them in one
+  // layout snapshot: separate boundingBox calls can straddle a relayout and report a
+  // button pair that overlaps by a pixel.
+  const { stop: stopBox, running: runningBox, input: inputBox } = await page.evaluate(() => {
+    const rect = (element: Element | null) =>
+      element?.getBoundingClientRect().toJSON() ?? null;
+    const buttons = Array.from(document.querySelectorAll('button'));
+    return {
+      stop: rect(buttons.find((button) => button.textContent?.trim() === 'Stop') ?? null),
+      running: rect(
+        buttons.find((button) => button.textContent?.trim().startsWith('Running')) ?? null,
+      ),
+      input: rect(document.querySelector('textarea[aria-label="Command or question"]')),
+    };
+  });
   expect(stopBox && runningBox && inputBox).toBeTruthy();
   expect(stopBox!.x + stopBox!.width).toBeLessThanOrEqual(runningBox!.x);
   expect(runningBox!.x - (stopBox!.x + stopBox!.width)).toBeLessThanOrEqual(24);

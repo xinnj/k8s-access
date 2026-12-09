@@ -509,6 +509,18 @@ func (sink *runToolSink) who() string {
 	return sink.initiator
 }
 
+// toolPurpose reads the step sentence the model wrote before a command. A typed command
+// has no model block, so its purpose is empty.
+func toolPurpose(call provider.Block) string {
+	var input struct {
+		Purpose string `json:"purpose"`
+	}
+	if err := json.Unmarshal(call.Input, &input); err != nil {
+		return ""
+	}
+	return strings.TrimSpace(input.Purpose)
+}
+
 func (sink *runToolSink) Record(ctx context.Context, call provider.Block, parsed *assistant.ParsedCommand, mode string) (string, error) {
 	sink.toolCallID = call.ToolCallID
 	sink.started = time.Now()
@@ -523,6 +535,7 @@ func (sink *runToolSink) Record(ctx context.Context, call provider.Block, parsed
 		Mode:           mode,
 		Initiator:      sink.who(),
 		Status:         "running",
+		Purpose:        toolPurpose(call),
 	})
 	if err != nil {
 		return "", err
@@ -551,6 +564,7 @@ func (sink *runToolSink) RecordExisting(ctx context.Context, toolRunID string, c
 	sensitive := parsed.Verdict.Sensitive
 	return sink.s.db.UpdateToolRun(ctx, id, store.ToolRunUpdate{
 		Status: status, Mode: mode, Sensitive: &sensitive, Command: sink.command,
+		Purpose: toolPurpose(call),
 	})
 }
 
@@ -763,6 +777,9 @@ func (c *runConfirmer) Confirm(ctx context.Context, req assistant.ConfirmRequest
 		c.emit(assistant.Event{
 			Type: "command_started", ToolRunID: toolRunID, Command: req.Command,
 			Kind: "mutation", Reason: "approved", Classification: "mutation", Initiator: c.who(),
+			// The agent repeats this event with the purpose sentence. Both carry the
+			// output mode so the console hides an intermediate step's card from the start.
+			ReadOutput: req.Mode == "analysis",
 		})
 		return toolRunID, true, nil
 	case <-timer.C:

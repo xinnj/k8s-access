@@ -10,6 +10,30 @@ import (
 	"github.com/xinnj/k8s-access/internal/assistant/provider"
 )
 
+func TestSystemPromptUsesTheConversationLanguage(t *testing.T) {
+	prompt := SystemPrompt(PromptContext{})
+	for _, want := range []string{
+		"same language as the user's first message",
+		"every reply",
+	} {
+		if !strings.Contains(prompt, want) {
+			t.Fatalf("prompt missing %q:\n%s", want, prompt)
+		}
+	}
+}
+
+func TestSystemPromptMarksOnlyTheFinalCommandAsTheResult(t *testing.T) {
+	prompt := SystemPrompt(PromptContext{})
+	for _, want := range []string{
+		"read_output=true for every intermediate command",
+		"read_output=false only for the final command",
+	} {
+		if !strings.Contains(prompt, want) {
+			t.Fatalf("prompt missing %q:\n%s", want, prompt)
+		}
+	}
+}
+
 func TestSystemPromptListsGrants(t *testing.T) {
 	prompt := SystemPrompt(PromptContext{
 		UserEmail: "dev@example.com", ClusterName: "alpha", ClusterDescription: "prod",
@@ -193,6 +217,41 @@ func TestAgentRunsMultipleToolCallsSequentially(t *testing.T) {
 	}
 	if len(started) != 2 || started[0].Command != "kubectl get pods" || started[1].Command != "kubectl get nodes" {
 		t.Fatalf("started = %+v", started)
+	}
+}
+
+func TestAgentTellsTheConsoleWhichCommandIsTheResult(t *testing.T) {
+	// The console hides the card of an intermediate command while it runs. read_output is
+	// how it knows: true means the output goes to the model, false means it is the single
+	// result the user should see.
+	providerFake := &fakeProvider{responses: []provider.Response{
+		{StopReason: "tool_use", Content: []provider.Block{
+			{Type: "tool_call", ToolCallID: "c1", ToolName: "run_command",
+				Input: json.RawMessage(`{"command":"kubectl get pods","read_output":true,"purpose":"find the pod"}`)},
+			{Type: "tool_call", ToolCallID: "c2", ToolName: "run_command",
+				Input: json.RawMessage(`{"command":"kubectl logs -f web","read_output":false,"purpose":"follow the logs"}`)},
+		}},
+		{StopReason: "end_turn", Content: []provider.Block{{Type: "text", Text: "done"}}},
+	}}
+	var started []Event
+	if _, err := RunAgent(context.Background(), AgentConfig{
+		Provider: providerFake, Executor: &fakeExecutor{result: ExecResult{ExitCode: 0}},
+		Confirmer: &fakeConfirmer{approved: true}, Tools: &fakeSink{},
+		Emit: func(e Event) {
+			if e.Type == "command_started" {
+				started = append(started, e)
+			}
+		},
+		Messages: []provider.Message{{Role: "user", Content: []provider.Block{{Type: "text", Text: "watch"}}}},
+	}); err != nil {
+		t.Fatalf("RunAgent: %v", err)
+	}
+	if len(started) != 2 {
+		t.Fatalf("command_started events = %d, want 2", len(started))
+	}
+	if !started[0].ReadOutput || started[1].ReadOutput {
+		t.Fatalf("read_output on command_started = [%v %v], want [true false]",
+			started[0].ReadOutput, started[1].ReadOutput)
 	}
 }
 

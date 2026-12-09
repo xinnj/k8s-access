@@ -20,7 +20,7 @@ import Composer from '../console/Composer';
 import ConfirmationCard from '../console/ConfirmationCard';
 import ConversationList from '../console/ConversationList';
 import { isAtBottom } from '../console/followScroll';
-import { applyLiveEvent, liveRunDTO, type LiveRun } from '../console/liveRun';
+import { applyLiveEvent, liveRunDTO, mergeLiveRun, type LiveRun } from '../console/liveRun';
 import SearchBar from '../console/SearchBar';
 import Transcript from '../console/Transcript';
 import { messageText, transcriptSearchItems, visibleRuns } from '../console/transcriptModel';
@@ -529,17 +529,16 @@ export default function ConsolePage({
   // A live run renders as one more card at the end of the transcript, with the same
   // badges a stored row carries.
   const liveDTO = useMemo(() => (liveRun ? liveRunDTO(liveRun) : null), [liveRun]);
+  const liveFinished = liveRun?.finished ?? false;
   const displayRuns = useMemo(() => {
-    const runs = liveDTO
-      ? // A transcript reload can fetch the stored row while its stream is still open.
-        // The live card carries the output; the stored row would repeat the command as
-        // a second, empty card.
-        [...toolRuns.filter((run) => run.ID !== liveDTO.ID), liveDTO]
-      : toolRuns;
+    // A transcript reload can fetch the stored row while its stream is still open. The
+    // live card carries the output; once the command ends, the stored row takes over in
+    // place, so no card (or step sentence) vanishes while the reload is in flight.
+    const runs = mergeLiveRun(toolRuns, liveDTO, liveFinished);
     // A multi-step model turn keeps only its final command card; the earlier steps are
     // narrated in the conversation.
     return visibleRuns(messages, runs);
-  }, [toolRuns, liveDTO, messages]);
+  }, [toolRuns, liveDTO, liveFinished, messages]);
 
   const searchItems = useMemo(
     () => transcriptSearchItems(messages, displayRuns),
@@ -679,7 +678,7 @@ export default function ConsolePage({
               predictionKey={predictionKey}
               quotedRun={quotedRun}
               hasRunningRun={toolRuns.some((run) => run.Status === 'running')}
-              commandRunning={liveRun !== null}
+              commandRunning={liveRun !== null && !liveRun.finished}
               onSent={appendSentMessage}
               refill={composerRefill}
               onClearQuote={(runId) =>

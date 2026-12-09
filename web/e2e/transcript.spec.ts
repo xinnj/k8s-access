@@ -383,6 +383,7 @@ test('a multi-step turn shows only the final command card', async ({ page }) => 
     ID: 'run1',
     ToolCallID: 'call_1',
     Command: 'kubectl get pods -A -l app.kubernetes.io/name=ingress-nginx',
+    Purpose: '查找 ingress-nginx Pod',
     CreatedAt: '2026-12-04T10:00:02Z',
   };
   const logs = {
@@ -390,6 +391,7 @@ test('a multi-step turn shows only the final command card', async ({ page }) => 
     ID: 'run2',
     ToolCallID: 'call_2',
     Command: 'kubectl -n ingress-nginx logs -f',
+    Purpose: '找到 3 个 Pod，下面启动日志跟随',
     CreatedAt: '2026-12-04T10:00:03Z',
   };
   await signedIn(page, {
@@ -400,7 +402,25 @@ test('a multi-step turn shows only the final command card', async ({ page }) => 
     },
   });
   await page.goto('/#/console?cluster=c1&conversation=conv1');
-  // The discovery step is thinking, not a result: only the logs card remains.
+  // Both steps are assistant messages; only the final command keeps a card.
+  await expect(page.getByText('查找 ingress-nginx Pod')).toBeVisible();
+  await expect(page.getByText('找到 3 个 Pod，下面启动日志跟随')).toBeVisible();
+  await expect(page.locator('div.cmd')).toHaveCount(1);
+  const order = await page.locator('.console-thread > *').evaluateAll((elements) =>
+    elements.map((element) => {
+      if (element.classList.contains('cmd')) return 'cmd';
+      const who = element.querySelector('.console-who')?.textContent ?? '';
+      const text = element.querySelector('p, .md-para')?.textContent ?? '';
+      return `${who}:${text}`;
+    }),
+  );
+  expect(order).toEqual([
+    'You:持续显示ingress nginx controller的日志',
+    'Assistant:查找 ingress-nginx Pod',
+    'Assistant:找到 3 个 Pod，下面启动日志跟随',
+    'cmd',
+    'Assistant:Started.',
+  ]);
   await expect(page.locator('div.cmd')).toHaveCount(1);
   await expect(page.locator('.cmd-line')).toContainText('kubectl -n ingress-nginx logs -f');
   await expect(page.getByText('kubectl get pods -A', { exact: false })).toHaveCount(0);
@@ -688,6 +708,118 @@ test('a stored running row and its live card render as one card', async ({ page 
 
   await expect(page.locator('.cmd-out pre')).toContainText('only the live stream has');
   await expect(page.locator('div.cmd')).toHaveCount(1);
+});
+
+test('an intermediate model command shows its sentence and no card', async ({ page }) => {
+  // The model marks a step with read_output=true. Drawing its card while it runs and
+  // hiding it when the next step starts is the flash the user sees. The sentence is the
+  // only visible trace of the step.
+  await signedIn(page, {
+    '/api/v1/me/assistant/conversations/conv1': { ...detail, messages: [], tool_runs: [] },
+  });
+  const started = JSON.stringify({
+    type: 'command_started',
+    tool_run_id: 'r-step',
+    command: 'kubectl get pods -A -l app.kubernetes.io/name=ingress-nginx',
+    classification: 'read_only',
+    initiator: 'assistant',
+    read_output: true,
+    purpose: 'Find the ingress-nginx controller pods',
+  });
+  await page.route('**/k8s-access/api/v1/me/assistant/conversations/conv1/messages', (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: 'text/event-stream',
+      // No terminal event: the live step must stay on screen.
+      body: `data: ${started}\n\n`,
+    }),
+  );
+  await page.goto('/#/console?cluster=c1&conversation=conv1');
+  await page.getByRole('textbox', { name: /command or question/i }).fill('show the ingress-nginx logs');
+  await page.getByRole('button', { name: 'Send' }).click();
+
+  await expect(page.getByText('Find the ingress-nginx controller pods')).toBeVisible();
+  await expect(page.locator('div.cmd')).toHaveCount(0);
+});
+
+test('a finished intermediate step never draws its card while the turn waits', async ({ page }) => {
+  // command_finished triggers a transcript reload. Until the next step starts, the stored
+  // intermediate row is the turn's latest command, so the position rule alone would draw
+  // its card for a moment. The reloaded row must stay cardless.
+  await signedIn(page);
+  const storedStep = {
+    ...toolRun,
+    ID: 'r-step',
+    Mode: 'analysis',
+    Command: 'kubectl get pods -A -l app.kubernetes.io/name=ingress-nginx',
+    Purpose: 'Find the ingress-nginx controller pods',
+  };
+  let detailCalls = 0;
+  await page.route('**/k8s-access/api/v1/me/assistant/conversations/conv1', (route) => {
+    detailCalls += 1;
+    return route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        conversation,
+        messages: [],
+        tool_runs: detailCalls > 1 ? [storedStep] : [],
+      }),
+    });
+  });
+  const started = JSON.stringify({
+    type: 'command_started',
+    tool_run_id: 'r-step',
+    command: 'kubectl get pods -A -l app.kubernetes.io/name=ingress-nginx',
+    classification: 'read_only',
+    initiator: 'assistant',
+    read_output: true,
+    purpose: 'Find the ingress-nginx controller pods',
+  });
+  await page.route('**/k8s-access/api/v1/me/assistant/conversations/conv1/messages', (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: 'text/event-stream',
+      // No run_finished: the turn is still going, as it is between two steps.
+      body: `data: ${started}\n\ndata: {"type":"command_finished","exit_code":0}\n\n`,
+    }),
+  );
+  await page.goto('/#/console?cluster=c1&conversation=conv1');
+  await page.getByRole('textbox', { name: /command or question/i }).fill('show the ingress-nginx logs');
+  await page.getByRole('button', { name: 'Send' }).click();
+
+  await expect.poll(() => detailCalls).toBeGreaterThan(1);
+  await expect(page.getByText('Find the ingress-nginx controller pods')).toBeVisible();
+  await expect(page.locator('div.cmd')).toHaveCount(0);
+});
+
+test('the final model command keeps its live card', async ({ page }) => {
+  await signedIn(page, {
+    '/api/v1/me/assistant/conversations/conv1': { ...detail, messages: [], tool_runs: [] },
+  });
+  const started = JSON.stringify({
+    type: 'command_started',
+    tool_run_id: 'r-final',
+    command: 'kubectl -n ingress-nginx logs -f',
+    classification: 'read_only',
+    initiator: 'assistant',
+    read_output: false,
+    purpose: 'Follow all three controller logs',
+  });
+  await page.route('**/k8s-access/api/v1/me/assistant/conversations/conv1/messages', (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: 'text/event-stream',
+      body: `data: ${started}\n\n`,
+    }),
+  );
+  await page.goto('/#/console?cluster=c1&conversation=conv1');
+  await page.getByRole('textbox', { name: /command or question/i }).fill('show the ingress-nginx logs');
+  await page.getByRole('button', { name: 'Send' }).click();
+
+  await expect(page.getByText('Follow all three controller logs')).toBeVisible();
+  await expect(page.locator('div.cmd')).toHaveCount(1);
+  await expect(page.locator('.cmd-line')).toContainText('kubectl -n ingress-nginx logs -f');
 });
 
 test('an idle-stopped follow says why instead of exit -1', async ({ page }) => {

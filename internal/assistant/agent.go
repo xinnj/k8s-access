@@ -33,6 +33,14 @@ type Event struct {
 	// before the stored tool run exists.
 	Classification string `json:"classification,omitempty"`
 	Initiator      string `json:"initiator,omitempty"`
+	// Purpose is the step sentence the model wrote for this command. The console shows
+	// it as an assistant message before the command card.
+	Purpose string `json:"purpose,omitempty"`
+	// ReadOutput tells the console whether this command is an intermediate step (true,
+	// its output goes to the model) or the final result the user should see (false). The
+	// console draws a live card only for the result, so intermediate cards never flash in
+	// and out while a multi-step turn runs.
+	ReadOutput bool `json:"read_output,omitempty"`
 }
 
 // ConfirmRequest is a mutation awaiting the user's decision.
@@ -156,9 +164,10 @@ func runCommandTool() provider.Tool {
 			"type": "object",
 			"properties": {
 				"command": {"type": "string", "description": "kubectl or helm command line in argv form; no shell syntax"},
-				"read_output": {"type": "boolean", "description": "true when you need the output to plan or summarize an intermediate step; false for the final command the user should see"}
+				"read_output": {"type": "boolean", "description": "true for every intermediate command, whose output you may need to plan or summarize the next step; false only for the single final command whose output the user should see"},
+				"purpose": {"type": "string", "description": "one sentence written to the user before this command, in the conversation's language; for an intermediate command say what you are doing and why, for the final command summarize what you found and what you are about to do"}
 			},
-			"required": ["command", "read_output"],
+			"required": ["command", "read_output", "purpose"],
 			"additionalProperties": false
 		}`),
 	}
@@ -167,6 +176,7 @@ func runCommandTool() provider.Tool {
 type runCommandInput struct {
 	Command    string `json:"command"`
 	ReadOutput bool   `json:"read_output"`
+	Purpose    string `json:"purpose"`
 }
 
 func runOneCommand(ctx context.Context, cfg AgentConfig, call provider.Block, emit func(Event)) provider.Block {
@@ -224,7 +234,7 @@ func runOneCommand(ctx context.Context, cfg AgentConfig, call provider.Block, em
 
 	emit(Event{Type: "command_started", ToolRunID: toolRunID, Command: input.Command,
 		Kind: parsed.Verdict.Reason, Classification: classificationName(parsed.Verdict.Kind),
-		Initiator: "assistant"})
+		Initiator: "assistant", Purpose: strings.TrimSpace(input.Purpose), ReadOutput: input.ReadOutput})
 	capture := NewCapture(1 << 20)
 	follow := parsed.Follow
 	timeout := cfg.Timeout

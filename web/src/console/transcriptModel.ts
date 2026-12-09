@@ -34,12 +34,13 @@ export function messageText(content: unknown): string {
 
 export type ThreadItem =
   | { kind: 'message'; message: ConsoleMessage }
+  | { kind: 'thinking'; id: string; text: string }
   | { kind: 'run'; run: ToolRunDTO };
 
 /**
- * The cards the transcript shows. A user input that takes several model commands is one
- * thinking turn: only its final command keeps a card; the earlier steps are narrated in
- * the conversation. Typed commands always keep their card.
+ * Marks the runs whose card must not render. A user input that takes several model
+ * commands is one thinking turn: only its final command keeps a card. The earlier runs
+ * stay in the list because their purpose sentences are shown as conversation steps.
  */
 export function visibleRuns(
   messages: ConsoleMessage[],
@@ -55,30 +56,33 @@ export function visibleRuns(
     )
     .sort((left, right) => createdAt(left.CreatedAt) - createdAt(right.CreatedAt));
 
-  const lastAssistant = new Map<string, ToolRunDTO>();
-  const keep = new Set<string>();
-  for (const run of runs) {
-    if (run.Initiator !== 'assistant') {
-      keep.add(run.ID);
-      continue;
-    }
+  const turnOf = (run: ToolRunDTO): string => {
     let turn = '';
     for (const message of turns) {
       if (createdAt(message.CreatedAt) <= createdAt(run.CreatedAt)) turn = message.ID;
       else break;
     }
-    if (turn === '') {
-      // The user message is not loaded yet; keeping the card is safer than hiding it.
-      keep.add(run.ID);
-      continue;
-    }
+    return turn;
+  };
+
+  const lastAssistant = new Map<string, ToolRunDTO>();
+  for (const run of runs) {
+    if (run.Initiator !== 'assistant') continue;
+    const turn = turnOf(run);
+    if (turn === '') continue;
     const previous = lastAssistant.get(turn);
     if (!previous || createdAt(previous.CreatedAt) <= createdAt(run.CreatedAt)) {
       lastAssistant.set(turn, run);
     }
   }
-  for (const run of lastAssistant.values()) keep.add(run.ID);
-  return runs.filter((run) => keep.has(run.ID));
+
+  return runs.map((run) => {
+    if (run.Initiator !== 'assistant') return run;
+    const turn = turnOf(run);
+    if (turn === '') return run;
+    const final = lastAssistant.get(turn);
+    return final && final.ID !== run.ID ? { ...run, HideCard: true } : run;
+  });
 }
 
 function createdAt(value: string | undefined): number {
@@ -98,6 +102,17 @@ function toolCallIDs(content: unknown): string[] {
     if (id !== '') ids.push(id);
   }
   return ids;
+}
+
+/** The step sentence the run announced, then its card unless it is an intermediate step. */
+function runItems(run: ToolRunDTO): ThreadItem[] {
+  const items: ThreadItem[] = [];
+  const purpose = run.Purpose?.trim() ?? '';
+  if (purpose !== '') {
+    items.push({ kind: 'thinking', id: `thinking-${run.ID}`, text: purpose });
+  }
+  if (!run.HideCard) items.push({ kind: 'run', run });
+  return items;
 }
 
 /**
@@ -144,7 +159,7 @@ export function transcriptItems(
         continue;
       }
       if (createdAt(run.CreatedAt) < createdAt(message.CreatedAt)) {
-        items.push({ kind: 'run', run });
+        items.push(...runItems(run));
         placed.add(run.ID);
         runIndex += 1;
       } else {
@@ -152,11 +167,11 @@ export function transcriptItems(
       }
     }
     items.push({ kind: 'message', message });
-    // The narration comes first; the card is the tool call it announced.
+    // The step sentence comes first; the card is the tool call it announced.
     for (const id of toolCallIDs(message.Content)) {
       for (const run of byToolCall.get(id) ?? []) {
         if (placed.has(run.ID)) continue;
-        items.push({ kind: 'run', run });
+        items.push(...runItems(run));
         placed.add(run.ID);
       }
     }
@@ -164,7 +179,7 @@ export function transcriptItems(
   while (runIndex < sortedRuns.length) {
     const run = sortedRuns[runIndex];
     if (!placed.has(run.ID)) {
-      items.push({ kind: 'run', run });
+      items.push(...runItems(run));
       placed.add(run.ID);
     }
     runIndex += 1;
@@ -191,6 +206,10 @@ export function transcriptSearchItems(
       if (text.trim() !== '') {
         items.push({ kind: 'message', id: item.message.ID, text });
       }
+      continue;
+    }
+    if (item.kind === 'thinking') {
+      items.push({ kind: 'message', id: item.id, text: item.text });
       continue;
     }
     items.push({ kind: 'output', id: item.run.ID, text: runSearchText(item.run) });
