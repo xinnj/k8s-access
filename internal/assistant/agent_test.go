@@ -22,11 +22,12 @@ func TestSystemPromptUsesTheConversationLanguage(t *testing.T) {
 	}
 }
 
-func TestSystemPromptMarksOnlyTheFinalCommandAsTheResult(t *testing.T) {
+func TestSystemPromptReservesDisplayForRequestedRawOutput(t *testing.T) {
 	prompt := SystemPrompt(PromptContext{})
 	for _, want := range []string{
 		"read_output=true for every intermediate command",
-		"read_output=false only for the final command",
+		"only when the user asked to see the command's own raw output",
+		"answer a question in prose, set read_output=true",
 	} {
 		if !strings.Contains(prompt, want) {
 			t.Fatalf("prompt missing %q:\n%s", want, prompt)
@@ -252,6 +253,73 @@ func TestAgentTellsTheConsoleWhichCommandIsTheResult(t *testing.T) {
 	if !started[0].ReadOutput || started[1].ReadOutput {
 		t.Fatalf("read_output on command_started = [%v %v], want [true false]",
 			started[0].ReadOutput, started[1].ReadOutput)
+	}
+}
+
+func TestAgentCommandStartedReportsFollow(t *testing.T) {
+	// The console draws a live card for a display command only when it is a follow. A
+	// non-follow display command may still turn out to be an intermediate step; drawing
+	// its card and hiding it when the next command starts is the flash to avoid.
+	providerFake := &fakeProvider{responses: []provider.Response{
+		{StopReason: "tool_use", Content: []provider.Block{
+			{Type: "tool_call", ToolCallID: "c1", ToolName: "run_command",
+				Input: json.RawMessage(`{"command":"kubectl logs deploy/api --follow=true","read_output":false,"purpose":"follow"}`)},
+			{Type: "tool_call", ToolCallID: "c2", ToolName: "run_command",
+				Input: json.RawMessage(`{"command":"kubectl get pods","read_output":false,"purpose":"show"}`)},
+		}},
+		{StopReason: "end_turn", Content: []provider.Block{{Type: "text", Text: "done"}}},
+	}}
+	var started []Event
+	if _, err := RunAgent(context.Background(), AgentConfig{
+		Provider: providerFake, Executor: &fakeExecutor{result: ExecResult{ExitCode: 0}},
+		Confirmer: &fakeConfirmer{approved: true}, Tools: &fakeSink{},
+		Emit: func(e Event) {
+			if e.Type == "command_started" {
+				started = append(started, e)
+			}
+		},
+		Messages: []provider.Message{{Role: "user", Content: []provider.Block{{Type: "text", Text: "watch"}}}},
+	}); err != nil {
+		t.Fatalf("RunAgent: %v", err)
+	}
+	if len(started) != 2 {
+		t.Fatalf("command_started events = %d, want 2", len(started))
+	}
+	if !started[0].Follow || started[1].Follow {
+		t.Fatalf("follow on command_started = [%v %v], want [true false]",
+			started[0].Follow, started[1].Follow)
+	}
+}
+
+func TestAgentNamesDisplayedOutputInsteadOfWithholdingIt(t *testing.T) {
+	// A successful display run's output is shown in the card. Calling it "withheld" made
+	// the model tell the user the gateway had blocked the output, and retry needlessly.
+	providerFake := &fakeProvider{responses: []provider.Response{
+		{StopReason: "tool_use", Content: []provider.Block{
+			{Type: "tool_call", ToolCallID: "c1", ToolName: "run_command",
+				Input: json.RawMessage(`{"command":"kubectl get pods","read_output":false,"purpose":"show"}`)},
+		}},
+		{StopReason: "end_turn", Content: []provider.Block{{Type: "text", Text: "done"}}},
+	}}
+	var toolResultText string
+	if _, err := RunAgent(context.Background(), AgentConfig{
+		Provider: providerFake, Executor: &fakeExecutor{result: ExecResult{ExitCode: 0}},
+		Confirmer: &fakeConfirmer{approved: true}, Tools: &fakeSink{}, Emit: func(Event) {},
+		Messages: []provider.Message{{Role: "user", Content: []provider.Block{{Type: "text", Text: "show"}}}},
+	}); err != nil {
+		t.Fatalf("RunAgent: %v", err)
+	}
+	second := providerFake.requests[1]
+	for _, block := range second.Messages[len(second.Messages)-1].Content {
+		if block.Type == "tool_result" {
+			toolResultText = block.Text
+		}
+	}
+	if !strings.Contains(toolResultText, "displayed to the user") {
+		t.Fatalf("tool result = %q, want the display named", toolResultText)
+	}
+	if strings.Contains(toolResultText, "withheld") {
+		t.Fatalf("tool result = %q, must not read like a security block", toolResultText)
 	}
 }
 

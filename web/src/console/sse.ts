@@ -20,6 +20,8 @@ export type ConsoleEvent = {
   purpose?: string;
   /** true when this command is an intermediate step whose output goes to the model. */
   read_output?: boolean;
+  /** true for a display-only follow (-f, -w); the only live card a model turn draws. */
+  follow?: boolean;
 };
 
 /**

@@ -155,8 +155,14 @@ test('live console: a question reaches the model and the answer is stored', asyn
   await page.getByRole('textbox', { name: /command or question/i }).fill('Reply with the single word: pong');
   await page.getByRole('button', { name: 'Send' }).click();
 
+  // Wait for the turn to finish before the test ends. An assistant bubble appears as soon
+  // as a step sentence does; ending then would cancel a running model command and leave
+  // an interrupted card in the conversation the rest of the suite shares.
+  const stop = page.getByRole('button', { name: /^stop$/i });
+  await expect(stop).toBeVisible({ timeout: 30_000 });
+  await expect(stop).toHaveCount(0, { timeout: 150_000 });
   // The answer is stored when the stream closes and then loaded into the transcript.
-  await expect(assistantTurns).toHaveCount(before + 1, { timeout: 120_000 });
+  await expect.poll(() => assistantTurns.count(), { timeout: 30_000 }).toBeGreaterThan(before);
   await expect(page.locator('.console-bubble').last()).not.toBeEmpty();
   await expect(page.getByText(/Connection lost/i)).toHaveCount(0);
 });
@@ -410,7 +416,13 @@ test('live console: Ask the AI about this analyzes one run without changing its 
   const box = page.getByRole('textbox', { name: /command or question/i });
   await box.fill('What version is this cluster?');
   await page.getByRole('button', { name: 'Send' }).click();
-  await expect(assistantTurns).toHaveCount(before + 1, { timeout: 120_000 });
+  // Wait for the turn to finish: the model may run a command before answering. Ending the
+  // test on the first step sentence would cancel that command and leave an interrupted
+  // card in the suite conversation.
+  const stop = page.getByRole('button', { name: /^stop$/i });
+  await expect(stop).toBeVisible({ timeout: 30_000 });
+  await expect(stop).toHaveCount(0, { timeout: 150_000 });
+  await expect.poll(() => assistantTurns.count(), { timeout: 30_000 }).toBeGreaterThan(before);
 
   // D39: the excerpt enters the conversation once; the stored run stays in display mode.
   const run = await page.evaluate(async ({ basePath }) => {

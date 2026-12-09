@@ -38,9 +38,10 @@ export type ThreadItem =
   | { kind: 'run'; run: ToolRunDTO };
 
 /**
- * Marks the runs whose card must not render. A user input that takes several model
- * commands is one thinking turn: only its final command keeps a card. The earlier runs
- * stay in the list because their purpose sentences are shown as conversation steps.
+ * Marks the runs whose card must not render. A card belongs to the user-visible result:
+ * a display command that ends its user turn. An analysis command's output went to the
+ * model, so it never keeps a card, and neither do the turn's earlier steps. Their purpose
+ * sentences are still shown as conversation steps.
  */
 export function visibleRuns(
   messages: ConsoleMessage[],
@@ -79,9 +80,14 @@ export function visibleRuns(
   return runs.map((run) => {
     if (run.Initiator !== 'assistant') return run;
     const turn = turnOf(run);
-    if (turn === '') return run;
-    const final = lastAssistant.get(turn);
-    return final && final.ID !== run.ID ? { ...run, HideCard: true } : run;
+    const final = turn === '' ? undefined : lastAssistant.get(turn);
+    // Analysis output goes to the model, never to a card; a display run keeps its card
+    // only when it ends the turn. A live run may carry its own hide decision.
+    const hidden =
+      run.HideCard === true ||
+      run.Mode === 'analysis' ||
+      (final !== undefined && final.ID !== run.ID);
+    return hidden ? { ...run, HideCard: true } : run;
   });
 }
 

@@ -27,6 +27,7 @@ test('command_started opens a live run with its badges', () => {
     initiator: 'user',
     purpose: 'Watch the pods',
     readOutput: false,
+    follow: false,
     output: '',
     finished: false,
   });
@@ -78,10 +79,11 @@ test('an intermediate command never draws a live card', () => {
   );
   const dto = liveRunDTO(run!);
   assert.equal(dto.HideCard, true);
+  assert.equal(dto.Mode, 'analysis');
   assert.equal(dto.Purpose, 'Find the controller pod');
 });
 
-test('the final command keeps its live card', () => {
+test('a final follow keeps its live card', () => {
   const run = applyLiveEvent(
     null,
     event({
@@ -90,10 +92,29 @@ test('the final command keeps its live card', () => {
       command: 'kubectl logs -f web',
       initiator: 'assistant',
       read_output: false,
+      follow: true,
       purpose: 'Follow the logs',
     }),
   );
   assert.notEqual(liveRunDTO(run!).HideCard, true);
+});
+
+test('an assistant display command that may be intermediate waits for its row', () => {
+  // A non-follow display command may still be followed by another command. Drawing its
+  // live card and hiding it on the next step is the flash the live card must avoid; the
+  // stored row draws it after the turn proves it was the last command.
+  const run = applyLiveEvent(
+    null,
+    event({
+      type: 'command_started',
+      tool_run_id: 'run1',
+      command: 'kubectl get pods -o wide',
+      initiator: 'assistant',
+      read_output: false,
+      purpose: 'Inspect the pods',
+    }),
+  );
+  assert.equal(liveRunDTO(run!).HideCard, true);
 });
 
 test('a typed command keeps its live card even when it reads its output', () => {
@@ -152,7 +173,7 @@ test('a running live card replaces its stored row', () => {
   const stored = { ...toolRunDTO('run1'), Output: '' };
   const live = liveRunDTO({
     id: 'run1', command: 'kubectl get pods', classification: 'read_only',
-    initiator: 'user', purpose: '', readOutput: false, output: 'live output', finished: false,
+    initiator: 'user', purpose: '', readOutput: false, follow: false, output: 'live output', finished: false,
   });
   const merged = mergeLiveRun([stored], live, false);
   assert.equal(merged.length, 1);
@@ -163,20 +184,22 @@ test('the stored row replaces a finished live card in place', () => {
   const stored = toolRunDTO('run1');
   const live = liveRunDTO({
     id: 'run1', command: 'kubectl get pods', classification: 'read_only',
-    initiator: 'user', purpose: '', readOutput: false, output: 'live output', finished: true,
+    initiator: 'user', purpose: '', readOutput: false, follow: false, output: 'live output', finished: true,
   });
   const merged = mergeLiveRun([stored], live, true);
   assert.equal(merged.length, 1);
   assert.equal(merged[0], stored);
 });
 
-test('a finished intermediate live card keeps its stored row hidden', () => {
-  // Between this step's end and the next step's start the stored row is the turn's last
-  // command, so without this the console would draw its card for a moment.
+test('a finished hidden live card keeps its stored row hidden', () => {
+  // Between this step's end and the next step's start, the stored row is the turn's
+  // latest command. Without the carried hide decision its card would flash while the
+  // transcript reload is in flight.
   const stored = { ...toolRunDTO('run1'), Initiator: 'assistant' as const };
   const live = liveRunDTO({
-    id: 'run1', command: 'kubectl get pods', classification: 'read_only',
-    initiator: 'assistant', purpose: 'find', readOutput: true, output: '', finished: true,
+    id: 'run1', command: 'kubectl get pods -o wide', classification: 'read_only',
+    initiator: 'assistant', purpose: 'inspect', readOutput: false, follow: false,
+    output: '', finished: true,
   });
   const merged = mergeLiveRun([stored], live, true);
   assert.equal(merged.length, 1);
@@ -186,7 +209,7 @@ test('a finished intermediate live card keeps its stored row hidden', () => {
 test('a finished live card stays until its stored row arrives', () => {
   const live = liveRunDTO({
     id: 'run1', command: 'kubectl get pods', classification: 'read_only',
-    initiator: 'user', purpose: '', readOutput: false, output: 'live output', finished: true,
+    initiator: 'user', purpose: '', readOutput: false, follow: false, output: 'live output', finished: true,
   });
   assert.deepEqual(mergeLiveRun([], live, true), [live]);
   assert.deepEqual(mergeLiveRun([], null, false), []);
@@ -223,6 +246,7 @@ test('a live run renders as a running tool-run card', () => {
     initiator: 'assistant',
     purpose: 'Watch the pods',
     readOutput: false,
+    follow: true,
     output: 'a\nb',
     finished: false,
   });

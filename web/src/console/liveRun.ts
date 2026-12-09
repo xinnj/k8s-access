@@ -11,6 +11,8 @@ export interface LiveRun {
   purpose: string;
   /** An intermediate step: its output goes to the model, so it has no card. */
   readOutput: boolean;
+  /** A display-only follow (-f, -w). Only a follow draws a live card on a model turn. */
+  follow: boolean;
   output: string;
   /** The command ended while the turn is still running. The card stays on screen until
    * the reloaded transcript replaces it, so it never blinks out at command_finished. */
@@ -36,6 +38,7 @@ export function applyLiveEvent(current: LiveRun | null, event: ConsoleEvent): Li
         initiator: event.initiator ?? 'user',
         purpose: event.purpose ?? '',
         readOutput: event.read_output === true,
+        follow: event.follow === true,
         output: '',
         finished: false,
       };
@@ -72,11 +75,13 @@ export function liveRunDTO(run: LiveRun): ToolRunDTO {
     ID: run.id,
     Command: run.command,
     Classification: run.classification === 'mutation' ? 'mutation' : 'read_only',
-    Mode: 'display',
+    Mode: run.readOutput ? 'analysis' : 'display',
     Initiator: run.initiator === 'assistant' ? 'assistant' : 'user',
     Purpose: run.purpose,
     // A model step is intermediate; the conversation shows its sentence but no card.
-    HideCard: run.initiator === 'assistant' && run.readOutput,
+    // A non-follow display command may still turn out to be a step, so its card waits
+    // for the stored row. Only a follow is certain to be the visible result.
+    HideCard: run.initiator === 'assistant' && (run.readOutput || !run.follow),
     Status: 'running',
     Sensitive: false,
     Output: run.output,
@@ -98,11 +103,12 @@ export function mergeLiveRun(
   liveFinished: boolean,
 ): ToolRunDTO[] {
   if (!live) return runs;
-  const stored = runs.find((run) => run.ID === live.ID);
-  if (liveFinished && stored) {
-    // The live card carried the hide decision for an intermediate step. The stored row
-    // must keep it, or the row would briefly look like the turn's final command between
-    // this step's end and the next step's start.
+  const stored = liveFinished ? runs.find((run) => run.ID === live.ID) : undefined;
+  if (stored) {
+    // The stored rows are authoritative once the command ended; the card changes in
+    // place instead of disappearing while the transcript reloads. A card the live phase
+    // hid stays hidden on the stored row: until the turn ends that row is the latest
+    // command, and the position rule alone would draw it for a moment.
     if (live.HideCard && !stored.HideCard) {
       return runs.map((run) => (run.ID === live.ID ? { ...run, HideCard: true } : run));
     }

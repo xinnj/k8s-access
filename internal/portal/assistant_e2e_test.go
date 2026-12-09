@@ -235,6 +235,60 @@ func TestConversationMessagesStripsTheStepPurposeFromToolCalls(t *testing.T) {
 	}
 }
 
+func TestConversationMessagesNamesDisplayOnlyOutput(t *testing.T) {
+	// A display run's output went to the card, not to the model. The rebuilt history must
+	// say that plainly: "withheld" made the model report a gateway block.
+	ts, _, _, _, conversationID := setupAssistantRun(t, nil, nil)
+	ctx := context.Background()
+	conversationUUID := mustUUID(t, conversationID)
+
+	run, err := ts.db.CreateToolRun(ctx, store.NewToolRun{
+		ConversationID: conversationUUID, ToolCallID: "c1", Command: "kubectl get pods",
+		Classification: "read_only", Mode: "display", Initiator: "assistant", Status: "running",
+	})
+	if err != nil {
+		t.Fatalf("CreateToolRun: %v", err)
+	}
+	finished := time.Now()
+	exit := 0
+	output := "NAME READY"
+	if err := ts.db.UpdateToolRun(ctx, run.ID, store.ToolRunUpdate{
+		Status: "finished", Output: &output, ExitCode: &exit, FinishedAt: &finished,
+	}); err != nil {
+		t.Fatalf("UpdateToolRun: %v", err)
+	}
+	stored, err := json.Marshal([]provider.Block{
+		{Type: "tool_result", ToolCallID: "c1", Text: "placeholder"},
+	})
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	if _, err := ts.db.AppendMessage(ctx, store.NewMessage{
+		ConversationID: conversationUUID, Role: "user", Content: stored,
+	}); err != nil {
+		t.Fatalf("AppendMessage: %v", err)
+	}
+
+	messages, err := ts.server.conversationMessages(ctx, conversationUUID)
+	if err != nil {
+		t.Fatalf("conversationMessages: %v", err)
+	}
+	encoded, err := json.Marshal(messages)
+	if err != nil {
+		t.Fatalf("Marshal: %v", err)
+	}
+	history := string(encoded)
+	if !strings.Contains(history, "displayed to the user") {
+		t.Fatalf("history does not name the display: %q", history)
+	}
+	if strings.Contains(history, "withheld") {
+		t.Fatalf("history reads like a security block: %q", history)
+	}
+	if strings.Contains(history, "NAME READY") {
+		t.Fatalf("display output leaked into the history: %q", history)
+	}
+}
+
 func TestRunSendsEachUserMessageOnce(t *testing.T) {
 	ts, login, fakeProvider, _, conversationID := setupAssistantRun(t,
 		[]provider.Response{textTurn("hello")}, []assistant.ExecResult{{ExitCode: 0}})

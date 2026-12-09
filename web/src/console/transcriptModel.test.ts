@@ -123,6 +123,47 @@ test('a live intermediate step keeps its sentence but no card', () => {
   assert.deepEqual(items, ['msg', 'step:查找 controller Pod']);
 });
 
+test('an analysis-only turn keeps no card', () => {
+  // Analysis output went to the model, not to the user. The turn's result is the text
+  // answer; its commands stay as step sentences.
+  const messages = [userTurn({})];
+  const discovery = modelRun({
+    ID: 'r1', Mode: 'analysis', Purpose: 'Find the pods', CreatedAt: '2026-12-04T10:00:02Z',
+  });
+  const read = modelRun({
+    ID: 'r2', Mode: 'analysis', Purpose: 'Count them', CreatedAt: '2026-12-04T10:00:03Z',
+  });
+  const visible = visibleRuns(messages, [discovery, read]);
+  assert.deepEqual(
+    visible.map((run) => [run.ID, run.HideCard === true]),
+    [
+      ['r1', true],
+      ['r2', true],
+    ],
+  );
+  const items = transcriptItems(messages, visible);
+  assert.equal(items.filter((item) => item.kind === 'run').length, 0);
+  assert.equal(items.filter((item) => item.kind === 'thinking').length, 2);
+});
+
+test('a turn still keeps a card when its last command is display', () => {
+  const messages = [userTurn({})];
+  const discovery = modelRun({
+    ID: 'r1', Mode: 'analysis', Purpose: 'Find the pods', CreatedAt: '2026-12-04T10:00:02Z',
+  });
+  const logs = modelRun({
+    ID: 'r2', Mode: 'display', Purpose: 'Follow the logs', CreatedAt: '2026-12-04T10:00:03Z',
+  });
+  const visible = visibleRuns(messages, [discovery, logs]);
+  assert.deepEqual(
+    visible.map((run) => [run.ID, run.HideCard === true]),
+    [
+      ['r1', true],
+      ['r2', false],
+    ],
+  );
+});
+
 test('the live model command hides the stored intermediate', () => {
   const messages = [userTurn({})];
   const stored = modelRun({ ID: 'discovery', CreatedAt: '2026-12-04T10:00:02Z' });

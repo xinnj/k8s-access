@@ -494,8 +494,16 @@ func (s *Server) conversationMessages(ctx context.Context, conversationID uuid.U
 			switch {
 			case !ok:
 				block.Text = assistant.WithheldMarker
-			case run.Mode != "analysis" || run.Sensitive:
+			case run.Sensitive:
 				block.Text = assistant.WithheldMarker
+			case run.Mode != "analysis":
+				// The user saw this output in the card. Name the display so the model does
+				// not read "withheld" as a security block and retry the command.
+				if run.ExitCode != nil {
+					block.Text = assistant.DisplayedResult(*run.ExitCode)
+				} else {
+					block.Text = assistant.DisplayedMarker
+				}
 			case run.Status != "finished" || run.ExitCode == nil || *run.ExitCode != 0:
 				block.Text = fmt.Sprintf("[command did not succeed: %s]", run.Status)
 			case !replayed[block.ToolCallID]:

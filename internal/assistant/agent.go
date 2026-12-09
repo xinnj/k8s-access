@@ -22,9 +22,9 @@ type Event struct {
 	// created the conversation and the page has not learned its id yet.
 	ConversationID string `json:"conversation_id,omitempty"`
 	Command        string `json:"command,omitempty"`
-	Kind      string `json:"kind,omitempty"`
-	Reason    string `json:"reason,omitempty"`
-	Stream    string `json:"stream,omitempty"`
+	Kind           string `json:"kind,omitempty"`
+	Reason         string `json:"reason,omitempty"`
+	Stream         string `json:"stream,omitempty"`
 	// Data is chunk text. As []byte, encoding/json would base64 it on the wire; the
 	// client appends it to the live card verbatim.
 	Data     string `json:"data,omitempty"`
@@ -41,6 +41,10 @@ type Event struct {
 	// console draws a live card only for the result, so intermediate cards never flash in
 	// and out while a multi-step turn runs.
 	ReadOutput bool `json:"read_output,omitempty"`
+	// Follow marks a display-only follow (-f, -w). The console draws a live card for a
+	// display command only when it is a follow: any other display command may still be an
+	// intermediate step, and its card waits until the turn proves it was the last one.
+	Follow bool `json:"follow,omitempty"`
 }
 
 // ConfirmRequest is a mutation awaiting the user's decision.
@@ -164,7 +168,7 @@ func runCommandTool() provider.Tool {
 			"type": "object",
 			"properties": {
 				"command": {"type": "string", "description": "kubectl or helm command line in argv form; no shell syntax"},
-				"read_output": {"type": "boolean", "description": "true for every intermediate command, whose output you may need to plan or summarize the next step; false only for the single final command whose output the user should see"},
+				"read_output": {"type": "boolean", "description": "true for every command whose output you need, and for any question you answer in prose; false only when the user asked to see the command's own raw output (a live log or watch, or an explicit request for the command's output)"},
 				"purpose": {"type": "string", "description": "one sentence written to the user before this command, in the conversation's language; for an intermediate command say what you are doing and why, for the final command summarize what you found and what you are about to do"}
 			},
 			"required": ["command", "read_output", "purpose"],
@@ -234,7 +238,8 @@ func runOneCommand(ctx context.Context, cfg AgentConfig, call provider.Block, em
 
 	emit(Event{Type: "command_started", ToolRunID: toolRunID, Command: input.Command,
 		Kind: parsed.Verdict.Reason, Classification: classificationName(parsed.Verdict.Kind),
-		Initiator: "assistant", Purpose: strings.TrimSpace(input.Purpose), ReadOutput: input.ReadOutput})
+		Initiator: "assistant", Purpose: strings.TrimSpace(input.Purpose), ReadOutput: input.ReadOutput,
+		Follow: parsed.Follow})
 	capture := NewCapture(1 << 20)
 	follow := parsed.Follow
 	timeout := cfg.Timeout
@@ -296,7 +301,7 @@ func runOneCommand(ctx context.Context, cfg AgentConfig, call provider.Block, em
 			return toolResult(call.ToolCallID, fmt.Sprintf("exit code %d; %s", result.ExitCode, WithheldMarker), true)
 		}
 		if mode != "analysis" {
-			return toolResult(call.ToolCallID, fmt.Sprintf("exit code %d; output displayed to user", result.ExitCode), true)
+			return toolResult(call.ToolCallID, DisplayedResult(result.ExitCode), true)
 		}
 		tail := result.StderrTail
 		if tail == "" {
@@ -305,9 +310,17 @@ func runOneCommand(ctx context.Context, cfg AgentConfig, call provider.Block, em
 		return toolResult(call.ToolCallID, fmt.Sprintf("exit code %d: %s", result.ExitCode, tail), true)
 	}
 
+	if parsed.Verdict.Sensitive {
+		return toolResult(call.ToolCallID, WithheldMarker, false)
+	}
+	if mode != "analysis" {
+		// The user sees this output in the card. Say so plainly; "withheld" made the
+		// model report a security block and retry the command.
+		return toolResult(call.ToolCallID, DisplayedResult(result.ExitCode), false)
+	}
 	modelCopy := ModelCopy(output, parsed.Verdict, mode)
 	if modelCopy == "" {
-		return toolResult(call.ToolCallID, WithheldMarker, false)
+		return toolResult(call.ToolCallID, "[command produced no output]", false)
 	}
 	return toolResult(call.ToolCallID, Excerpt(modelCopy, 16*1024, 16*1024), false)
 }
