@@ -1,7 +1,7 @@
 # k8s-access
 
 `k8s-access` is a multi-user access platform built on the `k8s-tunnel` transport. The platform
-design is in `.claude/docs/specs/2026-11-26-k8s-access-platform-design.md`; this README covers the
+design is in `.claude/docs/specs/platform.md`; this README covers the
 platform chart, web UI, transport server chart and the per-developer client.
 
 Reach a Kubernetes API server with `kubectl` and `helm` over an **existing, shared port 443** —
