@@ -1287,6 +1287,14 @@ body {
   background: #fff;
 }
 
+/* A card the reader expanded may leave the 960px column to use the transcript's full
+   width when its output is cut off sideways. Command output keeps its `pre` formatting;
+   the card grows instead of wrapping lines. Closed cards keep the column. */
+.cmd.cmd-wide {
+  width: var(--console-wide-width, 100%);
+  margin-inline: calc(-1 * var(--console-wide-offset, 0px));
+}
+
 .cmd.cmd-done { border-left-color: #16a34a; }
 .cmd.cmd-live { border-left-color: #0891b2; }
 .cmd.cmd-confirm { border-left-color: #d97706; }

@@ -41,21 +41,30 @@ export default function CommandCard({
   const expanded = open || forceOpen;
   const output = liveOutput ?? run.Output;
   const outRef = useRef<HTMLDivElement | null>(null);
-  const [clipped, setClipped] = useState(false);
+  const [clipped, setClipped] = useState({ vertical: false, horizontal: false });
 
   // Expand is only useful when the collapsed box actually hides part of the output.
-  // Measure while collapsed and keep the last result while open, so the link stays
-  // available as Collapse.
+  // Measure both axes while collapsed and keep the last result while open, so the link
+  // stays available as Collapse. A reader who expands a sideways-cut card gets a wider
+  // card, not wrapped lines: the pre formatting is the point of command output.
   useEffect(() => {
     if (expanded || run.Sensitive) return;
     const box = outRef.current;
     if (!box) return;
-    const measure = () => setClipped(box.scrollHeight > box.clientHeight + 1);
+    const measure = () =>
+      setClipped({
+        vertical: box.scrollHeight > box.clientHeight + 1,
+        horizontal: box.scrollWidth > box.clientWidth + 1,
+      });
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(box);
     return () => observer.disconnect();
   }, [expanded, output, run.Sensitive]);
+  const hidden = clipped.vertical || clipped.horizontal;
+  // Only the reader's own expand widens the card out of the 960 column; a search-forced
+  // open still keeps the conversation's edges.
+  const wide = open && clipped.horizontal;
   // Hits are numbered command first, then output, matching the search item's text.
   const term = highlight.trim();
   const commandHits = countOccurrences(run.Command, term);
@@ -104,7 +113,7 @@ export default function CommandCard({
   }, [output, expanded]);
 
   return (
-    <div className={`cmd cmd-${badgeClass}`}>
+    <div className={`cmd cmd-${badgeClass}${wide ? ' cmd-wide' : ''}`}>
       <div className="cmd-top">
         {/* A card records the command; the model's thinking is narrated in the conversation. */}
         <span className={`badge ${run.Classification === 'read_only' ? 'ro' : 'mut'}`}>
@@ -185,7 +194,7 @@ export default function CommandCard({
               Copy output
             </Button>
           )}
-          {run.Sensitive || !clipped ? null : (
+          {run.Sensitive || !hidden ? null : (
             <Button size="small" type="link" onClick={() => setOpen((value) => !value)}>
               {expanded ? 'Collapse' : 'Expand'}
             </Button>

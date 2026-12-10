@@ -1064,6 +1064,50 @@ test('a medium output fits without a scrollbar', async ({ page }) => {
   await expect(page.getByRole('button', { name: 'Expand' })).toHaveCount(0);
 });
 
+test('a line cut off sideways shows Expand, which widens the card', async ({ page }) => {
+  await page.setViewportSize({ width: 1680, height: 900 });
+  const long = 'x'.repeat(400);
+  const wideRun = {
+    ...toolRun,
+    ID: 'run-wide',
+    Command: 'kubectl get pods -A -o wide',
+    Output: `NAME READY\n${long}`,
+    OutputBytes: 411,
+    OutputLines: 2,
+  };
+  await signedIn(page, {
+    '/api/v1/me/assistant/conversations/conv1': { ...detail, tool_runs: [wideRun] },
+  });
+  await page.goto('/#/console?cluster=c1&conversation=conv1');
+  const card = page.locator('div.cmd');
+  const thread = await page.locator('.console-thread').boundingBox();
+  const before = await card.boundingBox();
+  expect(before!.width).toBeCloseTo(thread!.width, 0);
+  // Only the width is hidden, yet the action is offered.
+  await expect(page.getByRole('button', { name: 'Expand' })).toBeVisible();
+  await page.getByRole('button', { name: 'Expand' }).click();
+  await expect(page.getByRole('button', { name: 'Collapse' })).toBeVisible();
+  const after = await card.boundingBox();
+  const scroller = await page.locator('.console-thread-scroll').evaluate((el) => ({
+    clientWidth: el.clientWidth,
+    left: el.getBoundingClientRect().left,
+  }));
+  // It widens past the 960 column to the transcript's full width.
+  expect(after!.width).toBeCloseTo(scroller.clientWidth, 0);
+  expect(after!.width).toBeGreaterThan(before!.width + 100);
+  expect(after!.x).toBeCloseTo(scroller.left, 0);
+  // The wider card stays inside the transcript; it does not scroll the conversation.
+  const overflow = await page
+    .locator('.console-thread-scroll')
+    .evaluate((el) => el.scrollWidth > el.clientWidth + 1);
+  expect(overflow).toBe(false);
+  // Pre formatting is kept: long lines still do not wrap.
+  await expect(page.locator('.cmd-out pre')).toHaveCSS('white-space', 'pre');
+  await page.getByRole('button', { name: 'Collapse' }).click();
+  const collapsed = await card.boundingBox();
+  expect(collapsed!.width).toBeCloseTo(before!.width, 0);
+});
+
 test('a very long output clamps, and Expand reveals more of it', async ({ page }) => {
   const output = Array.from(
     { length: 300 },

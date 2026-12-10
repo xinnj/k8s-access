@@ -174,16 +174,25 @@ export default function ConsolePage({
     const sync = () => {
       const width = scroller.offsetWidth - scroller.clientWidth;
       main.style.setProperty('--console-scrollbar', `${width}px`);
+      // An expanded card leaves the centered 960px thread for the transcript's full
+      // content width; these two values are its width and how far it pulls out.
+      const thread = scroller.querySelector<HTMLElement>('.console-thread');
+      const available = scroller.clientWidth;
+      const offset = thread ? Math.max(0, (available - thread.clientWidth) / 2) : 0;
+      main.style.setProperty('--console-wide-width', `${available}px`);
+      main.style.setProperty('--console-wide-offset', `${offset}px`);
     };
     sync();
     const observer = new ResizeObserver(sync);
     observer.observe(scroller);
+    const thread = scroller.querySelector<HTMLElement>('.console-thread');
+    if (thread) observer.observe(thread);
     window.addEventListener('resize', sync);
     return () => {
       observer.disconnect();
       window.removeEventListener('resize', sync);
     };
-  }, [loading, clusters.length]);
+  }, [loading, clusters.length, activeConversation]);
 
   const jumpToLatest = () => {
     const thread = threadRef.current;
