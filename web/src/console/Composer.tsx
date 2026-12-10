@@ -41,6 +41,12 @@ interface ComposerProps {
    * waiting for the stream to end and reload. */
   onSent?: (text: string) => void;
   /**
+   * Creates and opens a conversation when the user sends with none open. The first
+   * message then goes into that conversation, so the transcript and live card exist
+   * before the stream starts.
+   */
+  onEnsureConversation: () => Promise<string>;
+  /**
    * Text to put back into the box, e.g. a command the user canceled at the confirmation
    * card. The nonce makes the same text apply again on a later cancel.
    */
@@ -70,12 +76,14 @@ export default function Composer({
   hasRunningRun = false,
   commandRunning = false,
   onSent,
+  onEnsureConversation,
   refill = null,
   onEvent,
   onFinished,
 }: ComposerProps) {
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
+  const [starting, setStarting] = useState(false);
   // What the open stream is doing: a command run or a model turn. The button label and
   // the placeholder name it while the user cannot send anything else.
   const [busyKind, setBusyKind] = useState<'command' | 'chat' | null>(null);
@@ -146,6 +154,7 @@ export default function Composer({
   const runningPhase = commandPhase(busy, busyKind, commandRunning);
 
   const placeholder = useMemo(() => {
+    if (starting) return 'Starting a conversation…';
     // While something is in flight, say what it is. Send is disabled until it ends, so
     // inviting a send would be wrong.
     if (busy) {
@@ -159,7 +168,7 @@ export default function Composer({
     if (prediction) return prediction;
     if (aiEnabled) return 'Ask, or run a command…';
     return 'Run a command — kubectl … or helm …';
-  }, [busy, runningPhase, prediction, aiEnabled, quotedRun]);
+  }, [busy, starting, runningPhase, prediction, aiEnabled, quotedRun]);
 
   // The mode chip: a command runs directly. When AI is off, the chip must not invite a
   // question the Send button cannot send.
@@ -174,7 +183,7 @@ export default function Composer({
   const send = async () => {
     // Stop is the only action while a run is in flight; Enter must not start a second
     // stream the server would reject.
-    if (busy) return;
+    if (busy || starting) return;
     if (trimmed === '' && !quotedRun) return;
     setNotice('');
     if (quotedRun) {
@@ -192,10 +201,24 @@ export default function Composer({
       );
       return;
     }
+    // A send with no open conversation starts one first. This is the same rule for a
+    // question and a command, and it means the transcript exists before the stream does.
+    let target = conversationId;
+    if (!target) {
+      setStarting(true);
+      try {
+        target = await onEnsureConversation();
+      } catch (err) {
+        setNotice(err instanceof Error ? err.message : 'Could not start a conversation.');
+        return;
+      } finally {
+        setStarting(false);
+      }
+    }
     if (command) {
       await post(
         '/api/v1/me/assistant/console/messages',
-        { cluster_id: clusterId, conversation_id: conversationId ?? undefined, content: trimmed },
+        { cluster_id: clusterId, conversation_id: target, content: trimmed },
         trimmed,
         'command',
       );
@@ -203,11 +226,7 @@ export default function Composer({
     }
     // The Send button is disabled and the mode chip names the state; no extra hint.
     if (!aiEnabled) return;
-    if (!conversationId) {
-      setNotice('Start a conversation before asking a question.');
-      return;
-    }
-    await post(`/api/v1/me/assistant/conversations/${conversationId}/messages`, {
+    await post(`/api/v1/me/assistant/conversations/${target}/messages`, {
       content: trimmed,
     }, trimmed, 'chat');
   };
@@ -394,11 +413,19 @@ export default function Composer({
           ) : null}
           <Button
             type="primary"
-            loading={busy}
-            disabled={busy || (trimmed === '' && !quotedRun) || (!command && !aiEnabled)}
+            loading={busy || starting}
+            disabled={busy || starting || (trimmed === '' && !quotedRun) || (!command && !aiEnabled)}
             onClick={() => void send()}
           >
-            {busy ? (runningPhase ? 'Running…' : 'Waiting…') : command ? 'Run' : 'Send'}
+            {starting
+              ? 'Starting…'
+              : busy
+                ? runningPhase
+                  ? 'Running…'
+                  : 'Waiting…'
+                : command
+                  ? 'Run'
+                  : 'Send'}
           </Button>
         </div>
       </div>

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, Button, Spin } from 'antd';
-import { ArrowDownOutlined } from '@ant-design/icons';
+import { ArrowDownOutlined, MessageOutlined, PlusOutlined } from '@ant-design/icons';
 import {
   ApiError,
   createConversation,
@@ -84,6 +84,16 @@ export default function ConsolePage({
   const [conversations, setConversations] = useState<ConsoleConversation[]>([]);
   const [activeId, setActiveId] = useState(clusterFromHash());
   const [activeConversation, setActiveConversation] = useState(conversationFromHash());
+  // A conversation created by the first Send has no stored messages yet. The detail
+  // effect must not fetch it and replace the optimistic first message with an empty list.
+  const freshConversation = useRef<string | null>(null);
+  // Stream callbacks outlive the render that opened the conversation. They read the id
+  // from this ref, so the first send's run can refresh and stop the right conversation.
+  const activeConversationRef = useRef(activeConversation);
+  const activateConversation = useCallback((id: string) => {
+    activeConversationRef.current = id;
+    setActiveConversation(id);
+  }, []);
   const [messages, setMessages] = useState<ConsoleMessage[]>([]);
   const [toolRuns, setToolRuns] = useState<ToolRunDTO[]>([]);
   const [streamNotice, setStreamNotice] = useState('');
@@ -272,11 +282,11 @@ export default function ConsolePage({
   useEffect(() => {
     const onHashChange = () => {
       setActiveId(clusterFromHash());
-      setActiveConversation(conversationFromHash());
+      activateConversation(conversationFromHash());
     };
     window.addEventListener('hashchange', onHashChange);
     return () => window.removeEventListener('hashchange', onHashChange);
-  }, []);
+  }, [activateConversation]);
 
   useEffect(() => {
     if (!activeId) return;
@@ -292,7 +302,7 @@ export default function ConsolePage({
         // URL. Only an URL without a conversation picks the newest one.
         if (conversationFromHash()) return;
         const fallback = response.conversations[0];
-        setActiveConversation(fallback ? fallback.id : '');
+        activateConversation(fallback ? fallback.id : '');
       } catch (err) {
         if (!cancelled) handleError(err);
       }
@@ -300,7 +310,7 @@ export default function ConsolePage({
     return () => {
       cancelled = true;
     };
-  }, [activeId, handleError]);
+  }, [activeId, handleError, activateConversation]);
 
   // A conversation can vanish between loads: deleted in another tab, or pruned by the
   // retention worker while the tab stays open. The URL still names it, so every load
@@ -313,17 +323,23 @@ export default function ConsolePage({
       const list = await fetchConversations(activeId);
       setConversations(list.conversations);
       const newest = list.conversations[0];
-      setActiveConversation(newest ? newest.id : '');
+      activateConversation(newest ? newest.id : '');
       setHash(activeId, newest ? newest.id : '');
     } catch (err) {
       handleError(err);
     }
-  }, [activeId, handleError]);
+  }, [activeId, handleError, activateConversation]);
 
   useEffect(() => {
     if (!activeConversation) {
       setMessages([]);
       setToolRuns([]);
+      return;
+    }
+    if (freshConversation.current === activeConversation) {
+      // The row was created a moment ago and the optimistic first message is already in
+      // state. There is nothing stored to fetch yet.
+      freshConversation.current = null;
       return;
     }
     let cancelled = false;
@@ -387,8 +403,9 @@ export default function ConsolePage({
   // Without this the page never shows the result of what was just sent.
   const refreshAfterRun = useCallback(async () => {
     try {
-      if (activeConversation) {
-        const response = await fetchConversation(activeConversation);
+      const conversationId = activeConversationRef.current;
+      if (conversationId) {
+        const response = await fetchConversation(conversationId);
         setMessages(response.messages ?? []);
         setToolRuns(response.tool_runs ?? []);
         // The server may have named an untitled conversation from this turn. The list
@@ -406,7 +423,7 @@ export default function ConsolePage({
       setConversations(list.conversations);
       const newest = list.conversations[0];
       if (!newest) return;
-      setActiveConversation(newest.id);
+      activateConversation(newest.id);
       setHash(activeId, newest.id);
       const response = await fetchConversation(newest.id);
       setMessages(response.messages ?? []);
@@ -420,7 +437,7 @@ export default function ConsolePage({
       }
       handleError(err);
     }
-  }, [activeConversation, activeId, dropMissingConversation, handleError, onConversationsChanged]);
+  }, [activeId, dropMissingConversation, handleError, onConversationsChanged, activateConversation]);
 
   const onStreamEvent = useCallback(
     (event: ConsoleEvent) => {
@@ -455,10 +472,11 @@ export default function ConsolePage({
       if (event.type === 'confirmation_required') {
         // The command may have auto-created the conversation (D32), so the event carries
         // the id the decision has to be posted to.
-        const conversationId = event.conversation_id || activeConversation;
+        const open = activeConversationRef.current;
+        const conversationId = event.conversation_id || open;
         if (!conversationId) return;
-        if (event.conversation_id && event.conversation_id !== activeConversation) {
-          setActiveConversation(event.conversation_id);
+        if (event.conversation_id && event.conversation_id !== open) {
+          activateConversation(event.conversation_id);
           setHash(activeId, event.conversation_id);
         }
         setConfirmation({
@@ -486,7 +504,7 @@ export default function ConsolePage({
         setStreamNotice(event.reason ?? 'the run failed');
       }
     },
-    [activeConversation, activeId, refreshAfterRun],
+    [activeId, refreshAfterRun, activateConversation],
   );
 
   const decide = useCallback(
@@ -516,17 +534,39 @@ export default function ConsolePage({
   }, [activeId]);
 
   const openConversation = (id: string) => {
-    setActiveConversation(id);
+    activateConversation(id);
     setHash(activeId, id);
   };
 
-  const startConversation = useCallback(async () => {
-    if (!activeId) return;
+  const createAndOpenConversation = useCallback(async () => {
+    if (!activeId) throw new Error('No cluster selected.');
     const created = await createConversation(activeId);
-    await reloadConversations();
-    openConversation(created.conversation.id);
+    const conversation = created.conversation;
+    freshConversation.current = conversation.id;
+    setMessages([]);
+    setToolRuns([]);
+    setLiveRun(null);
+    setConfirmation(null);
+    setQuotedRun(null);
+    setConversations((current) => {
+      const next = [conversation, ...current.filter((item) => item.id !== conversation.id)];
+      // The server prunes the oldest row after creation when the retention cap applies.
+      const limit = status?.conversation_limit ?? 0;
+      return limit > 0 ? next.slice(0, limit) : next;
+    });
+    activateConversation(conversation.id);
+    setHash(activeId, conversation.id);
     onConversationsChanged?.();
-  }, [activeId, reloadConversations, onConversationsChanged]);
+    return conversation.id;
+  }, [activeId, activateConversation, onConversationsChanged, status?.conversation_limit]);
+
+  const startConversation = useCallback(async () => {
+    try {
+      await createAndOpenConversation();
+    } catch (err) {
+      handleError(err);
+    }
+  }, [createAndOpenConversation, handleError]);
 
   const renameConversation = useCallback(
     async (id: string, title: string) => {
@@ -540,8 +580,8 @@ export default function ConsolePage({
     async (id: string) => {
       await deleteConversation(id);
       await reloadConversations();
-      if (id === activeConversation) {
-        setActiveConversation('');
+      if (id === activeConversationRef.current) {
+        activateConversation('');
         setHash(activeId, '');
       }
       onConversationsChanged?.();
@@ -670,7 +710,35 @@ export default function ConsolePage({
                     onQuote={(run) => setQuotedRun(run)}
                   />
                 ) : (
-                  <div className="console-placeholder">No conversation open yet.</div>
+                  <div className="console-empty">
+                    <div className="console-empty-icon" aria-hidden="true">
+                      <MessageOutlined />
+                    </div>
+                    <h2>
+                      {conversations.length === 0
+                        ? `No conversations in ${activeCluster?.name ?? 'this cluster'} yet`
+                        : 'No conversation open'}
+                    </h2>
+                    <p>
+                      {conversations.length === 0
+                        ? status?.ai_enabled
+                          ? 'Type a question or a command below. Your first message starts a new conversation.'
+                          : 'Type a kubectl or helm command below. Your first command starts a new conversation.'
+                        : 'Pick a conversation from the list, or start a new one.'}
+                    </p>
+                    <Button
+                      type="primary"
+                      icon={<PlusOutlined />}
+                      onClick={() => void startConversation()}
+                    >
+                      Start a conversation
+                    </Button>
+                    <div className="console-empty-examples">
+                      <span>Try</span>
+                      <code>kubectl get pods -A</code>
+                      {status?.ai_enabled ? <span>Why is api-7f9 restarting?</span> : null}
+                    </div>
+                  </div>
                 )}
               </div>
               {showJump ? (
@@ -703,6 +771,7 @@ export default function ConsolePage({
                 hasRunningRun={toolRuns.some((run) => run.Status === 'running')}
                 commandRunning={liveRun !== null && !liveRun.finished}
                 onSent={appendSentMessage}
+                onEnsureConversation={createAndOpenConversation}
                 refill={composerRefill}
                 onClearQuote={(runId) =>
                   setQuotedRun((current) => (current?.ID === runId ? null : current))

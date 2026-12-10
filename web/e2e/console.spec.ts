@@ -598,17 +598,24 @@ test('shows the finished command in the transcript', async ({ page }) => {
   expect(detailCalls).toBeGreaterThan(1);
 });
 
-test('opens the conversation a first command created', async ({ page }) => {
-  // With no conversation open the server auto-creates one (D32); the page has to find it.
+test('opens the conversation a first command starts', async ({ page }) => {
+  // With no conversation open the console creates one before the first command, so the
+  // live card and the URL exist from the start.
   await signedIn(page, { '/api/v1/me/assistant/conversations': { conversations: [] } });
-  let created = false;
-  await page.route(/assistant\/conversations\?cluster_id=/, (route) =>
-    route.fulfill({
+  await page.route(/assistant\/conversations$/, (route) => {
+    if (route.request().method() === 'POST') {
+      return route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ conversation: conv1 }),
+      });
+    }
+    return route.fulfill({
       status: 200,
       contentType: 'application/json',
-      body: JSON.stringify({ conversations: created ? [conv1] : [] }),
-    }),
-  );
+      body: JSON.stringify({ conversations: [] }),
+    });
+  });
   await page.route('**/k8s-access/api/v1/me/assistant/conversations/conv1', (route) =>
     route.fulfill({
       status: 200,
@@ -616,14 +623,13 @@ test('opens the conversation a first command created', async ({ page }) => {
       body: JSON.stringify({ conversation: conv1, messages: [], tool_runs: [storedRun] }),
     }),
   );
-  await page.route('**/k8s-access/api/v1/me/assistant/console/messages', (route) => {
-    created = true;
-    return route.fulfill({
+  await page.route('**/k8s-access/api/v1/me/assistant/console/messages', (route) =>
+    route.fulfill({
       status: 200,
       contentType: 'text/event-stream',
       body: 'data: {"type":"command_finished","exit_code":0}\n\n',
-    });
-  });
+    }),
+  );
 
   await page.goto('/#/console?cluster=c1');
   await page.getByRole('textbox', { name: /command or question/i }).fill('kubectl get pods');

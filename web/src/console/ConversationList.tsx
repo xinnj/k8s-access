@@ -91,7 +91,7 @@ export default function ConversationList({
         <div className="console-list-hint">The next new conversation deletes the oldest one.</div>
       ) : null}
       {conversations.length === 0 ? (
-        <div className="console-list-empty">No conversations yet</div>
+        <div className="console-list-empty">No conversations yet — type below to start one.</div>
       ) : (
         conversations.map((conversation) => {
           const name = conversation.title || 'Untitled';

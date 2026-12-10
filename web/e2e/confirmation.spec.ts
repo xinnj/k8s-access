@@ -57,7 +57,15 @@ async function signedIn(page: Page, options: Options = {}) {
     route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(clusters) }),
   );
   await page.route('**/k8s-access/api/v1/me/assistant/conversations**', (route) => {
-    if (route.request().url().includes('/conversations/conv1') && route.request().method() === 'GET') {
+    const request = route.request();
+    if (request.method() === 'POST' && new URL(request.url()).pathname.endsWith('/conversations')) {
+      return route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ conversation: conv1 }),
+      });
+    }
+    if (request.url().includes('/conversations/conv1') && request.method() === 'GET') {
       return route.fulfill({
         status: 200,
         contentType: 'application/json',
