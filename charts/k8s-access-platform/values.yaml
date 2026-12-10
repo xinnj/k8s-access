@@ -2,7 +2,8 @@
 
 image:
   repository: docker.io/xinnj/k8s-access
-  tag: "0.1.0"
+  # -- Image tag. When empty, the chart version is used.
+  tag: ""
   pullPolicy: IfNotPresent
 
 imagePullSecrets: []

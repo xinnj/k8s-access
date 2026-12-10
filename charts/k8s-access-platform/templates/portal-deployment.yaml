@@ -43,7 +43,7 @@ spec:
       terminationGracePeriodSeconds: {{ .Values.terminationGracePeriodSeconds }}
       containers:
         - name: portal
-          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+          image: "{{ include "k8s-access-platform.image" . }}"
           imagePullPolicy: {{ .Values.image.pullPolicy }}
           command: ["/usr/local/bin/k8s-access"]
           args: ["serve"]
@@ -156,7 +156,7 @@ spec:
               readOnly: true
             {{- end }}
         - name: executor
-          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+          image: "{{ include "k8s-access-platform.image" . }}"
           imagePullPolicy: {{ .Values.image.pullPolicy }}
           command: ["/usr/local/bin/k8s-executor"]
           env:

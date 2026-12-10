@@ -101,7 +101,8 @@ external origin without the base path. Kubeconfigs point at
 
 The main values are in `values.yaml`:
 
-- `image.repository` / `image.tag` — default `docker.io/xinnj/k8s-access`.
+- `image.repository` / `image.tag` — repository defaults to
+  `docker.io/xinnj/k8s-access`; when `image.tag` is empty, the chart version is used.
 - `portal.replicas` (default 1) and `gateway.replicas` (default 2).
 - `postgresql.enabled` (default true), `postgresql.auth.username`,
   `postgresql.auth.database`, and the subchart persistence/service values.

@@ -1,3 +1,7 @@
+{{- define "k8s-access-platform.image" -}}
+{{- printf "%s:%s" .Values.image.repository (default .Chart.Version .Values.image.tag) }}
+{{- end }}
+
 {{- define "k8s-access-platform.name" -}}
 {{- default .Chart.Name .Values.nameOverride | trunc 63 | trimSuffix "-" }}
 {{- end }}
