@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { Button } from 'antd';
+import { Button, Tooltip } from 'antd';
 import { MenuFoldOutlined, MenuUnfoldOutlined } from '@ant-design/icons';
 import type { ConsoleCluster, ConsoleConversation, ConsoleStatus } from '../api';
 import AIFlag from './AIFlag';
@@ -9,6 +9,8 @@ interface TitleBarProps {
   cluster: ConsoleCluster | null;
   status: ConsoleStatus | null;
   conversation: ConsoleConversation | null;
+  /** True when this cluster has a log source the user may search through AI. */
+  logsAvailable?: boolean;
   listVisible: boolean;
   onToggleList: () => void;
   /** The inline conversation search, rendered at the right end of the bar. */
@@ -16,16 +18,18 @@ interface TitleBarProps {
 }
 
 /**
- * One title bar for the console: the list toggle, the cluster, the AI state and the open
- * conversation, then search. New conversation lives in the list panel. Per-conversation
- * actions live on each row of the list, not here.
+ * One title bar for the console: the list toggle, the cluster, the AI state, the Logs
+ * availability chip and the open conversation, then search. New conversation lives in
+ * the list panel. Per-conversation actions live on each row of the list, not here.
  *
- * Order follows the mockup: list toggle, cluster, AI flag, divider, conversation title.
+ * Order follows the mockup: list toggle, cluster, AI flag, Logs chip, divider,
+ * conversation title.
  */
 export default function TitleBar({
   cluster,
   status,
   conversation,
+  logsAvailable = false,
   listVisible,
   onToggleList,
   search,
@@ -46,6 +50,11 @@ export default function TitleBar({
         </span>
       ) : null}
       <AIFlag status={status} />
+      {logsAvailable ? (
+        <Tooltip title="Application logs are searchable with AI">
+          <span className="console-logs-chip">Logs</span>
+        </Tooltip>
+      ) : null}
       <span className="console-tb-divider" aria-hidden="true" />
       <span className="console-tb-title">
         {conversation ? conversation.title || 'Untitled' : 'Cluster console'}

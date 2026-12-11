@@ -8,6 +8,7 @@ import (
 	"github.com/xinnj/k8s-access/internal/assistant"
 	assistantprovider "github.com/xinnj/k8s-access/internal/assistant/provider"
 	"github.com/xinnj/k8s-access/internal/bootstrap"
+	"github.com/xinnj/k8s-access/internal/logsearch"
 	"github.com/xinnj/k8s-access/internal/secret"
 	"github.com/xinnj/k8s-access/internal/store"
 	"github.com/xinnj/k8s-access/internal/transport"
@@ -35,6 +36,12 @@ type Dependencies struct {
 	AssistantProvider assistantprovider.Provider
 	// AssistantExecutor overrides the sidecar executor. Tests inject a fake here.
 	AssistantExecutor assistant.Executor
+	// LogBackends builds the provisioner-authenticated kube-api client used by the
+	// log-search service proxy. Production injects the reconciler factory.
+	LogBackends LogBackendProvider
+	// LogSourceFactory overrides the log-search adapter. Tests inject a fake here;
+	// production leaves it nil so the real Elasticsearch adapter is built.
+	LogSourceFactory func(ctx context.Context, cluster *store.Cluster, source store.LogSource) (logsearch.Source, error)
 }
 
 // clusterBootstrapService is the production bootstrap validator.

@@ -1,4 +1,4 @@
-import type { ConsoleMessage, ToolRunDTO } from '../api';
+import type { ConsoleMessage, LogSearchDTO, ToolRunDTO } from '../api';
 import type { SearchItem } from './useTranscriptSearch';
 
 /** The block type, whichever spelling the store used: user text is `{type,text}`,
@@ -41,7 +41,8 @@ export interface TraceStep {
 export type ThreadItem =
   | { kind: 'message'; message: ConsoleMessage }
   | { kind: 'trace'; id: string; steps: TraceStep[] }
-  | { kind: 'run'; run: ToolRunDTO };
+  | { kind: 'run'; run: ToolRunDTO }
+  | { kind: 'log'; search: LogSearchDTO };
 
 /**
  * Marks the runs whose card must not render. A card belongs to the user-visible result:
@@ -102,18 +103,45 @@ function createdAt(value: string | undefined): number {
   return Number.isNaN(parsed) ? Number.POSITIVE_INFINITY : parsed;
 }
 
-/** Tool call ids in one message, in the order the model listed them. */
-function toolCallIDs(content: unknown): string[] {
+/** One tool call in a message, with the purpose sentence the model wrote for it. */
+interface ToolCall {
+  id: string;
+  purpose: string;
+}
+
+/**
+ * The purpose a stored tool call carries in its input. The provider block keeps the
+ * tool's arguments as an `Input` object whose keys are the schema's field names, so a
+ * log search's sentence is still available after a reload (the stored row has no
+ * purpose column of its own). A string input is accepted too, in case an older row
+ * stored the arguments unparsed.
+ */
+function toolCallPurpose(record: Record<string, unknown>): string {
+  let input: unknown = record.Input ?? record.input;
+  if (typeof input === 'string') {
+    try {
+      input = JSON.parse(input) as unknown;
+    } catch {
+      return '';
+    }
+  }
+  if (!input || typeof input !== 'object') return '';
+  const purpose = (input as Record<string, unknown>).purpose;
+  return typeof purpose === 'string' ? purpose.trim() : '';
+}
+
+/** Tool calls in one message, in the order the model listed them. */
+function toolCalls(content: unknown): ToolCall[] {
   if (!Array.isArray(content)) return [];
-  const ids: string[] = [];
+  const calls: ToolCall[] = [];
   for (const block of content) {
     if (!block || typeof block !== 'object') continue;
     const record = block as Record<string, unknown>;
     if (blockType(record) !== 'tool_call') continue;
     const id = String(record.ToolCallID ?? record.tool_call_id ?? '');
-    if (id !== '') ids.push(id);
+    if (id !== '') calls.push({ id, purpose: toolCallPurpose(record) });
   }
-  return ids;
+  return calls;
 }
 
 /** The step sentence the run announced, then its card unless it is an intermediate step. */
@@ -129,9 +157,50 @@ function runItems(run: ToolRunDTO): RawItem[] {
   return items;
 }
 
+/** The log search is its own item; a command's HideCard decision never applies to it.
+ * Its step sentence comes from the live event while it streams, and from the tool call
+ * that announced it after a reload (the stored row has no purpose column). */
+function logItems(search: LogSearchDTO, purpose: string): RawItem[] {
+  const items: RawItem[] = [];
+  const text = (search.Purpose?.trim() || purpose).trim();
+  if (text !== '') {
+    items.push({ kind: 'step', id: `thinking-${search.id}`, text });
+  }
+  items.push({ kind: 'log', search });
+  return items;
+}
+
 /** A message the user typed; tool results and the empty plumbing are not turns. */
 function isUserText(message: ConsoleMessage): boolean {
   return message.Role === 'user' && messageText(message.Content).trim() !== '';
+}
+
+/**
+ * Only the last log search of a user turn keeps its card. Earlier searches are steps
+ * toward the answer: their purpose sentences stay in the trace, but their cards would
+ * repeat results the model already read. This mirrors the command cards, where only
+ * the turn's final display command keeps a card.
+ */
+function hideEarlierLogCards(items: RawItem[]): RawItem[] {
+  const last = new Map<string, string>();
+  let turn = '';
+  for (const item of items) {
+    if (item.kind === 'message' && isUserText(item.message)) {
+      turn = item.message.ID;
+    } else if (item.kind === 'log') {
+      last.set(turn, item.search.id);
+    }
+  }
+
+  let current = '';
+  return items.filter((item) => {
+    if (item.kind === 'message' && isUserText(item.message)) {
+      current = item.message.ID;
+      return true;
+    }
+    if (item.kind === 'log') return last.get(current) === item.search.id;
+    return true;
+  });
 }
 
 /**
@@ -168,15 +237,20 @@ function groupSteps(items: RawItem[]): ThreadItem[] {
 }
 
 /**
- * Messages and tool runs in the order they happened. A run belongs to the assistant
- * message whose tool call it executed. That message is saved after the whole turn, so
- * its timestamp is later than the run's; matching the tool call id keeps the run in its
- * turn. Runs without a matching message (typed commands, the live card) still interleave
- * by time. Assistant messages that carry a tool call are narration: they are not items.
+ * Messages, tool runs and log searches in the order they happened. A run or a log
+ * search belongs to the assistant message whose tool call it executed or answered.
+ * That message is saved after the whole turn, so its timestamp is later than the run's;
+ * matching the tool call id keeps the card in its turn and in tool-call order. Runs and
+ * log searches without a matching message (typed commands, the live cards) still
+ * interleave by time. Assistant messages that carry a tool call are narration: they are
+ * not items. A log card is never hidden by `visibleRuns`: it is a search result, not a
+ * command step. Only the last log card of each user turn is rendered; earlier searches
+ * keep their step sentences in the trace.
  */
 export function transcriptItems(
   messages: ConsoleMessage[],
   toolRuns: ToolRunDTO[],
+  logSearches: LogSearchDTO[] = [],
 ): ThreadItem[] {
   const sortedMessages = [...messages].sort((left, right) => left.Seq - right.Seq);
   // A denied run was canceled at the confirmation card and never executed. The row stays
@@ -184,6 +258,9 @@ export function transcriptItems(
   const sortedRuns = toolRuns
     .filter((run) => run.Status !== 'denied')
     .sort((left, right) => createdAt(left.CreatedAt) - createdAt(right.CreatedAt));
+  const sortedLogs = [...logSearches].sort(
+    (left, right) => createdAt(left.created_at) - createdAt(right.created_at),
+  );
 
   const byToolCall = new Map<string, ToolRunDTO[]>();
   for (const run of sortedRuns) {
@@ -192,54 +269,74 @@ export function transcriptItems(
     if (runs) runs.push(run);
     else byToolCall.set(run.ToolCallID, [run]);
   }
-  const grouped = new Set<string>();
+  const logsByToolCall = new Map<string, LogSearchDTO[]>();
+  for (const search of sortedLogs) {
+    if (!search.tool_call_id) continue;
+    const searches = logsByToolCall.get(search.tool_call_id);
+    if (searches) searches.push(search);
+    else logsByToolCall.set(search.tool_call_id, [search]);
+  }
+  const groupedRuns = new Set<string>();
+  const groupedLogs = new Set<string>();
   for (const message of sortedMessages) {
-    for (const id of toolCallIDs(message.Content)) {
-      for (const run of byToolCall.get(id) ?? []) grouped.add(run.ID);
+    for (const call of toolCalls(message.Content)) {
+      for (const run of byToolCall.get(call.id) ?? []) groupedRuns.add(run.ID);
+      for (const search of logsByToolCall.get(call.id) ?? []) groupedLogs.add(search.id);
     }
   }
 
+  // The unclaimed cards form one time-ordered stream, so a log search can sit between
+  // two commands rather than in a separate pass after them.
+  type Card = { kind: 'run'; run: ToolRunDTO } | { kind: 'log'; search: LogSearchDTO };
+  const cardTime = (card: Card): number =>
+    card.kind === 'run' ? createdAt(card.run.CreatedAt) : createdAt(card.search.created_at);
+  const cards: Card[] = [];
+  for (const run of sortedRuns) {
+    if (!groupedRuns.has(run.ID)) cards.push({ kind: 'run', run });
+  }
+  for (const search of sortedLogs) {
+    if (!groupedLogs.has(search.id)) cards.push({ kind: 'log', search });
+  }
+  cards.sort((left, right) => cardTime(left) - cardTime(right));
+
   const items: RawItem[] = [];
-  const placed = new Set<string>();
-  let runIndex = 0;
+  const placedRuns = new Set<string>();
+  const placedLogs = new Set<string>();
+  let cardIndex = 0;
   for (const message of sortedMessages) {
-    while (runIndex < sortedRuns.length) {
-      const run = sortedRuns[runIndex];
-      // A grouped run is placed after the message that announced it, not by time.
-      if (placed.has(run.ID) || grouped.has(run.ID)) {
-        runIndex += 1;
-        continue;
-      }
-      if (createdAt(run.CreatedAt) < createdAt(message.CreatedAt)) {
-        items.push(...runItems(run));
-        placed.add(run.ID);
-        runIndex += 1;
-      } else {
-        break;
-      }
+    while (cardIndex < cards.length) {
+      const card = cards[cardIndex];
+      // A grouped card is placed after the message that announced it, not by time.
+      if (cardTime(card) >= createdAt(message.CreatedAt)) break;
+      items.push(...(card.kind === 'run' ? runItems(card.run) : logItems(card.search, '')));
+      cardIndex += 1;
     }
     // A tool call's announcing message is narration. The console shows the step sentence
     // and the card instead, so the message itself never becomes a transcript item.
-    const toolTurn = message.Role === 'assistant' && toolCallIDs(message.Content).length > 0;
+    const announced = toolCalls(message.Content);
+    const toolTurn = message.Role === 'assistant' && announced.length > 0;
     if (!toolTurn) items.push({ kind: 'message', message });
-    // The step sentence comes first; the card is the tool call it announced.
-    for (const id of toolCallIDs(message.Content)) {
-      for (const run of byToolCall.get(id) ?? []) {
-        if (placed.has(run.ID)) continue;
+    // The step sentence comes first; the card is the tool call it announced. Within one
+    // message, cards follow the order the model listed the calls.
+    for (const call of announced) {
+      for (const run of byToolCall.get(call.id) ?? []) {
+        if (placedRuns.has(run.ID)) continue;
         items.push(...runItems(run));
-        placed.add(run.ID);
+        placedRuns.add(run.ID);
+      }
+      for (const search of logsByToolCall.get(call.id) ?? []) {
+        if (placedLogs.has(search.id)) continue;
+        items.push(...logItems(search, call.purpose));
+        placedLogs.add(search.id);
       }
     }
   }
-  while (runIndex < sortedRuns.length) {
-    const run = sortedRuns[runIndex];
-    if (!placed.has(run.ID)) {
-      items.push(...runItems(run));
-      placed.add(run.ID);
-    }
-    runIndex += 1;
+  while (cardIndex < cards.length) {
+    const card = cards[cardIndex];
+    items.push(...(card.kind === 'run' ? runItems(card.run) : logItems(card.search, '')));
+    cardIndex += 1;
   }
-  return groupSteps(items);
+  return groupSteps(hideEarlierLogCards(items));
 }
 
 /** The text a tool run contributes to search: its command, and its output unless the
@@ -248,13 +345,19 @@ export function runSearchText(run: ToolRunDTO): string {
   return run.Sensitive ? run.Command : `${run.Command}\n${run.Output}`;
 }
 
+/** The text a log search contributes to search: the card's summary and its lines. */
+export function logSearchText(search: LogSearchDTO): string {
+  return `${search.summary}\n${search.output}`;
+}
+
 /** The searchable items in the same order they appear in the transcript. */
 export function transcriptSearchItems(
   messages: ConsoleMessage[],
   toolRuns: ToolRunDTO[],
+  logSearches: LogSearchDTO[] = [],
 ): SearchItem[] {
   const items: SearchItem[] = [];
-  for (const item of transcriptItems(messages, toolRuns)) {
+  for (const item of transcriptItems(messages, toolRuns, logSearches)) {
     if (item.kind === 'message') {
       if (item.message.Role === 'tool') continue;
       const text = messageText(item.message.Content);
@@ -267,6 +370,10 @@ export function transcriptSearchItems(
       for (const step of item.steps) {
         items.push({ kind: 'message', id: step.id, text: step.text });
       }
+      continue;
+    }
+    if (item.kind === 'log') {
+      items.push({ kind: 'output', id: item.search.id, text: logSearchText(item.search) });
       continue;
     }
     items.push({ kind: 'output', id: item.run.ID, text: runSearchText(item.run) });

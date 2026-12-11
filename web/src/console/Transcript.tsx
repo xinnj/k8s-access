@@ -1,15 +1,64 @@
-import { useEffect, useRef } from 'react';
-import type { ConsoleMessage, ToolRunDTO } from '../api';
+import { useEffect, useRef, useState } from 'react';
+import { Tooltip, message } from 'antd';
+import { CheckOutlined, CopyOutlined } from '@ant-design/icons';
+import {
+  copyText,
+  type ConsoleMessage,
+  type LogSearchDTO,
+  type ToolRunDTO,
+} from '../api';
 import CommandCard from './CommandCard';
+import LogSearchCard from './LogSearchCard';
 import MarkedText from './MarkedText';
 import Markdown from './MarkdownView';
 import TraceSteps from './TraceSteps';
-import { messageText, runSearchText, transcriptItems } from './transcriptModel';
+import { formatDateTime } from './formatTime';
+import { logSearchText, messageText, runSearchText, transcriptItems } from './transcriptModel';
 import type { SearchMatch } from './useTranscriptSearch';
+
+/** The hover-only copy action under a user bubble. */
+function CopyMessageButton({ text }: { text: string }) {
+  const [copied, setCopied] = useState(false);
+  const timer = useRef<number | null>(null);
+
+  useEffect(
+    () => () => {
+      if (timer.current !== null) window.clearTimeout(timer.current);
+    },
+    [],
+  );
+
+  const copy = () => {
+    void copyText(text)
+      .then(() => {
+        setCopied(true);
+        if (timer.current !== null) window.clearTimeout(timer.current);
+        timer.current = window.setTimeout(() => setCopied(false), 1600);
+      })
+      .catch(() => {
+        void message.error('Could not copy the message.');
+      });
+  };
+
+  return (
+    <Tooltip title={copied ? 'Copied' : 'Copy'}>
+      <button
+        type="button"
+        className="console-copy"
+        aria-label="Copy message"
+        onClick={copy}
+      >
+        {copied ? <CheckOutlined /> : <CopyOutlined />}
+      </button>
+    </Tooltip>
+  );
+}
 
 interface TranscriptProps {
   messages: ConsoleMessage[];
   toolRuns: ToolRunDTO[];
+  /** The conversation's stored log searches, interleaved after their tool calls. */
+  logSearches?: LogSearchDTO[];
   /** Lower-case search text; a card that contains it is forced open. */
   query?: string;
   /** The occurrence the search arrows are pointing at, so it can be focused. */
@@ -28,13 +77,14 @@ interface TranscriptProps {
 export default function Transcript({
   messages,
   toolRuns,
+  logSearches = [],
   query = '',
   activeMatch = null,
   aiEnabled = false,
   turnRunning = false,
   onQuote,
 }: TranscriptProps) {
-  const items = transcriptItems(messages, toolRuns);
+  const items = transcriptItems(messages, toolRuns, logSearches);
   const lastTraceId = [...items].reverse().find((item) => item.kind === 'trace')?.id ?? '';
   const needle = query.trim();
   const threadRef = useRef<HTMLDivElement | null>(null);
@@ -83,6 +133,24 @@ export default function Transcript({
           );
         }
 
+        if (item.kind === 'log') {
+          const search = item.search;
+          // The same text transcriptSearchItems indexes, so the occurrence numbers agree.
+          const text = logSearchText(search);
+          const hasMatch = needle !== '' && text.toLowerCase().includes(needle);
+          const activeOccurrence =
+            activeMatch?.itemId === search.id ? activeMatch.occurrence : null;
+          return (
+            <LogSearchCard
+              key={search.id}
+              search={search}
+              forceOpen={hasMatch}
+              highlight={hasMatch ? needle : ''}
+              activeOccurrence={activeOccurrence}
+            />
+          );
+        }
+
         const message = item.message;
         if (message.Role === 'tool') return null;
         const text = messageText(message.Content);
@@ -98,16 +166,22 @@ export default function Transcript({
             {/* The user's input is a balloon; the assistant's answer is plain text.
                 The roles stay in the DOM for screen readers, visually hidden. */}
             {isUser ? (
-              <div className={`console-bubble${hasMatch ? ' search-hit' : ''}`}>
-                <span className="console-who sr-only">You</span>
-                <p>
-                  <MarkedText
-                    text={text}
-                    term={hasMatch ? needle : ''}
-                    active={activeOccurrence}
-                  />
-                </p>
-              </div>
+              <>
+                <div className={`console-bubble${hasMatch ? ' search-hit' : ''}`}>
+                  <span className="console-who sr-only">You</span>
+                  <p>
+                    <MarkedText
+                      text={text}
+                      term={hasMatch ? needle : ''}
+                      active={activeOccurrence}
+                    />
+                  </p>
+                </div>
+                <div className="console-bubble-meta">
+                  <span className="console-bubble-time">{formatDateTime(message.CreatedAt)}</span>
+                  <CopyMessageButton text={text} />
+                </div>
+              </>
             ) : (
               <div className="console-answer">
                 <span className="console-who sr-only">Assistant</span>

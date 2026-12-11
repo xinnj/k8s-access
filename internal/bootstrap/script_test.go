@@ -54,14 +54,48 @@ func TestGenerateScript(t *testing.T) {
 		"k8s-access:read",
 		"k8s-access:write",
 		"k8s-access:execute",
+		"k8s-access:log-search",
 		"k8s-access:baseline",
 		"k8s-access:cluster-admin",
 		"k8s-access:provisioner",
 		"k8s-access:impersonator",
+		"k8s-access:log-reader",
 	} {
 		if !strings.Contains(script.Content, name) {
 			t.Errorf("script does not contain role %q", name)
 		}
+	}
+}
+
+func TestBootstrapScriptIncludesLogReaderRole(t *testing.T) {
+	script, err := bootstrap.GenerateScript("alpha")
+	if err != nil {
+		t.Fatalf("GenerateScript: %v", err)
+	}
+	for _, want := range []string{
+		"if kubectl get namespace logging >/dev/null 2>&1; then",
+		"k8s-access:log-reader",
+		"kind: Role",
+		"kind: RoleBinding",
+		"namespace: logging",
+		"services/proxy",
+		"resourceNames:",
+		"elasticsearch:9200",
+		"name: k8s-access-provisioner",
+		"namespace: kube-system",
+		"app.kubernetes.io/managed-by: k8s-access",
+	} {
+		if !strings.Contains(script.Content, want) {
+			t.Errorf("script does not contain %q", want)
+		}
+	}
+
+	rotate, err := bootstrap.GenerateRotateScript("alpha")
+	if err != nil {
+		t.Fatalf("GenerateRotateScript: %v", err)
+	}
+	if !strings.Contains(rotate.Content, "k8s-access:log-reader") {
+		t.Error("rotate script does not contain the log-reader Role")
 	}
 }
 
@@ -120,8 +154,8 @@ func TestParseResultRejectsMalformedInput(t *testing.T) {
 
 func TestExpectedRulesHashes(t *testing.T) {
 	hashes := bootstrap.ExpectedRulesHashes()
-	if len(hashes) != 5 {
-		t.Fatalf("expected 5 profile hashes, got %d", len(hashes))
+	if len(hashes) != 6 {
+		t.Fatalf("expected 6 profile hashes, got %d", len(hashes))
 	}
 	for name, hash := range hashes {
 		if len(hash) != 64 {
@@ -233,12 +267,14 @@ func TestGenerateCleanupScript(t *testing.T) {
 	for _, want := range []string{
 		"CLUSTER='alpha'",
 		"kubectl delete rolebinding --all-namespaces -l app.kubernetes.io/managed-by=k8s-access",
+		"kubectl delete role --all-namespaces -l app.kubernetes.io/managed-by=k8s-access",
 		"kubectl delete clusterrolebinding -l app.kubernetes.io/managed-by=k8s-access",
 		"k8s-access-provisioner",
 		"k8s-access-impersonator",
 		"k8s-access:read",
 		"k8s-access:write",
 		"k8s-access:execute",
+		"k8s-access:log-search",
 		"k8s-access:execute-cluster",
 		"k8s-access:baseline",
 		"k8s-access:cluster-admin",

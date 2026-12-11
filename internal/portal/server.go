@@ -13,6 +13,7 @@ import (
 	"github.com/xinnj/k8s-access/internal/assistant"
 	assistantprovider "github.com/xinnj/k8s-access/internal/assistant/provider"
 	"github.com/xinnj/k8s-access/internal/auth"
+	"github.com/xinnj/k8s-access/internal/logsearch"
 	"github.com/xinnj/k8s-access/internal/secret"
 	"github.com/xinnj/k8s-access/internal/store"
 	"github.com/xinnj/k8s-access/internal/transport"
@@ -41,6 +42,8 @@ type Server struct {
 
 	assistantProviderFunc func(store.LLMSettings) (assistantprovider.Provider, error)
 	assistantExecutor     assistant.Executor
+	logBackends           LogBackendProvider
+	logSourceFactory      func(ctx context.Context, cluster *store.Cluster, source store.LogSource) (logsearch.Source, error)
 	runs                  *runRegistry
 }
 
@@ -53,20 +56,22 @@ func New(db *store.DB, cfg Config) *Server {
 // NewWithDependencies constructs the portal with optional cluster services.
 func NewWithDependencies(db *store.DB, cfg Config, deps Dependencies) *Server {
 	s := &Server{
-		db:             db,
-		cfg:            cfg,
-		hasher:         auth.NewPasswordHasher(cfg.PasswordParams),
-		limiter:        auth.NewLoginLimiter(cfg.LoginRateLimit, cfg.LoginRateWindow),
-		messageLimiter: auth.NewEventLimiter(assistantMessagesPerMinute, time.Minute),
-		commandLimiter: auth.NewEventLimiter(assistantCommandsPerMinute, time.Minute),
-		mux:            http.NewServeMux(),
-		now:            time.Now,
-		cipher:         deps.Cipher,
-		endpoints:      deps.Endpoints,
-		cleaner:        deps.Cleaner,
-		bootstrap:      deps.Bootstrap,
-		logger:         slog.Default(),
-		runs:           newRunRegistry(),
+		db:               db,
+		cfg:              cfg,
+		hasher:           auth.NewPasswordHasher(cfg.PasswordParams),
+		limiter:          auth.NewLoginLimiter(cfg.LoginRateLimit, cfg.LoginRateWindow),
+		messageLimiter:   auth.NewEventLimiter(assistantMessagesPerMinute, time.Minute),
+		commandLimiter:   auth.NewEventLimiter(assistantCommandsPerMinute, time.Minute),
+		mux:              http.NewServeMux(),
+		now:              time.Now,
+		cipher:           deps.Cipher,
+		endpoints:        deps.Endpoints,
+		cleaner:          deps.Cleaner,
+		bootstrap:        deps.Bootstrap,
+		logBackends:      deps.LogBackends,
+		logSourceFactory: deps.LogSourceFactory,
+		logger:           slog.Default(),
+		runs:             newRunRegistry(),
 	}
 	if deps.AssistantProvider != nil {
 		s.assistantProviderFunc = func(store.LLMSettings) (assistantprovider.Provider, error) {
@@ -179,6 +184,10 @@ func (s *Server) routes() {
 	s.mux.Handle("POST "+base+"/api/v1/admin/clusters/{id}/bootstrap-result", s.requireAdmin(s.handleBootstrapResult))
 	s.mux.Handle("GET "+base+"/api/v1/admin/clusters/{id}/rotate-script", s.requireAdmin(s.handleRotateScript))
 	s.mux.Handle("GET "+base+"/api/v1/admin/clusters/{id}/cleanup-script", s.requireAdmin(s.handleCleanupScript))
+	s.mux.Handle("GET "+base+"/api/v1/admin/clusters/{id}/log-source", s.requireAdmin(s.handleGetLogSource))
+	s.mux.Handle("PUT "+base+"/api/v1/admin/clusters/{id}/log-source", s.requireAdmin(s.handlePutLogSource))
+	s.mux.Handle("DELETE "+base+"/api/v1/admin/clusters/{id}/log-source", s.requireAdmin(s.handleDeleteLogSource))
+	s.mux.Handle("POST "+base+"/api/v1/admin/clusters/{id}/log-source/test", s.requireAdmin(s.handleTestLogSource))
 
 	s.mux.Handle("GET "+base+"/api/v1/admin/policies", s.requireAdmin(s.handleListPolicies))
 	s.mux.Handle("POST "+base+"/api/v1/admin/policies", s.requireAdmin(s.handlePutPolicy))

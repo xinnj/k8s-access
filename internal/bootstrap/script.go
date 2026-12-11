@@ -45,10 +45,11 @@ func GenerateScript(clusterName string) (Script, error) {
 	if err := ValidateClusterName(clusterName); err != nil {
 		return Script{}, err
 	}
-	manifests, err := Manifests()
+	core, reader, err := manifestParts()
 	if err != nil {
 		return Script{}, err
 	}
+	manifests := core + "---\n" + reader
 
 	hash := scriptHash(clusterName, manifests)
 
@@ -62,6 +63,11 @@ echo "Applying k8s-access bootstrap for ${CLUSTER}..." >&2
 
 kubectl apply -f - >&2 <<'K8S_ACCESS_MANIFEST'
 %sK8S_ACCESS_MANIFEST
+
+if kubectl get namespace %s >/dev/null 2>&1; then
+kubectl apply -f - >&2 <<'K8S_ACCESS_LOG_READER'
+%sK8S_ACCESS_LOG_READER
+fi
 
 i=0
 while [ "$i" -lt 60 ]; do
@@ -91,7 +97,7 @@ RESULT_B64=$(printf '%%s' "${RESULT_TEXT}" | base64 | tr -d '\n')
 
 echo -e "\n##### Copy the entire line below and paste it into the k8s-access Bootstrap dialog:" >&2
 printf '%s%%s%s\n' "${RESULT_B64}"
-`, clusterName, hash, manifests, ProvisionerTokenSecret, ImpersonatorTokenSecret, resultPrefix, resultSuffix)
+`, clusterName, hash, core, LogReaderNamespace, reader, ProvisionerTokenSecret, ImpersonatorTokenSecret, resultPrefix, resultSuffix)
 
 	return Script{Content: content, Hash: hash}, nil
 }
@@ -102,11 +108,11 @@ func GenerateRotateScript(clusterName string) (Script, error) {
 	if err := ValidateClusterName(clusterName); err != nil {
 		return Script{}, err
 	}
-	manifests, err := Manifests()
+	core, reader, err := manifestParts()
 	if err != nil {
 		return Script{}, err
 	}
-	hash := scriptHash(clusterName, manifests)
+	hash := scriptHash(clusterName, core+"---\n"+reader)
 
 	content := fmt.Sprintf(`#!/bin/sh
 set -eu
@@ -122,6 +128,11 @@ kubectl -n kube-system delete secret %s %s --ignore-not-found >&2
 
 kubectl apply -f - >&2 <<'K8S_ACCESS_MANIFEST'
 %sK8S_ACCESS_MANIFEST
+
+if kubectl get namespace %s >/dev/null 2>&1; then
+kubectl apply -f - >&2 <<'K8S_ACCESS_LOG_READER'
+%sK8S_ACCESS_LOG_READER
+fi
 
 i=0
 while [ "$i" -lt 60 ]; do
@@ -154,7 +165,7 @@ printf '%s%%s%s\n' "${RESULT_B64}"
 `, clusterName, hash,
 		ProvisionerServiceAccount, ImpersonatorServiceAccount,
 		ProvisionerTokenSecret, ImpersonatorTokenSecret,
-		manifests,
+		core, LogReaderNamespace, reader,
 		ProvisionerTokenSecret, ImpersonatorTokenSecret,
 		resultPrefix, resultSuffix)
 
@@ -176,9 +187,10 @@ set -eu
 CLUSTER='%s'
 
 echo "Removing k8s-access from ${CLUSTER}..." >&2
-echo "This deletes the platform ServiceAccounts, tokens, profile ClusterRoles and managed bindings." >&2
+echo "This deletes the platform ServiceAccounts, tokens, profile ClusterRoles, the log-reader Role and managed bindings." >&2
 
 kubectl delete rolebinding --all-namespaces -l app.kubernetes.io/managed-by=k8s-access --ignore-not-found
+kubectl delete role --all-namespaces -l app.kubernetes.io/managed-by=k8s-access --ignore-not-found
 kubectl delete clusterrolebinding -l app.kubernetes.io/managed-by=k8s-access --ignore-not-found
 kubectl delete clusterrolebinding %s %s --ignore-not-found
 kubectl -n kube-system delete secret %s %s --ignore-not-found

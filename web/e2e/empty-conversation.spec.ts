@@ -188,7 +188,11 @@ test('the first question starts a conversation and sends into it', async ({ page
 
   const request = await sent;
   expect(created.createBody).toEqual({ cluster_id: 'c1', title: '' });
-  expect(JSON.parse(request.postData() || '{}')).toEqual({ content: 'why is it crashing?' });
+  const body = JSON.parse(request.postData() || '{}');
+  expect(body.content).toBe('why is it crashing?');
+  // The browser also sends its IANA zone so log times can be phrased in the user's clock.
+  expect(typeof body.timezone).toBe('string');
+  expect(body.timezone.length).toBeGreaterThan(0);
 
   // The page opened the new conversation before the stream began: the empty state is
   // gone and the question is already in the transcript.

@@ -11,6 +11,8 @@ export default defineConfig({
     baseURL: 'http://127.0.0.1:4173',
     channel: process.env.CI ? undefined : 'chrome',
     headless: true,
+    locale: 'en-US',
+    timezoneId: 'UTC',
     acceptDownloads: true,
   },
   webServer: {

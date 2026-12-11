@@ -18,10 +18,42 @@ const (
 
 	ProvisionerRole  = "k8s-access:provisioner"
 	ImpersonatorRole = "k8s-access:impersonator"
+
+	// LogReaderRole is the namespaced Role that lets the provisioner reach the
+	// conventional Elasticsearch service through the API server proxy.
+	LogReaderRole      = "k8s-access:log-reader"
+	LogReaderNamespace = "logging"
+	// LogReaderServiceProxy is the RBAC resource name of a service-proxy
+	// request. The API server names it "service:port", not the bare Service.
+	LogReaderServiceProxy = "elasticsearch:9200"
 )
 
-// Manifests returns the complete, deterministic bootstrap YAML.
+// Manifests returns the complete, deterministic bootstrap YAML. The last two
+// documents are the log-reader Role and RoleBinding; the generated script
+// applies those only when the logging namespace exists.
 func Manifests() (string, error) {
+	core, reader, err := manifestParts()
+	if err != nil {
+		return "", err
+	}
+	return core + "---\n" + reader, nil
+}
+
+// manifestParts returns the unconditional bootstrap YAML and the log-reader
+// YAML as separate documents so the script can guard the latter.
+func manifestParts() (string, string, error) {
+	core, err := coreManifests()
+	if err != nil {
+		return "", "", err
+	}
+	reader, err := logReaderManifests()
+	if err != nil {
+		return "", "", err
+	}
+	return core, reader, nil
+}
+
+func coreManifests() (string, error) {
 	var documents []string
 	add := func(object any) error {
 		encoded, err := yaml.Marshal(object)
@@ -109,6 +141,60 @@ func Manifests() (string, error) {
 		}); err != nil {
 			return "", err
 		}
+	}
+
+	return strings.Join(documents, "\n---\n") + "\n", nil
+}
+
+// logReaderManifests returns the Role and RoleBinding for the conventional
+// Elasticsearch location. Clusters that keep Elasticsearch elsewhere get the
+// generated manifest from the admin UI instead.
+func logReaderManifests() (string, error) {
+	var documents []string
+	add := func(object any) error {
+		encoded, err := yaml.Marshal(object)
+		if err != nil {
+			return err
+		}
+		documents = append(documents, strings.TrimRight(string(encoded), "\n"))
+		return nil
+	}
+
+	labels := map[string]string{"app.kubernetes.io/managed-by": "k8s-access"}
+	metadata := map[string]any{
+		"name":      LogReaderRole,
+		"namespace": LogReaderNamespace,
+		"labels":    labels,
+	}
+	if err := add(map[string]any{
+		"apiVersion": "rbac.authorization.k8s.io/v1",
+		"kind":       "Role",
+		"metadata":   metadata,
+		"rules": []PolicyRule{{
+			APIGroups:     []string{""},
+			Resources:     []string{"services/proxy"},
+			ResourceNames: []string{LogReaderServiceProxy},
+			Verbs:         []string{"get", "create"},
+		}},
+	}); err != nil {
+		return "", err
+	}
+	if err := add(map[string]any{
+		"apiVersion": "rbac.authorization.k8s.io/v1",
+		"kind":       "RoleBinding",
+		"metadata":   metadata,
+		"roleRef": map[string]any{
+			"apiGroup": "rbac.authorization.k8s.io",
+			"kind":     "Role",
+			"name":     LogReaderRole,
+		},
+		"subjects": []map[string]any{{
+			"kind":      "ServiceAccount",
+			"name":      ProvisionerServiceAccount,
+			"namespace": Namespace,
+		}},
+	}); err != nil {
+		return "", err
 	}
 
 	return strings.Join(documents, "\n---\n") + "\n", nil

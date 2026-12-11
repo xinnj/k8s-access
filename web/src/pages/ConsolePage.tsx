@@ -14,6 +14,7 @@ import {
   type ConsoleConversation,
   type ConsoleMessage,
   type ConsoleStatus,
+  type LogSearchDTO,
   type ToolRunDTO,
 } from '../api';
 import Composer from '../console/Composer';
@@ -21,6 +22,11 @@ import ConfirmationCard from '../console/ConfirmationCard';
 import ConversationList from '../console/ConversationList';
 import { isAtBottom } from '../console/followScroll';
 import { applyLiveEvent, liveRunDTO, mergeLiveRun, type LiveRun } from '../console/liveRun';
+import {
+  applyLogSearchEvent,
+  mergeLiveLogSearch,
+  type LiveLogSearch,
+} from '../console/liveLogSearch';
 import InlineSearch from '../console/InlineSearch';
 import Transcript from '../console/Transcript';
 import { messageText, transcriptSearchItems, visibleRuns } from '../console/transcriptModel';
@@ -96,6 +102,8 @@ export default function ConsolePage({
   }, []);
   const [messages, setMessages] = useState<ConsoleMessage[]>([]);
   const [toolRuns, setToolRuns] = useState<ToolRunDTO[]>([]);
+  // The conversation's stored log searches, reloaded with the transcript.
+  const [logSearches, setLogSearches] = useState<LogSearchDTO[]>([]);
   const [streamNotice, setStreamNotice] = useState('');
   const [listVisible, setListVisible] = useState(() => !readListCollapsed());
   const [loading, setLoading] = useState(true);
@@ -129,6 +137,10 @@ export default function ConsolePage({
   // trailing timer keeps a lone chunk (a quiet watch) from being swallowed by the gate.
   const [liveRun, setLiveRun] = useState<LiveRun | null>(null);
   const liveRunRef = useRef<LiveRun | null>(null);
+  // The log searches the stream is currently running, drawn as live cards until their
+  // stored rows replace them. A turn can make up to six searches; each card stays after
+  // it finishes, and the reducer interrupts any still running when the turn ends.
+  const [liveLogSearches, setLiveLogSearches] = useState<LiveLogSearch[]>([]);
   // True from the assistant's first command until run_finished. The last turn's trace
   // stays open while it is true and folds when the turn ends.
   const [turnActive, setTurnActive] = useState(false);
@@ -318,6 +330,7 @@ export default function ConsolePage({
   const dropMissingConversation = useCallback(async () => {
     setMessages([]);
     setToolRuns([]);
+    setLogSearches([]);
     if (!activeId) return;
     try {
       const list = await fetchConversations(activeId);
@@ -334,6 +347,7 @@ export default function ConsolePage({
     if (!activeConversation) {
       setMessages([]);
       setToolRuns([]);
+      setLogSearches([]);
       return;
     }
     if (freshConversation.current === activeConversation) {
@@ -349,6 +363,7 @@ export default function ConsolePage({
         if (cancelled) return;
         setMessages(response.messages ?? []);
         setToolRuns(response.tool_runs ?? []);
+        setLogSearches(response.log_searches ?? []);
         // The list may predate this conversation (a fresh one opened from the URL), so
         // the title bar and search would see no open conversation. Merge it in.
         const opened = response.conversation;
@@ -383,6 +398,7 @@ export default function ConsolePage({
   useEffect(() => {
     liveRunRef.current = null;
     setLiveRun(null);
+    setLiveLogSearches([]);
     setTurnActive(false);
     if (liveFlushTimer.current !== null) {
       window.clearTimeout(liveFlushTimer.current);
@@ -408,6 +424,7 @@ export default function ConsolePage({
         const response = await fetchConversation(conversationId);
         setMessages(response.messages ?? []);
         setToolRuns(response.tool_runs ?? []);
+        setLogSearches(response.log_searches ?? []);
         // The server may have named an untitled conversation from this turn. The list
         // row and the title bar read this state, so both update without a reload.
         if (response.conversation?.id) {
@@ -428,6 +445,7 @@ export default function ConsolePage({
       const response = await fetchConversation(newest.id);
       setMessages(response.messages ?? []);
       setToolRuns(response.tool_runs ?? []);
+      setLogSearches(response.log_searches ?? []);
       // The run auto-created a conversation (D32), so the sidebar count moved.
       onConversationsChanged?.();
     } catch (err) {
@@ -439,16 +457,31 @@ export default function ConsolePage({
     }
   }, [activeId, dropMissingConversation, handleError, onConversationsChanged, activateConversation]);
 
+  // The stream has closed and the server has stored the turn: reload the transcript, then
+  // drop the live log cards. The reload's stored rows replace them where they sit, so
+  // clearing first would make the cards blink out while the request is in flight.
+  const finishRun = useCallback(async () => {
+    await refreshAfterRun();
+    setLiveLogSearches([]);
+  }, [refreshAfterRun]);
+
   const onStreamEvent = useCallback(
     (event: ConsoleEvent) => {
-      // The assistant turn starts at its first command and ends with run_finished. The
-      // trace stays open across command_finished and a denial; only the turn's end folds it.
-      if (event.type === 'command_started' && event.initiator === 'assistant') {
+      // The assistant turn starts at its first command or log search and ends with
+      // run_finished (or an error). A finished log search is evidence the turn keeps:
+      // it must not fold the trace while later steps still run.
+      if (
+        event.type === 'log_search_started' ||
+        (event.type === 'command_started' && event.initiator === 'assistant')
+      ) {
         setTurnActive(true);
       }
       if (event.type === 'run_finished' || event.type === 'error') {
         setTurnActive(false);
       }
+      // The reducer ignores unrelated events and marks every still-running search
+      // interrupted when the turn ends without a finished event (a Stop, a disconnect).
+      setLiveLogSearches((current) => applyLogSearchEvent(current, event));
       const nextLive = applyLiveEvent(liveRunRef.current, event);
       if (nextLive !== liveRunRef.current) {
         liveRunRef.current = nextLive;
@@ -545,7 +578,9 @@ export default function ConsolePage({
     freshConversation.current = conversation.id;
     setMessages([]);
     setToolRuns([]);
+    setLogSearches([]);
     setLiveRun(null);
+    setLiveLogSearches([]);
     setConfirmation(null);
     setQuotedRun(null);
     setConversations((current) => {
@@ -623,9 +658,17 @@ export default function ConsolePage({
     return visibleRuns(messages, runs);
   }, [toolRuns, liveDTO, liveFinished, messages]);
 
+  // Live log searches join the stored rows until the reload replaces them. The memo keeps
+  // the live DTOs' conversion-time created_at from re-sorting the transcript on renders
+  // that did not change either input.
+  const displayLogSearches = useMemo(
+    () => mergeLiveLogSearch(logSearches, liveLogSearches),
+    [logSearches, liveLogSearches],
+  );
+
   const searchItems = useMemo(
-    () => transcriptSearchItems(messages, displayRuns),
-    [messages, displayRuns],
+    () => transcriptSearchItems(messages, displayRuns, displayLogSearches),
+    [messages, displayRuns, displayLogSearches],
   );
   const search = useTranscriptSearch(searchItems);
 
@@ -664,6 +707,7 @@ export default function ConsolePage({
         cluster={activeCluster ?? null}
         status={status}
         conversation={activeConversationMeta}
+        logsAvailable={Boolean(activeCluster?.logs_available)}
         listVisible={listVisible}
         onToggleList={toggleList}
         search={<InlineSearch search={search} />}
@@ -703,6 +747,7 @@ export default function ConsolePage({
                   <Transcript
                     messages={messages}
                     toolRuns={displayRuns}
+                    logSearches={displayLogSearches}
                     query={search.query}
                     activeMatch={search.currentMatch}
                     aiEnabled={Boolean(status?.ai_enabled)}
@@ -777,7 +822,7 @@ export default function ConsolePage({
                   setQuotedRun((current) => (current?.ID === runId ? null : current))
                 }
                 onEvent={onStreamEvent}
-                onFinished={() => void refreshAfterRun()}
+                onFinished={() => void finishRun()}
               />
             </div>
           </main>

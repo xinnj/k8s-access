@@ -36,6 +36,24 @@ func NewBackendFactory(db *store.DB, cipher *secret.Cipher, endpoints transport.
 
 // ForCluster implements BackendFactory.
 func (f *Factory) ForCluster(ctx context.Context, cluster *store.Cluster) (Backend, error) {
+	return f.newClient(ctx, cluster)
+}
+
+// APIClientForCluster returns a provisioner-authenticated HTTP client and the
+// kube-api base URL for a cluster. The client is for platform-internal calls only,
+// such as the kube-apiserver service proxy; it must never be handed to a user or
+// the executor.
+func (f *Factory) APIClientForCluster(ctx context.Context, cluster *store.Cluster) (*http.Client, string, error) {
+	client, err := f.newClient(ctx, cluster)
+	if err != nil {
+		return nil, "", err
+	}
+	return client.APIClient(), client.BaseURL(), nil
+}
+
+// newClient builds the shared provisioner client for both the reconciler and the
+// platform's internal API calls.
+func (f *Factory) newClient(ctx context.Context, cluster *store.Cluster) (*Client, error) {
 	if f.cipher == nil {
 		return nil, errors.New("encryption key is not configured")
 	}
@@ -106,6 +124,30 @@ type Client struct {
 	baseURL string
 	token   string
 	http    *http.Client
+}
+
+// BaseURL returns the kube-api base URL.
+func (c *Client) BaseURL() string { return c.baseURL }
+
+// APIClient returns a copy of the client's HTTP client that adds the provisioner
+// token to every request. It is for platform-internal calls only; never give it to
+// a user or the executor.
+func (c *Client) APIClient() *http.Client {
+	clone := *c.http
+	clone.Transport = &bearerTransport{base: c.http.Transport, token: c.token}
+	return &clone
+}
+
+// bearerTransport authenticates each request with the provisioner token.
+type bearerTransport struct {
+	base  http.RoundTripper
+	token string
+}
+
+func (t *bearerTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	clone := req.Clone(req.Context())
+	clone.Header.Set("Authorization", "Bearer "+t.token)
+	return t.base.RoundTrip(clone)
 }
 
 type rbacMetadata struct {

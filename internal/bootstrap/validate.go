@@ -100,6 +100,8 @@ func (v *Validator) Validate(ctx context.Context, clusterName, expectedScriptHas
 		{verb: "delete", group: "rbac.authorization.k8s.io", resource: "clusterrolebindings"},
 		{verb: "get", group: "rbac.authorization.k8s.io", resource: "clusterroles", name: "k8s-access:read"},
 		{verb: "bind", group: "rbac.authorization.k8s.io", resource: "clusterroles", name: "k8s-access:read"},
+		{verb: "get", group: "rbac.authorization.k8s.io", resource: "clusterroles", name: "k8s-access:log-search"},
+		{verb: "bind", group: "rbac.authorization.k8s.io", resource: "clusterroles", name: "k8s-access:log-search"},
 	}
 	for _, check := range provisionerChecks {
 		if err := v.checkAccess(ctx, result.ProvisionerToken, check); err != nil {

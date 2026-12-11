@@ -8,6 +8,7 @@ import {
   fetchPrediction,
   isTypedCommand,
   stopConversation,
+  type ChatMessageBody,
   type ToolRunDTO,
 } from '../api';
 import { commandPhase } from './composerPhase';
@@ -226,9 +227,13 @@ export default function Composer({
     }
     // The Send button is disabled and the mode chip names the state; no extra hint.
     if (!aiEnabled) return;
-    await post(`/api/v1/me/assistant/conversations/${target}/messages`, {
+    // The browser's IANA zone lets the assistant phrase log times in the user's clock.
+    // Older servers ignore the field.
+    const body: ChatMessageBody = {
       content: trimmed,
-    }, trimmed, 'chat');
+      timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
+    };
+    await post(`/api/v1/me/assistant/conversations/${target}/messages`, body, trimmed, 'chat');
   };
 
   // Stops the conversation's active run: a follow stream (logs -f, get -w) or a long

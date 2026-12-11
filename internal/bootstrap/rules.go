@@ -117,6 +117,19 @@ var secretsListRule = PolicyRule{
 
 var executeRules = append(append([]PolicyRule{}, readRules...), secretsListRule, execRule)
 
+var logSearchRules = []PolicyRule{
+	{
+		APIGroups: []string{""},
+		Resources: []string{"pods"},
+		Verbs:     []string{"get", "list"},
+	},
+	{
+		APIGroups: []string{""},
+		Resources: []string{"pods/log"},
+		Verbs:     []string{"get"},
+	},
+}
+
 var baselineRules = []PolicyRule{
 	{
 		APIGroups: []string{""},
@@ -175,12 +188,13 @@ var impersonatorRules = []PolicyRule{
 	},
 }
 
-// ProfileRules are the five roles created by the bootstrap. The map keys are the
+// ProfileRules are the six roles created by the bootstrap. The map keys are the
 // actual ClusterRole names.
 var ProfileRules = map[string][]PolicyRule{
 	"k8s-access:read":          readRules,
 	"k8s-access:write":         writeRules,
 	"k8s-access:execute":       executeRules,
+	"k8s-access:log-search":    logSearchRules,
 	"k8s-access:baseline":      baselineRules,
 	"k8s-access:cluster-admin": clusterAdminRules,
 }
@@ -206,6 +220,7 @@ func profileRoleNames() []string {
 		"k8s-access:read",
 		"k8s-access:write",
 		"k8s-access:execute",
+		"k8s-access:log-search",
 		"k8s-access:baseline",
 		"k8s-access:cluster-admin",
 	}

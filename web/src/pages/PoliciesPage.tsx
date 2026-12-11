@@ -185,7 +185,8 @@ export default function PoliciesPage({ onSessionExpired }: PoliciesPageProps) {
     read: 0,
     write: 1,
     execute: 2,
-    'cluster-admin': 3,
+    'log-search': 3,
+    'cluster-admin': 4,
   };
   const clusterGroups = [...clusters]
     .sort((left, right) => left.name.localeCompare(right.name))
@@ -329,10 +330,13 @@ export default function PoliciesPage({ onSessionExpired }: PoliciesPageProps) {
           >
             <Select
               disabled={Boolean(editing)}
-              options={['read', 'write', 'execute', 'cluster-admin'].map((value) => ({
-                value,
-                label: value,
-              }))}
+              options={[
+                { value: 'read', label: 'read' },
+                { value: 'write', label: 'write' },
+                { value: 'execute', label: 'execute' },
+                { value: 'log-search', label: 'Log search' },
+                { value: 'cluster-admin', label: 'cluster-admin' },
+              ]}
             />
           </Form.Item>
           {profile !== 'cluster-admin' ? (

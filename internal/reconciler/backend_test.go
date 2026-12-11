@@ -3,10 +3,18 @@ package reconciler
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
+
+	"github.com/google/uuid"
+	"github.com/xinnj/k8s-access/internal/secret"
+	"github.com/xinnj/k8s-access/internal/store"
+	"github.com/xinnj/k8s-access/internal/testdb"
+	"github.com/xinnj/k8s-access/internal/transport"
 )
 
 func TestClientCreateUsesRBACJSONAndMapsConflict(t *testing.T) {
@@ -131,6 +139,122 @@ func TestClientGetNotFoundAndDeleteNotFound(t *testing.T) {
 	}
 	if err := client.Delete(context.Background(), Object{Kind: "RoleBinding", Namespace: "payment", Name: "missing"}); err != nil {
 		t.Fatalf("Delete missing error = %v, want nil", err)
+	}
+}
+
+// fakeEndpointProvider supplies transport endpoints without a tunnel manager.
+type fakeEndpointProvider struct {
+	values map[uuid.UUID]transport.Endpoint
+}
+
+func (f *fakeEndpointProvider) Endpoint(id uuid.UUID) (transport.Endpoint, bool) {
+	endpoint, ok := f.values[id]
+	return endpoint, ok
+}
+
+func TestAPIClientForCluster(t *testing.T) {
+	db := testdb.New(t)
+	ctx := context.Background()
+	cipher, err := secret.NewCipher([]byte("0123456789abcdef0123456789abcdef"))
+	if err != nil {
+		t.Fatalf("NewCipher: %v", err)
+	}
+	cluster, err := db.CreateCluster(ctx, store.CreateClusterParams{
+		Name: "api-client", AccessMode: store.AccessModeTunnel,
+	})
+	if err != nil {
+		t.Fatalf("CreateCluster: %v", err)
+	}
+	tokenEnc, err := cipher.Encrypt([]byte("provisioner-token"))
+	if err != nil {
+		t.Fatalf("encrypt token: %v", err)
+	}
+	caEnc, err := cipher.Encrypt([]byte("unused"))
+	if err != nil {
+		t.Fatalf("encrypt CA: %v", err)
+	}
+	if err := db.PutProvisionerCreds(ctx, cluster.ID, tokenEnc, caEnc); err != nil {
+		t.Fatalf("PutProvisionerCreds: %v", err)
+	}
+
+	var mu sync.Mutex
+	var authorization string
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		authorization = r.Header.Get("Authorization")
+		mu.Unlock()
+		writeTestJSON(w, map[string]any{"status": "ok"})
+	}))
+	defer server.Close()
+	clientTransport, ok := server.Client().Transport.(*http.Transport)
+	if !ok {
+		t.Fatal("httptest client transport is not *http.Transport")
+	}
+	endpoints := &fakeEndpointProvider{values: map[uuid.UUID]transport.Endpoint{
+		cluster.ID: {URL: server.URL + "/", TLSConfig: clientTransport.TLSClientConfig},
+	}}
+	factory := NewBackendFactory(db, cipher, endpoints)
+
+	client, baseURL, err := factory.APIClientForCluster(ctx, cluster)
+	if err != nil {
+		t.Fatalf("APIClientForCluster: %v", err)
+	}
+	if baseURL != server.URL {
+		t.Fatalf("base URL = %q, want %q", baseURL, server.URL)
+	}
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, baseURL+"/version", nil)
+	if err != nil {
+		t.Fatalf("NewRequest: %v", err)
+	}
+	response, err := client.Do(request)
+	if err != nil {
+		t.Fatalf("request through the provisioner client: %v", err)
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d, want 200", response.StatusCode)
+	}
+	mu.Lock()
+	got := authorization
+	mu.Unlock()
+	if got != "Bearer provisioner-token" {
+		t.Fatalf("Authorization = %q, want the provisioner token", got)
+	}
+}
+
+func TestAPIClientForClusterRequiresTransport(t *testing.T) {
+	db := testdb.New(t)
+	ctx := context.Background()
+	cipher, err := secret.NewCipher([]byte("0123456789abcdef0123456789abcdef"))
+	if err != nil {
+		t.Fatalf("NewCipher: %v", err)
+	}
+	cluster, err := db.CreateCluster(ctx, store.CreateClusterParams{
+		Name: "api-client-missing", AccessMode: store.AccessModeTunnel,
+	})
+	if err != nil {
+		t.Fatalf("CreateCluster: %v", err)
+	}
+	tokenEnc, err := cipher.Encrypt([]byte("provisioner-token"))
+	if err != nil {
+		t.Fatalf("encrypt token: %v", err)
+	}
+	caEnc, err := cipher.Encrypt([]byte("unused"))
+	if err != nil {
+		t.Fatalf("encrypt CA: %v", err)
+	}
+	if err := db.PutProvisionerCreds(ctx, cluster.ID, tokenEnc, caEnc); err != nil {
+		t.Fatalf("PutProvisionerCreds: %v", err)
+	}
+
+	factory := NewBackendFactory(db, cipher, nil)
+	if _, _, err := factory.APIClientForCluster(ctx, cluster); err == nil {
+		t.Fatal("APIClientForCluster succeeded without a transport manager")
+	}
+
+	factory = NewBackendFactory(db, cipher, &fakeEndpointProvider{values: map[uuid.UUID]transport.Endpoint{}})
+	if _, _, err := factory.APIClientForCluster(ctx, cluster); !errors.Is(err, ErrClusterTransportUnavailable) {
+		t.Fatalf("APIClientForCluster error = %v, want ErrClusterTransportUnavailable", err)
 	}
 }
 

@@ -489,6 +489,31 @@ body {
   margin-bottom: 16px;
 }
 
+.log-source-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.log-source-footer-left {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+/* The log-source form is long; tighter item spacing keeps the default modal inside
+   the viewport without a body scrollbar. */
+.log-source-modal .ant-form-item {
+  margin-bottom: 12px;
+}
+
+.log-source-modal .ant-collapse {
+  margin-top: 4px;
+}
+
 .kubeconfig-preview {
   max-height: 440px;
   margin: 0;
@@ -501,6 +526,12 @@ body {
   font-size: 11.5px;
   line-height: 1.6;
   white-space: pre;
+}
+
+/* The log-reader manifest is informational; a short box keeps the default modal
+   inside the viewport while the manifest still scrolls inside the box. */
+.kubeconfig-preview.log-manifest-preview {
+  max-height: 90px;
 }
 
 .form-grid {
@@ -930,6 +961,34 @@ body {
   display: block;
 }
 
+/* A hover card for the full conversation name and its creation time. Ant Design portals
+   it outside the scrolling list, so a long list never clips it. */
+.convo-hover-pop .ant-popover-inner {
+  border: 1px solid #d5dee8;
+  border-radius: 9px;
+  box-shadow: 0 12px 30px rgba(15, 23, 42, 0.14);
+}
+
+.convo-hover {
+  display: flex;
+  flex-direction: column;
+  max-width: 252px;
+}
+
+.convo-hover-title {
+  color: #0f172a;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.convo-hover-time {
+  margin-top: 5px;
+  color: #64748b;
+  font-size: 10.5px;
+}
+
 .console-main {
   flex: 1 1 auto;
   display: flex;
@@ -1172,6 +1231,21 @@ body {
   background: #94a3b8;
 }
 
+/* The Logs chip: an availability hint beside the AI flag, in the log card's teal. */
+.console-logs-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 10px;
+  border: 1px solid #bae6fd;
+  border-radius: 999px;
+  background: #e0f5f8;
+  color: #0e7490;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+
 .console-main {
   justify-content: flex-start;
 }
@@ -1225,7 +1299,8 @@ body {
 }
 
 .console-msg.user {
-  justify-content: flex-end;
+  flex-direction: column;
+  align-items: flex-end;
 }
 
 .console-bubble {
@@ -1248,6 +1323,54 @@ body {
 .console-bubble p {
   margin: 0;
   white-space: pre-wrap;
+}
+
+/* The bubble's time and copy action stay hidden until the message is hovered or one of
+   its controls has keyboard focus. */
+.console-bubble-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 22px;
+  margin-top: 3px;
+  color: #64748b;
+  font-size: 11px;
+  opacity: 0;
+  transition: opacity 0.14s ease;
+}
+
+.console-msg.user:hover .console-bubble-meta,
+.console-msg.user:focus-within .console-bubble-meta {
+  opacity: 1;
+}
+
+.console-bubble-time {
+  white-space: nowrap;
+}
+
+.console-copy {
+  display: inline-grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: #64748b;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.console-copy:hover {
+  background: #eef2f7;
+  color: #0f172a;
+}
+
+@media (hover: none) {
+  .console-bubble-meta {
+    opacity: 1;
+  }
 }
 
 /* One folded line for the turn's step sentences (B1). Open while the turn runs; folded
@@ -1395,6 +1518,18 @@ body {
 }
 
 .cmd-line .prompt { color: #94a3b8; }
+
+/* A log-search summary is prose, not a shell command: it wraps instead of scrolling,
+   and its read-only badge takes the card's teal accent so it reads as a search. */
+.log-search .cmd-line {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.log-search .badge.ro {
+  background: #e0f5f8;
+  color: #0e7490;
+}
 
 /* The box grows with its output and only clamps when the output is very long — about
    20 lines on a 720px window, half a tall screen. The shell around it is fixed, so a

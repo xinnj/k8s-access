@@ -1,9 +1,9 @@
-import { useEffect, useRef, useState } from 'react';
-import { Button, message } from 'antd';
-import { copyText, type ToolRunDTO } from '../api';
-import { isAtBottom } from './followScroll';
+import { useState } from 'react';
+import { Button } from 'antd';
+import type { ToolRunDTO } from '../api';
 import { countOccurrences } from './highlight';
 import MarkedText from './MarkedText';
+import OutputBody from './OutputBody';
 
 interface CommandCardProps {
   run: ToolRunDTO;
@@ -35,36 +35,10 @@ export default function CommandCard({
   aiEnabled = false,
   onQuote,
 }: CommandCardProps) {
-  const [open, setOpen] = useState(false);
-  // Search forces a matching card open in the same render, so its mark is in the DOM
-  // before the transcript tries to scroll to it.
-  const expanded = open || forceOpen;
   const output = liveOutput ?? run.Output;
-  const outRef = useRef<HTMLDivElement | null>(null);
-  const [clipped, setClipped] = useState({ vertical: false, horizontal: false });
-
-  // Expand is only useful when the collapsed box actually hides part of the output.
-  // Measure both axes while collapsed and keep the last result while open, so the link
-  // stays available as Collapse. A reader who expands a sideways-cut card gets a wider
-  // card, not wrapped lines: the pre formatting is the point of command output.
-  useEffect(() => {
-    if (expanded || run.Sensitive) return;
-    const box = outRef.current;
-    if (!box) return;
-    const measure = () =>
-      setClipped({
-        vertical: box.scrollHeight > box.clientHeight + 1,
-        horizontal: box.scrollWidth > box.clientWidth + 1,
-      });
-    measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(box);
-    return () => observer.disconnect();
-  }, [expanded, output, run.Sensitive]);
-  const hidden = clipped.vertical || clipped.horizontal;
-  // Only the reader's own expand widens the card out of the 960 column; a search-forced
-  // open still keeps the conversation's edges.
-  const wide = open && clipped.horizontal;
+  // The shared output body reports when the reader's own Expand needs the card's full
+  // width; the card owns the class so its border and header widen with the box.
+  const [wide, setWide] = useState(false);
   // Hits are numbered command first, then output, matching the search item's text.
   const term = highlight.trim();
   const commandHits = countOccurrences(run.Command, term);
@@ -101,16 +75,13 @@ export default function CommandCard({
           ? 'done'
           : 'live';
   const initiatedBy = run.Initiator === 'user' ? 'you' : 'assistant';
-
-  // The output box follows its own bottom while the reader stays at the bottom. A live
-  // follow starts following, and a stopped follow reopens at the lines that were being
-  // watched; every other stored card opens at its top.
-  const followBottom = useRef(isRunning || stopped);
-  useEffect(() => {
-    const box = outRef.current;
-    if (!box || !followBottom.current) return;
-    box.scrollTop = box.scrollHeight;
-  }, [output, expanded]);
+  const footNote = (
+    <>
+      {run.OutputBytes} bytes
+      {idle ? ' · stopped after 5 minutes without output' : ''}
+      {run.Sensitive ? ' · not sent to AI' : ''}
+    </>
+  );
 
   return (
     <div className={`cmd cmd-${badgeClass}${wide ? ' cmd-wide' : ''}`}>
@@ -140,67 +111,35 @@ export default function CommandCard({
         />
       </div>
       {run.Sensitive ? (
-        <div className="cmd-out withheld">Output is not sent to AI because it may contain Secrets.</div>
+        <>
+          <div className="cmd-out withheld">Output is not sent to AI because it may contain Secrets.</div>
+          <div className="cmd-foot">
+            <span>{footNote}</span>
+            <span className="cmd-acts" />
+          </div>
+        </>
       ) : (
-        <div
-          className={`cmd-out${expanded ? ' open' : ''}`}
-          ref={outRef}
-          // Scrolling up detaches from the end; returning to the bottom re-attaches.
-          onScroll={(event) => {
-            const box = event.currentTarget;
-            followBottom.current = isAtBottom(box.scrollTop, box.scrollHeight, box.clientHeight);
-          }}
-        >
-          <pre>
-            {output ? (
-              <MarkedText
-                text={output}
-                term={term}
-                firstOccurrence={commandHits}
-                active={activeInOutput}
-              />
-            ) : stopped ? (
-              'Stopped before it produced output.'
-            ) : (
-              'No output yet.'
-            )}
-          </pre>
-        </div>
+        <OutputBody
+          text={output}
+          forceOpen={forceOpen}
+          highlight={term}
+          firstOccurrence={commandHits}
+          activeOccurrence={activeInOutput}
+          emptyLabel={stopped ? 'Stopped before it produced output.' : 'No output yet.'}
+          follow={isRunning || stopped}
+          copyable={run.Output !== ''}
+          copyValue={run.Output}
+          leading={<span>{footNote}</span>}
+          actions={
+            canAnalyze ? (
+              <Button size="small" type="link" onClick={() => onQuote?.(run)}>
+                Ask the AI about this
+              </Button>
+            ) : null
+          }
+          onWideChange={setWide}
+        />
       )}
-      <div className="cmd-foot">
-        <span>
-          {run.OutputBytes} bytes
-          {idle ? ' · stopped after 5 minutes without output' : ''}
-          {run.Sensitive ? ' · not sent to AI' : ''}
-        </span>
-        <span className="cmd-acts">
-          {canAnalyze ? (
-            <Button size="small" type="link" onClick={() => onQuote?.(run)}>
-              Ask the AI about this
-            </Button>
-          ) : null}
-          {run.Sensitive || run.Output === '' ? null : (
-            <Button
-              size="small"
-              type="link"
-              onClick={() => {
-                // The output is the artifact people take out of a card; the command
-                // stays selectable in the card for anyone who wants to rerun it.
-                void copyText(run.Output)
-                  .then(() => message.success('Copied.'))
-                  .catch(() => message.error('Copy failed.'));
-              }}
-            >
-              Copy output
-            </Button>
-          )}
-          {run.Sensitive || !hidden ? null : (
-            <Button size="small" type="link" onClick={() => setOpen((value) => !value)}>
-              {expanded ? 'Collapse' : 'Expand'}
-            </Button>
-          )}
-        </span>
-      </div>
     </div>
   );
 }

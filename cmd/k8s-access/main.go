@@ -118,15 +118,19 @@ func runServe(ctx context.Context, getenv func(string) string) error {
 	}()
 
 	server := portal.NewWithDependencies(db, cfg, portal.Dependencies{
-		Cipher:    cipher,
-		Endpoints: manager,
-		Cleaner:   reconcilerWorker,
+		Cipher:      cipher,
+		Endpoints:   manager,
+		Cleaner:     reconcilerWorker,
+		LogBackends: factory,
 	})
 	if err := server.BootstrapDefaultAdmin(ctx); err != nil {
 		return fmt.Errorf("bootstrap default admin: %w", err)
 	}
 	if _, err := db.MarkRunningToolRunsInterrupted(ctx); err != nil {
 		logger.Warn("mark interrupted assistant runs failed", "error", err)
+	}
+	if _, err := db.MarkRunningLogSearchesInterrupted(ctx); err != nil {
+		logger.Warn("mark interrupted log searches failed", "error", err)
 	}
 
 	addr := getenv("ADDR")

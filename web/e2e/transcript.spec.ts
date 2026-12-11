@@ -21,6 +21,7 @@ const conversation = {
   cluster_name: 'prod',
   title: 'existing chat',
   status: 'active',
+  created_at: '2026-12-04T10:00:00Z',
   last_activity_at: '2026-12-04T10:00:00Z',
 };
 
@@ -1153,4 +1154,59 @@ test('survives a truncated stream without hanging on working', async ({ page }) 
   // The box emptied on send; a connection that died mid-run gives the text back.
   await expect(page.getByRole('textbox', { name: /command or question/i }))
     .toHaveValue('kubectl get pods');
+});
+
+test('the conversation list hover shows the full name and creation time', async ({ page }) => {
+  const longTitle = 'Investigate checkout timeouts during the Black Friday peak';
+  const longConversation = {
+    ...conversation,
+    id: 'conv-long',
+    title: longTitle,
+  };
+  const listRequest = page.waitForRequest(
+    (request) =>
+      request.method() === 'GET' &&
+      request.url().includes('/api/v1/me/assistant/conversations'),
+  );
+  await signedIn(page, {
+    '/api/v1/me/assistant/conversations': {
+      conversations: [conversation, longConversation],
+    },
+  });
+  await page.goto('/#/console?cluster=c1&conversation=conv1');
+  await listRequest;
+
+  const row = page.locator('.console-convo-row[data-conversation-id="conv-long"]');
+  await expect(row.locator('.console-convo-title')).toHaveText(longTitle);
+  await row.hover();
+
+  const hover = page.locator('.convo-hover-pop');
+  await expect(hover).toBeVisible();
+  await expect(hover.locator('.convo-hover-title')).toHaveText(longTitle);
+  await expect(hover.locator('.convo-hover-time')).toHaveText('Dec 4, 2026, 10:00 AM');
+  await expect(hover).not.toContainText('Created');
+});
+
+test('a user bubble shows its time and copy action on hover', async ({ page }) => {
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+  await signedIn(page);
+  await page.goto('/#/console?cluster=c1&conversation=conv1');
+
+  const message = page.locator('.console-msg.user').first();
+  const meta = message.locator('.console-bubble-meta');
+  await expect(meta).toHaveCSS('opacity', '0');
+
+  await message.locator('.console-bubble').hover();
+  await expect(meta).toHaveCSS('opacity', '1');
+  await expect(meta.locator('.console-bubble-time')).toHaveText('Dec 4, 2026, 10:00 AM');
+
+  const copy = meta.getByRole('button', { name: 'Copy message' });
+  await copy.hover();
+  await expect(page.getByRole('tooltip')).toContainText('Copy');
+
+  await copy.click();
+  await expect
+    .poll(() => page.evaluate(() => navigator.clipboard.readText()))
+    .toBe('show pods');
+  await expect(page.getByRole('tooltip')).toContainText('Copied');
 });

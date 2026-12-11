@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import type { ConsoleMessage, ToolRunDTO } from '../api';
+import type { ConsoleMessage, LogSearchDTO, ToolRunDTO } from '../api';
 import { messageText, transcriptItems, transcriptSearchItems, visibleRuns } from './transcriptModel.ts';
 
 function toolRun(overrides: Partial<ToolRunDTO> = {}): ToolRunDTO {
@@ -60,13 +60,12 @@ function modelRun(overrides: Partial<ToolRunDTO>): ToolRunDTO {
 function renderedSummary(items: ReturnType<typeof transcriptItems>): string[] {
   return items
     .filter((item) => item.kind !== 'message' || messageText(item.message.Content).trim() !== '')
-    .map((item) =>
-      item.kind === 'trace'
-        ? `trace:${item.steps.map((step) => step.text).join('|')}`
-        : item.kind === 'run'
-          ? 'run'
-          : `${item.message.Role}:${messageText(item.message.Content)}`,
-    );
+    .map((item) => {
+      if (item.kind === 'trace') return `trace:${item.steps.map((step) => step.text).join('|')}`;
+      if (item.kind === 'run') return 'run';
+      if (item.kind === 'log') return `log:${item.search.id}`;
+      return `${item.message.Role}:${messageText(item.message.Content)}`;
+    });
 }
 
 test('only the final model command in a user turn keeps its card', () => {
@@ -339,6 +338,269 @@ test('trace steps are searchable', () => {
       { kind: 'message', id: 'thinking-r2', text: '找到 3 个 Pod' },
     ],
   );
+});
+
+/** A stored log search row, shaped like the conversation detail response. */
+function logSearch(overrides: Partial<LogSearchDTO> = {}): LogSearchDTO {
+  return {
+    id: 'ls1',
+    tool_call_id: 'call_logs',
+    query: {},
+    summary: 'namespaces=my app=api level=ERROR',
+    mode: 'sample',
+    status: 'finished',
+    total_hits: 1234,
+    returned_hits: 20,
+    truncated: false,
+    output: '2026-12-10T10:32:01Z my api-1 api ERROR payment timeout',
+    created_at: '2026-12-04T10:00:02Z',
+    finished_at: '2026-12-04T10:00:03Z',
+    ...overrides,
+  };
+}
+
+/** The stored assistant message that announced one tool call per entry, in order. */
+function toolCallMessage(
+  overrides: Partial<ConsoleMessage>,
+  calls: Array<{ id: string; purpose?: string }>,
+): ConsoleMessage {
+  return {
+    ID: 'a1',
+    Role: 'assistant',
+    Seq: 2,
+    CreatedAt: '2026-12-04T10:00:09Z',
+    Content: calls.map((call) => ({
+      Type: 'tool_call',
+      ToolCallID: call.id,
+      ToolName: 'run_command',
+      Input: call.purpose === undefined ? {} : { purpose: call.purpose },
+    })),
+    ...overrides,
+  };
+}
+
+test('a log card follows the tool call that announced it', () => {
+  const messages: ConsoleMessage[] = [
+    userTurn({}),
+    toolCallMessage({}, [
+      { id: 'call_cmd', purpose: 'List the pods' },
+      { id: 'call_logs', purpose: 'Search the checkout errors' },
+    ]),
+    {
+      ID: 'a2', Role: 'assistant', Seq: 3, CreatedAt: '2026-12-04T10:00:10Z',
+      Content: [{ type: 'text', Text: 'Four errors.' }],
+    },
+  ];
+  const run = modelRun({ ID: 'r1', ToolCallID: 'call_cmd', CreatedAt: '2026-12-04T10:00:03Z' });
+  // The stored search row is older than both the run and the announcing message, so only
+  // the tool call id can place it after the command that preceded it.
+  const search = logSearch({ created_at: '2026-12-04T10:00:02Z' });
+  const items = transcriptItems(messages, [run], [search]);
+  assert.deepEqual(renderedSummary(items), [
+    'user:show the logs',
+    'run',
+    'trace:Search the checkout errors',
+    'log:ls1',
+    'assistant:Four errors.',
+  ]);
+});
+
+test('a log card stays visible while a command step is hidden', () => {
+  const messages: ConsoleMessage[] = [
+    userTurn({}),
+    toolCallMessage({}, [
+      { id: 'call_discovery', purpose: 'Find the pods' },
+      { id: 'call_logs', purpose: 'Search the checkout errors' },
+    ]),
+    toolCallMessage(
+      { ID: 'a2', Seq: 3, CreatedAt: '2026-12-04T10:00:10Z' },
+      [{ id: 'call_final', purpose: 'Show the last logs' }],
+    ),
+  ];
+  const discovery = modelRun({
+    ID: 'r1', ToolCallID: 'call_discovery', Purpose: 'Find the pods',
+    CreatedAt: '2026-12-04T10:00:02Z',
+  });
+  const final = modelRun({
+    ID: 'r2', ToolCallID: 'call_final', Purpose: 'Show the last logs',
+    CreatedAt: '2026-12-04T10:00:03Z',
+  });
+  const visible = visibleRuns(messages, [discovery, final]);
+  assert.deepEqual(
+    visible.map((run) => [run.ID, run.HideCard === true]),
+    [
+      ['r1', true],
+      ['r2', false],
+    ],
+  );
+  const items = transcriptItems(messages, visible, [logSearch()]);
+  // The intermediate command keeps its step sentence but loses its card; the log card
+  // is not a command and never disappears with it.
+  assert.equal(items.filter((item) => item.kind === 'run').length, 1);
+  assert.equal(items.filter((item) => item.kind === 'log').length, 1);
+  assert.deepEqual(renderedSummary(items), [
+    'user:show the logs',
+    'trace:Find the pods|Search the checkout errors|Show the last logs',
+    'log:ls1',
+    'run',
+  ]);
+});
+
+test('only the last log card of a turn keeps its card', () => {
+  const messages = [
+    userTurn({}),
+    toolCallMessage({}, [
+      { id: 'call_count', purpose: 'Count errors by time' },
+      { id: 'call_apps', purpose: 'Count errors by app' },
+      { id: 'call_sample', purpose: 'Sample the error lines' },
+    ]),
+  ];
+  const searches = [
+    logSearch({ id: 'ls-count', tool_call_id: 'call_count', created_at: '2026-12-04T10:00:02Z' }),
+    logSearch({ id: 'ls-apps', tool_call_id: 'call_apps', created_at: '2026-12-04T10:00:03Z' }),
+    logSearch({
+      id: 'ls-sample', tool_call_id: 'call_sample', created_at: '2026-12-04T10:00:04Z',
+    }),
+  ];
+  const items = transcriptItems(messages, [], searches);
+  // The earlier searches stay as step sentences in one trace; only the search that ends
+  // the turn keeps a card, like the final display command.
+  assert.deepEqual(renderedSummary(items), [
+    'user:show the logs',
+    'trace:Count errors by time|Count errors by app|Sample the error lines',
+    'log:ls-sample',
+  ]);
+  // A hidden card's output must not produce a search hit with no visible card.
+  assert.deepEqual(
+    transcriptSearchItems(messages, [], searches)
+      .filter((item) => item.kind === 'output')
+      .map((item) => item.id),
+    ['ls-sample'],
+  );
+});
+
+test('each user turn keeps its own last log card', () => {
+  const messages = [
+    userTurn({ ID: 'u1', Seq: 1, CreatedAt: '2026-12-04T10:00:01Z' }),
+    userTurn({ ID: 'u2', Seq: 2, CreatedAt: '2026-12-04T10:00:05Z' }),
+  ];
+  const searches = [
+    logSearch({ id: 'ls-1a', tool_call_id: 'call_1a', created_at: '2026-12-04T10:00:02Z' }),
+    logSearch({ id: 'ls-1b', tool_call_id: 'call_1b', created_at: '2026-12-04T10:00:03Z' }),
+    logSearch({ id: 'ls-2a', tool_call_id: 'call_2a', created_at: '2026-12-04T10:00:06Z' }),
+  ];
+  assert.deepEqual(renderedSummary(transcriptItems(messages, [], searches)), [
+    'user:show the logs',
+    'log:ls-1b',
+    'user:show the logs',
+    'log:ls-2a',
+  ]);
+});
+
+test('a live log card replaces an earlier stored card in the same turn', () => {
+  const messages = [userTurn({})];
+  const stored = logSearch({
+    id: 'ls-stored', tool_call_id: 'call_stored', created_at: '2026-12-04T10:00:02Z',
+  });
+  const live = logSearch({
+    id: 'ls-live', tool_call_id: 'call_live', Purpose: 'Live sample',
+    created_at: '2026-12-04T10:00:05Z',
+  });
+  assert.deepEqual(renderedSummary(transcriptItems(messages, [], [stored, live])), [
+    'user:show the logs',
+    'trace:Live sample',
+    'log:ls-live',
+  ]);
+});
+
+test('log search text includes the summary and output', () => {
+  const messages = [
+    userTurn({}),
+    toolCallMessage({}, [{ id: 'call_logs', purpose: 'Search the checkout errors' }]),
+  ];
+  const searches = transcriptSearchItems(messages, [], [
+    logSearch({ output: 'api-1 ERROR payment timeout' }),
+  ]);
+  assert.deepEqual(searches, [
+    { kind: 'message', id: 'u1', text: 'show the logs' },
+    { kind: 'message', id: 'thinking-ls1', text: 'Search the checkout errors' },
+    {
+      kind: 'output',
+      id: 'ls1',
+      text: 'namespaces=my app=api level=ERROR\napi-1 ERROR payment timeout',
+    },
+  ]);
+});
+
+test('an interrupted log search keeps its status', () => {
+  const messages = [
+    userTurn({}),
+    toolCallMessage({}, [{ id: 'call_logs', purpose: 'Search the checkout errors' }]),
+  ];
+  const search = logSearch({
+    status: 'interrupted', total_hits: null, output: '', finished_at: null,
+  });
+  const items = transcriptItems(messages, [], [search]);
+  const log = items.find((item) => item.kind === 'log');
+  assert.ok(log?.kind === 'log');
+  assert.equal(log?.kind === 'log' ? log.search.status : '', 'interrupted');
+});
+
+test('the log step sentence comes from the announcing tool call purpose', () => {
+  const messages = [
+    userTurn({}),
+    toolCallMessage({}, [{ id: 'call_logs', purpose: 'Search payment errors' }]),
+  ];
+  const items = transcriptItems(messages, [], [logSearch()]);
+  const trace = items.find((item) => item.kind === 'trace');
+  assert.deepEqual(trace?.kind === 'trace' ? trace.steps : [], [
+    { id: 'thinking-ls1', text: 'Search payment errors' },
+  ]);
+});
+
+test('a live log purpose takes precedence over the stored tool-call input', () => {
+  // While the stream is open the card carries the started event's purpose; the row and
+  // its announcing message may both already be in state from a mid-stream reload.
+  const messages = [
+    userTurn({}),
+    toolCallMessage({}, [{ id: 'call_logs', purpose: 'Stored purpose' }]),
+  ];
+  const items = transcriptItems(messages, [], [
+    logSearch({ Purpose: 'Live purpose sentence' }),
+  ]);
+  const trace = items.find((item) => item.kind === 'trace');
+  assert.deepEqual(trace?.kind === 'trace' ? trace.steps : [], [
+    { id: 'thinking-ls1', text: 'Live purpose sentence' },
+  ]);
+
+  // Without a live purpose (a reloaded row), the announcing tool call supplies it.
+  const reloaded = transcriptItems(messages, [], [logSearch()]);
+  const reloadedTrace = reloaded.find((item) => item.kind === 'trace');
+  assert.deepEqual(reloadedTrace?.kind === 'trace' ? reloadedTrace.steps : [], [
+    { id: 'thinking-ls1', text: 'Stored purpose' },
+  ]);
+});
+
+test('a log with no announcing message interleaves by time', () => {
+  const messages = [
+    userTurn({ ID: 'u1', Seq: 1, CreatedAt: '2026-12-04T10:00:01Z' }),
+    userTurn({ ID: 'u2', Seq: 2, CreatedAt: '2026-12-04T10:00:05Z' }),
+  ];
+  const early = logSearch({
+    id: 'ls-early', tool_call_id: 'call_missing', created_at: '2026-12-04T10:00:02Z',
+  });
+  const late = logSearch({
+    id: 'ls-late', tool_call_id: '', created_at: '2026-12-04T10:00:06Z',
+  });
+  const typed = toolRun({ ID: 'typed', CreatedAt: '2026-12-04T10:00:03Z' });
+  const items = transcriptItems(messages, [typed], [early, late]);
+  assert.deepEqual(renderedSummary(items), [
+    'user:show the logs',
+    'log:ls-early',
+    'run',
+    'user:show the logs',
+    'log:ls-late',
+  ]);
 });
 
 test('messageText prefers display_text over the full prompt', () => {

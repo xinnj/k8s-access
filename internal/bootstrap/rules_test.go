@@ -1,10 +1,34 @@
 package bootstrap_test
 
 import (
+	"reflect"
 	"testing"
 
 	"github.com/xinnj/k8s-access/internal/bootstrap"
 )
+
+func TestLogSearchProfileRules(t *testing.T) {
+	rules, ok := bootstrap.ProfileRules["k8s-access:log-search"]
+	if !ok {
+		t.Fatal("ProfileRules has no k8s-access:log-search entry")
+	}
+	want := []bootstrap.PolicyRule{
+		{APIGroups: []string{""}, Resources: []string{"pods"}, Verbs: []string{"get", "list"}},
+		{APIGroups: []string{""}, Resources: []string{"pods/log"}, Verbs: []string{"get"}},
+	}
+	if !reflect.DeepEqual(rules, want) {
+		t.Fatalf("log-search rules = %+v, want %+v", rules, want)
+	}
+
+	hashes := bootstrap.ExpectedRulesHashes()
+	hash, ok := hashes["k8s-access:log-search"]
+	if !ok {
+		t.Fatal("ExpectedRulesHashes has no k8s-access:log-search entry")
+	}
+	if wantHash := bootstrap.RulesHash(rules); hash != wantHash {
+		t.Fatalf("log-search hash = %q, want %q", hash, wantHash)
+	}
+}
 
 func TestExecuteProfileListsSecrets(t *testing.T) {
 	var found []bootstrap.PolicyRule

@@ -239,6 +239,12 @@ func (r *Reconciler) apply(ctx context.Context, backend Backend, desired map[str
 		if _, ok := desired[key]; ok {
 			continue
 		}
+		// Bindings the reconciler creates always reference a ClusterRole. A
+		// managed binding that references a namespaced Role (the bootstrap
+		// log-reader RoleBinding) is not ours to prune.
+		if object.RoleRef.Kind == "Role" {
+			continue
+		}
 		if err := backend.Delete(ctx, object); err != nil {
 			errs = append(errs, fmt.Errorf("delete stale %s %s/%s: %w", object.Kind, object.Namespace, object.Name, err))
 		}

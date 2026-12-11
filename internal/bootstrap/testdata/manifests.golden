@@ -164,6 +164,27 @@ apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
   annotations:
+    k8s-access.io/rules-hash: c0096fb362945304e1738ef71387244199279bf2f53629f23163e08446852007
+  name: k8s-access:log-search
+rules:
+- apiGroups:
+  - ""
+  resources:
+  - pods
+  verbs:
+  - get
+  - list
+- apiGroups:
+  - ""
+  resources:
+  - pods/log
+  verbs:
+  - get
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  annotations:
     k8s-access.io/rules-hash: 9e35290f486ec6785bf72b5581272f7bbf168b8304fa70f0a00ac14ee8bd14bd
   name: k8s-access:read
 rules:
@@ -429,6 +450,7 @@ rules:
   - k8s-access:read
   - k8s-access:write
   - k8s-access:execute
+  - k8s-access:log-search
   - k8s-access:baseline
   - k8s-access:cluster-admin
   resources:
@@ -441,6 +463,7 @@ rules:
   - k8s-access:read
   - k8s-access:write
   - k8s-access:execute
+  - k8s-access:log-search
   - k8s-access:baseline
   - k8s-access:cluster-admin
   resources:
@@ -486,4 +509,38 @@ roleRef:
 subjects:
 - kind: ServiceAccount
   name: k8s-access-impersonator
+  namespace: kube-system
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  labels:
+    app.kubernetes.io/managed-by: k8s-access
+  name: k8s-access:log-reader
+  namespace: logging
+rules:
+- apiGroups:
+  - ""
+  resourceNames:
+  - elasticsearch:9200
+  resources:
+  - services/proxy
+  verbs:
+  - get
+  - create
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  labels:
+    app.kubernetes.io/managed-by: k8s-access
+  name: k8s-access:log-reader
+  namespace: logging
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: k8s-access:log-reader
+subjects:
+- kind: ServiceAccount
+  name: k8s-access-provisioner
   namespace: kube-system

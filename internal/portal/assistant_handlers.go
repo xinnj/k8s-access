@@ -2,9 +2,11 @@ package portal
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/xinnj/k8s-access/internal/store"
@@ -153,9 +155,31 @@ func (s *Server) conversationLimit(ctx context.Context) (int, bool) {
 }
 
 type assistantClusterResponse struct {
-	ID          string `json:"id"`
-	Name        string `json:"name"`
-	Description string `json:"description"`
+	ID            string `json:"id"`
+	Name          string `json:"name"`
+	Description   string `json:"description"`
+	LogsAvailable bool   `json:"logs_available"`
+}
+
+// logsAvailable reports whether the user could search this cluster's logs: an enabled
+// source plus a log-search scope. A wildcard or cluster-admin grant means every collected
+// namespace, so `all` counts as a non-empty scope.
+func (s *Server) logsAvailable(ctx context.Context, userID, clusterID uuid.UUID) (bool, error) {
+	source, err := s.db.GetLogSource(ctx, clusterID)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return false, nil
+		}
+		return false, err
+	}
+	if !source.Enabled {
+		return false, nil
+	}
+	namespaces, all, err := s.logScopeFor(ctx, userID, clusterID)
+	if err != nil {
+		return false, err
+	}
+	return all || len(namespaces) > 0, nil
 }
 
 func (s *Server) handleAssistantClusters(w http.ResponseWriter, r *http.Request) {
@@ -175,8 +199,14 @@ func (s *Server) handleAssistantClusters(w http.ResponseWriter, r *http.Request)
 			continue
 		}
 		seen[grant.ClusterID] = true
+		available, err := s.logsAvailable(r.Context(), user.ID, grant.ClusterID)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "could not load log search access")
+			return
+		}
 		clusters = append(clusters, assistantClusterResponse{
 			ID: grant.ClusterID.String(), Name: grant.ClusterName, Description: grant.Description,
+			LogsAvailable: available,
 		})
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"clusters": clusters})
@@ -201,6 +231,40 @@ func conversationToResponse(conversation *store.Conversation) conversationRespon
 		CreatedAt:      conversation.CreatedAt,
 		UpdatedAt:      conversation.UpdatedAt,
 		LastActivityAt: conversation.LastActivityAt,
+	}
+}
+
+// logSearchResponse exposes one stored search to the console. The conversation and
+// message ids stay internal; the console addresses a search through its tool call.
+type logSearchResponse struct {
+	ID           string          `json:"id"`
+	ToolCallID   string          `json:"tool_call_id"`
+	Query        json.RawMessage `json:"query"`
+	Summary      string          `json:"summary"`
+	Mode         string          `json:"mode"`
+	Status       string          `json:"status"`
+	TotalHits    *int64          `json:"total_hits"`
+	ReturnedHits *int            `json:"returned_hits"`
+	Truncated    bool            `json:"truncated"`
+	Output       string          `json:"output"`
+	CreatedAt    time.Time       `json:"created_at"`
+	FinishedAt   *time.Time      `json:"finished_at"`
+}
+
+func logSearchToResponse(search *store.LogSearch) logSearchResponse {
+	return logSearchResponse{
+		ID:           search.ID.String(),
+		ToolCallID:   search.ToolCallID,
+		Query:        search.Query,
+		Summary:      search.Summary,
+		Mode:         search.Mode,
+		Status:       search.Status,
+		TotalHits:    search.TotalHits,
+		ReturnedHits: search.ReturnedHits,
+		Truncated:    search.Truncated,
+		Output:       search.Output,
+		CreatedAt:    search.CreatedAt,
+		FinishedAt:   search.FinishedAt,
 	}
 }
 
@@ -319,10 +383,20 @@ func (s *Server) handleAssistantGetConversation(w http.ResponseWriter, r *http.R
 		writeError(w, http.StatusInternalServerError, "could not load tool runs")
 		return
 	}
+	searches, err := s.db.ListLogSearches(r.Context(), conversation.ID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "could not load log searches")
+		return
+	}
+	logSearches := make([]logSearchResponse, 0, len(searches))
+	for i := range searches {
+		logSearches = append(logSearches, logSearchToResponse(&searches[i]))
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"conversation": conversationToResponse(conversation),
 		"messages":     messages,
 		"tool_runs":    runs,
+		"log_searches": logSearches,
 	})
 }
 

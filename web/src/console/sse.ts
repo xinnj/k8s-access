@@ -22,6 +22,16 @@ export type ConsoleEvent = {
   read_output?: boolean;
   /** true for a display-only follow (-f, -w); the only live card a model turn draws. */
   follow?: boolean;
+  /** The model's tool call a log search answers, and the stored search row it created. */
+  tool_call_id?: string;
+  log_search_id?: string;
+  /** The log-search card fields. `total_hits` is omitted for a zero count. */
+  summary?: string;
+  total_hits?: number;
+  truncated?: boolean;
+  status?: string;
+  /** The server-capped formatted result, sent with `log_search_finished`. */
+  output?: string;
 };
 
 /**

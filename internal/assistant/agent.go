@@ -18,6 +18,10 @@ type Event struct {
 	Seq       int64  `json:"seq,omitempty"`
 	Text      string `json:"text,omitempty"`
 	ToolRunID string `json:"tool_run_id,omitempty"`
+	// The log-search events carry their own ids: the tool call they answer and the
+	// stored assistant_log_searches row the card is rebuilt from.
+	ToolCallID  string `json:"tool_call_id,omitempty"`
+	LogSearchID string `json:"log_search_id,omitempty"`
 	// ConversationID lets the client post a confirmation decision even when the command
 	// created the conversation and the page has not learned its id yet.
 	ConversationID string `json:"conversation_id,omitempty"`
@@ -36,6 +40,13 @@ type Event struct {
 	// Purpose is the step sentence the model wrote for this command. The console shows
 	// it as an assistant message before the command card.
 	Purpose string `json:"purpose,omitempty"`
+	// Summary, TotalHits, Truncated, Status and Output belong to the log-search
+	// events. Output is the capped formatted result, never raw log bytes.
+	Summary   string `json:"summary,omitempty"`
+	TotalHits int64  `json:"total_hits,omitempty"`
+	Truncated bool   `json:"truncated,omitempty"`
+	Status    string `json:"status,omitempty"`
+	Output    string `json:"output,omitempty"`
 	// ReadOutput tells the console whether this command is an intermediate step (true,
 	// its output goes to the model) or the final result the user should see (false). The
 	// console draws a live card only for the result, so intermediate cards never flash in
@@ -81,8 +92,10 @@ type AgentConfig struct {
 	Executor  Executor
 	Confirmer Confirmer
 	Tools     ToolSink
-	Emit      func(Event)
-	MaxTurns  int
+	// Logs enables the search_logs tool. Nil keeps the tool list unchanged.
+	Logs     *LogTool
+	Emit     func(Event)
+	MaxTurns int
 	// MaxTokens is the per-response output cap; zero means 4096.
 	MaxTokens int
 	// Timeout bounds one command; FollowTimeout bounds a follow command; IdleTimeout
@@ -117,13 +130,20 @@ func RunAgent(ctx context.Context, cfg AgentConfig) ([]provider.Message, error) 
 	if emit == nil {
 		emit = func(Event) {}
 	}
-	tool := runCommandTool()
+	tools := []provider.Tool{runCommandTool()}
+	if cfg.Logs != nil {
+		if cfg.Logs.MaxSearches <= 0 {
+			cfg.Logs.MaxSearches = defaultMaxLogSearches
+		}
+		tools = append(tools, logToolDefinition())
+	}
+	searches := 0
 
 	for turn := 0; turn < maxTurns; turn++ {
 		response, err := cfg.Provider.Stream(ctx, provider.Request{
 			System:    cfg.System,
 			Messages:  messages,
-			Tools:     []provider.Tool{tool},
+			Tools:     tools,
 			MaxTokens: cfg.MaxTokens,
 		}, func(delta string) {
 			emit(Event{Type: "text_delta", Text: delta})
@@ -150,6 +170,10 @@ func RunAgent(ctx context.Context, cfg AgentConfig) ([]provider.Message, error) 
 
 		var results []provider.Block
 		for _, call := range calls {
+			if call.ToolName == logToolName {
+				results = append(results, runLogSearch(ctx, cfg, call, &searches, emit))
+				continue
+			}
 			results = append(results, runOneCommand(ctx, cfg, call, emit))
 		}
 		toolMessage := provider.Message{Role: "user", Content: results}

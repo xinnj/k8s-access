@@ -151,5 +151,6 @@ func (s *Server) handleAssistantAnalyze(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	s.startChatRun(w, r, conversation, user, analyzePrompt(run, question), question, providerImpl)
+	// Analyze has no browser timezone to pass; the log prompt then defaults to UTC.
+	s.startChatRun(w, r, conversation, user, analyzePrompt(run, question), question, "", providerImpl)
 }

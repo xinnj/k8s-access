@@ -179,7 +179,8 @@ func TestReconcileCreatesDesiredAndDeletesStale(t *testing.T) {
 
 	stale := reconciler.Object{
 		Kind: "RoleBinding", Namespace: "old", Name: "k8s-access-stale-read",
-		Labels: map[string]string{managedBy: "k8s-access"},
+		Labels:  map[string]string{managedBy: "k8s-access"},
+		RoleRef: reconciler.RoleRef{APIGroup: "rbac.authorization.k8s.io", Kind: "ClusterRole", Name: "k8s-access:read"},
 	}
 	unlabelled := reconciler.Object{
 		Kind: "RoleBinding", Namespace: "keep", Name: "manual-binding",
@@ -214,6 +215,51 @@ func TestReconcileCreatesDesiredAndDeletesStale(t *testing.T) {
 	}
 	if updated.RBACState != store.RBACApplied {
 		t.Fatalf("RBAC state = %q, want Applied", updated.RBACState)
+	}
+}
+
+func TestReconcileKeepsBindingsForNamespacedRoles(t *testing.T) {
+	f := newFixture(t)
+	f.addPolicy(t, "payment-team", store.ProfileRead, "payment")
+
+	// The bootstrap creates this binding next to the grants; it references a
+	// namespaced Role and is not part of the reconciler's desired set.
+	logReader := reconciler.Object{
+		Kind:      "RoleBinding",
+		Namespace: "logging",
+		Name:      "k8s-access:log-reader",
+		Labels:    map[string]string{managedBy: "k8s-access"},
+		RoleRef: reconciler.RoleRef{
+			APIGroup: "rbac.authorization.k8s.io",
+			Kind:     "Role",
+			Name:     "k8s-access:log-reader",
+		},
+		Subjects: []reconciler.Subject{{
+			Kind: "ServiceAccount", Name: "k8s-access-provisioner", Namespace: "kube-system",
+		}},
+	}
+	staleClusterRoleBinding := reconciler.Object{
+		Kind:      "RoleBinding",
+		Namespace: "payment",
+		Name:      "k8s-access-stale-read",
+		Labels:    map[string]string{managedBy: "k8s-access"},
+		RoleRef: reconciler.RoleRef{
+			APIGroup: "rbac.authorization.k8s.io",
+			Kind:     "ClusterRole",
+			Name:     "k8s-access:read",
+		},
+	}
+	f.backend.objects[fakeKey("RoleBinding", "logging", "k8s-access:log-reader")] = logReader
+	f.backend.objects[fakeKey("RoleBinding", "payment", "k8s-access-stale-read")] = staleClusterRoleBinding
+
+	if err := f.rec.ReconcileCluster(context.Background(), f.cluster.ID); err != nil {
+		t.Fatalf("ReconcileCluster: %v", err)
+	}
+	if _, ok := f.backend.objects[fakeKey("RoleBinding", "logging", "k8s-access:log-reader")]; !ok {
+		t.Fatal("reconciler deleted the managed RoleBinding that references a namespaced Role")
+	}
+	if len(f.backend.deletes) != 1 || f.backend.deletes[0].Name != "k8s-access-stale-read" {
+		t.Fatalf("deletes = %+v, want only the stale ClusterRole-kind binding", f.backend.deletes)
 	}
 }
 

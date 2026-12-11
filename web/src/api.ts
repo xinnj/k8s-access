@@ -269,6 +269,8 @@ export interface ConsoleCluster {
   id: string;
   name: string;
   description: string;
+  /** Whether AI log search can search this cluster; older payloads omit it (allowed). */
+  logs_available?: boolean;
 }
 
 export interface ConsoleConversation {
@@ -276,6 +278,7 @@ export interface ConsoleConversation {
   cluster_id: string;
   cluster_name: string;
   title: string;
+  created_at: string;
   last_activity_at: string;
 }
 
@@ -314,6 +317,35 @@ export interface ConsoleMessage {
   CreatedAt: string;
 }
 
+// Unlike ToolRunDTO above, the log searches come from a purpose-built response struct
+// (logSearchResponse), so their wire keys are snake_case.
+export interface LogSearchDTO {
+  id: string;
+  tool_call_id: string;
+  query: Record<string, unknown>;
+  summary: string;
+  mode: 'sample' | 'count';
+  status: 'running' | 'finished' | 'failed' | 'interrupted';
+  /** Total matches. May be null, and a failed search stores 0, so show it only when
+   * the status is `finished`; a missing event count means 0, never unknown. */
+  total_hits?: number | null;
+  returned_hits?: number | null;
+  truncated: boolean;
+  output: string;
+  /** UI-only: the step sentence the live event announced. The stored row has no
+   * purpose column; after a reload the transcript reads it from the tool-call input. */
+  Purpose?: string;
+  created_at: string;
+  finished_at?: string | null;
+}
+
+/** The POST body of a chat turn. `timezone` is the browser's IANA zone, so the
+ * assistant can phrase log times in the user's clock; an older server ignores it. */
+export interface ChatMessageBody {
+  content: string;
+  timezone?: string;
+}
+
 /** Mirrors the server rule: the first whitespace-separated token is kubectl or helm.
  * The implementation lives in console/rules.ts so unit tests can import it in Node. */
 export { isTypedCommand } from './console/rules';
@@ -339,6 +371,7 @@ export async function fetchConversation(id: string): Promise<{
   conversation: ConsoleConversation;
   messages: ConsoleMessage[];
   tool_runs: ToolRunDTO[];
+  log_searches: LogSearchDTO[];
 }> {
   return api(`/api/v1/me/assistant/conversations/${id}`);
 }
@@ -407,5 +440,83 @@ export async function sendToolRunDecision(
       body: JSON.stringify({ decision: approved ? 'approve' : 'deny' }),
     },
   );
+}
+
+// ---- Log sources (admin) ----------------------------------------------------------
+
+/** The admin view of a cluster's log source. The secret is write-only: `has_secret`
+ * and a masked `secret_hint` replace it in responses. */
+export interface LogSourceDTO {
+  /** The cluster the source belongs to; the route names it, so the response omits it. */
+  cluster_id: string;
+  configured: boolean;
+  enabled: boolean;
+  kind: string;
+  access_mode: string;
+  url: string;
+  index_pattern: string;
+  auth_type: string;
+  username: string;
+  has_secret: boolean;
+  secret_hint?: string;
+  ca_pem: string;
+  field_map: Record<string, string>;
+  updated_at: string;
+  log_reader_manifest?: string;
+}
+
+/** The admin write body. A blank `secret` keeps the stored one; set `clear_secret`
+ * to remove it. */
+export interface LogSourceInput {
+  kind?: string;
+  access_mode: string;
+  url: string;
+  index_pattern: string;
+  auth_type: string;
+  username?: string;
+  secret?: string;
+  clear_secret?: boolean;
+  ca_pem?: string;
+  field_map?: Record<string, string>;
+  enabled: boolean;
+}
+
+/** The connection-test result; `ok: false` carries the reason in `error`. */
+export interface LogSourceTestResult {
+  ok: boolean;
+  product?: string;
+  version?: string;
+  status?: string;
+  indices?: number;
+  error?: string;
+}
+
+export async function fetchLogSource(clusterId: string): Promise<LogSourceDTO> {
+  return api<LogSourceDTO>(`/api/v1/admin/clusters/${clusterId}/log-source`);
+}
+
+export async function saveLogSource(
+  clusterId: string,
+  source: LogSourceInput,
+): Promise<LogSourceDTO> {
+  return api<LogSourceDTO>(`/api/v1/admin/clusters/${clusterId}/log-source`, {
+    method: 'PUT',
+    body: JSON.stringify(source),
+  });
+}
+
+export async function deleteLogSource(clusterId: string): Promise<void> {
+  await api<void>(`/api/v1/admin/clusters/${clusterId}/log-source`, { method: 'DELETE' });
+}
+
+/** Tests the given configuration, or the stored source when `source` is omitted. */
+export async function testLogSource(
+  clusterId: string,
+  source?: LogSourceInput,
+): Promise<LogSourceTestResult> {
+  return api<LogSourceTestResult>(`/api/v1/admin/clusters/${clusterId}/log-source/test`, {
+    method: 'POST',
+    body: source === undefined ? undefined : JSON.stringify(source),
+  });
 }
 

@@ -2,7 +2,7 @@
 set -eu
 
 CLUSTER='alpha'
-SCRIPT_SHA256='6eeb8aa7a9fa11ae3ec3b47b21088f4d9bc3a9ddda6e380513b7fa09175e54ef'
+SCRIPT_SHA256='f1045ec4322e22db5e629c9a654d824e0e65312dff0a3d6e723c87cfb6720d62'
 
 echo "Applying k8s-access bootstrap for ${CLUSTER}..." >&2
 
@@ -167,6 +167,27 @@ rules:
   - pods/portforward
   verbs:
   - create
+  - get
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  annotations:
+    k8s-access.io/rules-hash: c0096fb362945304e1738ef71387244199279bf2f53629f23163e08446852007
+  name: k8s-access:log-search
+rules:
+- apiGroups:
+  - ""
+  resources:
+  - pods
+  verbs:
+  - get
+  - list
+- apiGroups:
+  - ""
+  resources:
+  - pods/log
+  verbs:
   - get
 ---
 apiVersion: rbac.authorization.k8s.io/v1
@@ -438,6 +459,7 @@ rules:
   - k8s-access:read
   - k8s-access:write
   - k8s-access:execute
+  - k8s-access:log-search
   - k8s-access:baseline
   - k8s-access:cluster-admin
   resources:
@@ -450,6 +472,7 @@ rules:
   - k8s-access:read
   - k8s-access:write
   - k8s-access:execute
+  - k8s-access:log-search
   - k8s-access:baseline
   - k8s-access:cluster-admin
   resources:
@@ -497,6 +520,44 @@ subjects:
   name: k8s-access-impersonator
   namespace: kube-system
 K8S_ACCESS_MANIFEST
+
+if kubectl get namespace logging >/dev/null 2>&1; then
+kubectl apply -f - >&2 <<'K8S_ACCESS_LOG_READER'
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  labels:
+    app.kubernetes.io/managed-by: k8s-access
+  name: k8s-access:log-reader
+  namespace: logging
+rules:
+- apiGroups:
+  - ""
+  resourceNames:
+  - elasticsearch:9200
+  resources:
+  - services/proxy
+  verbs:
+  - get
+  - create
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  labels:
+    app.kubernetes.io/managed-by: k8s-access
+  name: k8s-access:log-reader
+  namespace: logging
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: k8s-access:log-reader
+subjects:
+- kind: ServiceAccount
+  name: k8s-access-provisioner
+  namespace: kube-system
+K8S_ACCESS_LOG_READER
+fi
 
 i=0
 while [ "$i" -lt 60 ]; do

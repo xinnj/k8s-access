@@ -3,12 +3,14 @@ package portal
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/xinnj/k8s-access/internal/assistant"
 	"github.com/xinnj/k8s-access/internal/assistant/provider"
 	"github.com/xinnj/k8s-access/internal/store"
@@ -632,5 +634,273 @@ func TestStopEndsOnlyTheRunningFollow(t *testing.T) {
 	}
 	if runs[0].Status != "interrupted" {
 		t.Fatalf("run status = %q, want interrupted", runs[0].Status)
+	}
+}
+
+// storeLogSearchTurn stores one log search and its tool result the way production does:
+// the row in assistant_log_searches, the assistant's tool_call message, and the user-role
+// tool_result message as json.Marshal of []provider.Block.
+func storeLogSearchTurn(t *testing.T, ts *apiTestServer, conversationID uuid.UUID, toolCallID, output, status string) {
+	t.Helper()
+	ctx := context.Background()
+	search, err := ts.db.CreateLogSearch(ctx, store.NewLogSearch{
+		ConversationID: conversationID,
+		ToolCallID:     toolCallID,
+		Query:          json.RawMessage(`{"mode":"sample","start":"2026-12-11T00:00:00Z","end":"2026-12-11T01:00:00Z"}`),
+		Summary:        "namespaces=my",
+		Mode:           "sample",
+	})
+	if err != nil {
+		t.Fatalf("CreateLogSearch: %v", err)
+	}
+	finished := time.Now()
+	if err := ts.db.FinishLogSearch(ctx, search.ID, store.LogSearchUpdate{
+		Status: status, Output: &output, FinishedAt: &finished,
+	}); err != nil {
+		t.Fatalf("FinishLogSearch: %v", err)
+	}
+	call, err := json.Marshal([]provider.Block{{
+		Type: "tool_call", ToolCallID: toolCallID, ToolName: "search_logs",
+		Input: json.RawMessage(`{"purpose":"find the errors"}`),
+	}})
+	if err != nil {
+		t.Fatalf("marshal tool call: %v", err)
+	}
+	if _, err := ts.db.AppendMessage(ctx, store.NewMessage{
+		ConversationID: conversationID, Role: "assistant", Content: call,
+	}); err != nil {
+		t.Fatalf("AppendMessage tool call: %v", err)
+	}
+	result, err := json.Marshal([]provider.Block{
+		{Type: "tool_result", ToolCallID: toolCallID, Text: "placeholder"},
+	})
+	if err != nil {
+		t.Fatalf("marshal tool result: %v", err)
+	}
+	if _, err := ts.db.AppendMessage(ctx, store.NewMessage{
+		ConversationID: conversationID, Role: "user", Content: result,
+	}); err != nil {
+		t.Fatalf("AppendMessage tool result: %v", err)
+	}
+}
+
+// storeAnalysisCommandTurn stores one finished analysis command and its tool result.
+func storeAnalysisCommandTurn(t *testing.T, ts *apiTestServer, conversationID uuid.UUID, toolCallID, output string) {
+	t.Helper()
+	ctx := context.Background()
+	run, err := ts.db.CreateToolRun(ctx, store.NewToolRun{
+		ConversationID: conversationID, ToolCallID: toolCallID,
+		Command: "kubectl get pods", Classification: "read_only",
+		Mode: "analysis", Initiator: "assistant", Status: "running",
+	})
+	if err != nil {
+		t.Fatalf("CreateToolRun: %v", err)
+	}
+	finished := time.Now()
+	exit := 0
+	if err := ts.db.UpdateToolRun(ctx, run.ID, store.ToolRunUpdate{
+		Status: "finished", Output: &output, ExitCode: &exit, FinishedAt: &finished,
+	}); err != nil {
+		t.Fatalf("UpdateToolRun: %v", err)
+	}
+	result, err := json.Marshal([]provider.Block{
+		{Type: "tool_result", ToolCallID: toolCallID, Text: "placeholder"},
+	})
+	if err != nil {
+		t.Fatalf("marshal tool result: %v", err)
+	}
+	if _, err := ts.db.AppendMessage(ctx, store.NewMessage{
+		ConversationID: conversationID, Role: "user", Content: result,
+	}); err != nil {
+		t.Fatalf("AppendMessage tool result: %v", err)
+	}
+}
+
+func TestConversationMessagesReplaysLogSearches(t *testing.T) {
+	ts, _, _, _, conversationID := setupAssistantRun(t, nil, nil)
+	conversationUUID := mustUUID(t, conversationID)
+	storeLogSearchTurn(t, ts, conversationUUID, "log-1", "log one: connection refused", "finished")
+	storeLogSearchTurn(t, ts, conversationUUID, "log-2", "log two: timeout after 30s", "finished")
+
+	messages, err := ts.server.conversationMessages(context.Background(), conversationUUID)
+	if err != nil {
+		t.Fatalf("conversationMessages: %v", err)
+	}
+	encoded, err := json.Marshal(messages)
+	if err != nil {
+		t.Fatalf("Marshal: %v", err)
+	}
+	history := string(encoded)
+	for _, want := range []string{"log one: connection refused", "log two: timeout after 30s"} {
+		if !strings.Contains(history, want) {
+			t.Fatalf("history lost the log search output %q: %q", want, history)
+		}
+	}
+	if strings.Contains(history, clearedOutputMarker) {
+		t.Fatalf("a recent log search was cleared: %q", history)
+	}
+	if !strings.Contains(history, `"ToolName":"search_logs"`) {
+		t.Fatalf("the log-search tool call is missing: %q", history)
+	}
+}
+
+func TestConversationMessagesClearsOldLogSearches(t *testing.T) {
+	// Commands and log searches share one 12-result budget: a long diagnosis cannot grow
+	// the provider context without bound, and one kind cannot push out the other.
+	ts, _, _, _, conversationID := setupAssistantRun(t, nil, nil)
+	conversationUUID := mustUUID(t, conversationID)
+
+	const outputs = maxReplayedToolOutputs + 1
+	for i := 0; i < outputs; i++ {
+		if i%2 == 0 {
+			storeLogSearchTurn(t, ts, conversationUUID,
+				fmt.Sprintf("log-%02d", i), fmt.Sprintf("log-output-%02d", i), "finished")
+			continue
+		}
+		storeAnalysisCommandTurn(t, ts, conversationUUID,
+			fmt.Sprintf("cmd-%02d", i), fmt.Sprintf("command-output-%02d", i))
+	}
+
+	messages, err := ts.server.conversationMessages(context.Background(), conversationUUID)
+	if err != nil {
+		t.Fatalf("conversationMessages: %v", err)
+	}
+	encoded, err := json.Marshal(messages)
+	if err != nil {
+		t.Fatalf("Marshal: %v", err)
+	}
+	history := string(encoded)
+	if strings.Contains(history, "log-output-00") {
+		t.Fatalf("the oldest log search was still replayed: %q", history)
+	}
+	for _, want := range []string{"log-output-02", "command-output-01", "log-output-12", "command-output-11"} {
+		if !strings.Contains(history, want) {
+			t.Fatalf("newest result %q was cleared: %q", want, history)
+		}
+	}
+	if got := strings.Count(history, clearedLogSearchMarker); got != 1 {
+		t.Fatalf("log-search cleared markers = %d, want exactly the one oldest result: %q", got, history)
+	}
+	if strings.Contains(history, clearedOutputMarker) {
+		t.Fatalf("a command was wrongly cleared or used the log-search marker: %q", history)
+	}
+}
+
+func TestConversationMessagesMarksMissingLogSearchResult(t *testing.T) {
+	// A search_logs result whose row was never stored must not read like a command's
+	// security block; an unknown run_command result keeps the existing withheld marker.
+	ts, _, _, _, conversationID := setupAssistantRun(t, nil, nil)
+	conversationUUID := mustUUID(t, conversationID)
+	ctx := context.Background()
+
+	appendTurn := func(role, toolCallID, toolName, resultText string) {
+		t.Helper()
+		block := provider.Block{Type: "tool_call", ToolCallID: toolCallID, ToolName: toolName}
+		if toolName == "" {
+			block = provider.Block{Type: "tool_result", ToolCallID: toolCallID, Text: resultText}
+		}
+		content, err := json.Marshal([]provider.Block{block})
+		if err != nil {
+			t.Fatalf("marshal: %v", err)
+		}
+		if _, err := ts.db.AppendMessage(ctx, store.NewMessage{
+			ConversationID: conversationUUID, Role: role, Content: content,
+		}); err != nil {
+			t.Fatalf("AppendMessage: %v", err)
+		}
+	}
+	appendTurn("assistant", "log-missing", "search_logs", "")
+	appendTurn("user", "log-missing", "", "search results placeholder")
+	appendTurn("assistant", "cmd-missing", "run_command", "")
+	appendTurn("user", "cmd-missing", "", "command results placeholder")
+
+	messages, err := ts.server.conversationMessages(ctx, conversationUUID)
+	if err != nil {
+		t.Fatalf("conversationMessages: %v", err)
+	}
+	encoded, err := json.Marshal(messages)
+	if err != nil {
+		t.Fatalf("Marshal: %v", err)
+	}
+	history := string(encoded)
+	if !strings.Contains(history, missingLogSearchMarker) {
+		t.Fatalf("history missing the log-search marker %q: %q", missingLogSearchMarker, history)
+	}
+	if !strings.Contains(history, assistant.WithheldMarker) {
+		t.Fatalf("an unknown command result lost the withheld marker: %q", history)
+	}
+	if strings.Contains(history, "search results placeholder") {
+		t.Fatalf("a missing log search replayed its placeholder: %q", history)
+	}
+}
+
+func TestConversationMessagesMarksInterruptedLogSearch(t *testing.T) {
+	ts, _, _, _, conversationID := setupAssistantRun(t, nil, nil)
+	conversationUUID := mustUUID(t, conversationID)
+	storeLogSearchTurn(t, ts, conversationUUID, "log-failed", "failed search output", "failed")
+	storeLogSearchTurn(t, ts, conversationUUID, "log-interrupted", "interrupted search output", "interrupted")
+
+	messages, err := ts.server.conversationMessages(context.Background(), conversationUUID)
+	if err != nil {
+		t.Fatalf("conversationMessages: %v", err)
+	}
+	encoded, err := json.Marshal(messages)
+	if err != nil {
+		t.Fatalf("Marshal: %v", err)
+	}
+	history := string(encoded)
+	for _, marker := range []string{
+		"[log search did not finish: failed]",
+		"[log search did not finish: interrupted]",
+	} {
+		if !strings.Contains(history, marker) {
+			t.Fatalf("history missing %q: %q", marker, history)
+		}
+	}
+	for _, output := range []string{"failed search output", "interrupted search output"} {
+		if strings.Contains(history, output) {
+			t.Fatalf("an unfinished search replayed its output %q: %q", output, history)
+		}
+	}
+}
+
+func TestChatTimezoneReachesPrompt(t *testing.T) {
+	// The timezone reaches the prompt only through the log tool's context, so this run
+	// needs a configured source and a log-search grant.
+	ts, login, fakeProvider, _, _, conversationID := setupAssistantLogRun(t,
+		[]provider.Response{textTurn("ok")}, &fakeLogSource{}, true)
+
+	resp := ts.doJSON(t, http.MethodPost,
+		"/api/v1/me/assistant/conversations/"+conversationID+"/messages",
+		map[string]any{"content": "when did it fail?", "timezone": "Asia/Shanghai"}, login.CSRFToken)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d", resp.StatusCode)
+	}
+	_ = readBody(t, resp)
+	if len(fakeProvider.requests) == 0 {
+		t.Fatal("the provider was never called")
+	}
+	if !strings.Contains(fakeProvider.requests[0].System, "Asia/Shanghai") {
+		t.Fatalf("the system prompt does not carry the user's timezone:\n%s", fakeProvider.requests[0].System)
+	}
+}
+
+func TestChatRejectsInvalidTimezone(t *testing.T) {
+	ts, login, fakeProvider, _, conversationID := setupAssistantRun(t,
+		[]provider.Response{textTurn("ok")}, nil)
+
+	resp := ts.doJSON(t, http.MethodPost,
+		"/api/v1/me/assistant/conversations/"+conversationID+"/messages",
+		map[string]any{"content": "hi", "timezone": "Mars/Olympus"}, login.CSRFToken)
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("status = %d, want 400", resp.StatusCode)
+	}
+	var body map[string]string
+	decodeJSON(t, resp, &body)
+	if body["error"] != "invalid timezone" {
+		t.Fatalf("error = %q, want the timezone rejection", body["error"])
+	}
+	if len(fakeProvider.requests) != 0 {
+		t.Fatalf("provider calls = %d, want none before the rejection", len(fakeProvider.requests))
 	}
 }

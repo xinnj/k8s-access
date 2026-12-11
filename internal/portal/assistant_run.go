@@ -53,7 +53,8 @@ func (s *Server) handleAssistantSendMessage(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	var request struct {
-		Content string `json:"content"`
+		Content  string `json:"content"`
+		TimeZone string `json:"timezone"`
 	}
 	if !readJSON(w, r, &request) {
 		return
@@ -62,6 +63,14 @@ func (s *Server) handleAssistantSendMessage(w http.ResponseWriter, r *http.Reque
 	if content == "" {
 		writeError(w, http.StatusBadRequest, "content is required")
 		return
+	}
+	// An invalid zone is a malformed request: reject it before any cost-bearing work.
+	timeZone := strings.TrimSpace(request.TimeZone)
+	if timeZone != "" {
+		if _, err := time.LoadLocation(timeZone); err != nil {
+			writeError(w, http.StatusBadRequest, "invalid timezone")
+			return
+		}
 	}
 	user := userFrom(r.Context())
 	if !s.messageLimiter.Allow(user.ID.String()) {
@@ -83,14 +92,14 @@ func (s *Server) handleAssistantSendMessage(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
-	s.startChatRun(w, r, conversation, user, content, "", providerImpl)
+	s.startChatRun(w, r, conversation, user, content, "", timeZone, providerImpl)
 }
 
 // startChatRun claims the run slot, opens the SSE stream, stores the user turn and runs the
 // agent. The caller has already checked ownership and provider availability. It is shared by
 // the chat handler and the analyze handler so both obey the same slot and streaming rules.
 func (s *Server) startChatRun(w http.ResponseWriter, r *http.Request,
-	conversation *store.Conversation, user *store.User, content, displayText string,
+	conversation *store.Conversation, user *store.User, content, displayText, timeZone string,
 	providerImpl provider.Provider) {
 	conversationID := conversation.ID
 
@@ -138,7 +147,14 @@ func (s *Server) startChatRun(w http.ResponseWriter, r *http.Request,
 	// still answer once the user has seen enough.
 	chatExec.followHandle = handle
 
-	systemPrompt := assistant.SystemPrompt(s.promptContext(ctx, user, conversation))
+	// A missing or broken log source must not block chat: warn and run without the
+	// search_logs tool.
+	logTool, err := s.logToolFor(ctx, user, conversation, timeZone)
+	if err != nil {
+		s.logger.Warn("log search unavailable", "cluster", conversation.ClusterName, "error", err)
+		logTool = nil
+	}
+	systemPrompt := assistant.SystemPrompt(s.promptContext(ctx, user, conversation, logTool))
 	messages, err := s.conversationMessages(ctx, conversation.ID)
 	if err != nil {
 		emit(assistant.Event{Type: "error", Reason: "could not load the conversation"})
@@ -193,6 +209,7 @@ func (s *Server) startChatRun(w http.ResponseWriter, r *http.Request,
 		Executor:      chatExec,
 		Confirmer:     confirmer,
 		Tools:         sink,
+		Logs:          logTool,
 		Emit:          emit,
 		MaxTokens:     maxTokens,
 		Timeout:       runLimits.Timeout,
@@ -417,12 +434,22 @@ func (s *Server) providerFromSettings(settings store.LLMSettings, apiKey string)
 	}
 }
 
-// promptContext rebuilds the live grant data for the system prompt.
-func (s *Server) promptContext(ctx context.Context, user *store.User, conversation *store.Conversation) assistant.PromptContext {
+// promptContext rebuilds the live grant data for the system prompt. logTool is nil
+// when the run has no log search, and the prompt's Logs section stays absent.
+func (s *Server) promptContext(ctx context.Context, user *store.User, conversation *store.Conversation, logTool *assistant.LogTool) assistant.PromptContext {
 	prompt := assistant.PromptContext{
 		UserEmail:       user.Email,
 		UserDisplayName: user.DisplayName,
 		ClusterName:     conversation.ClusterName,
+	}
+	if logTool != nil {
+		prompt.Logs = &assistant.LogContext{
+			Enabled:           true,
+			AllNamespaces:     logTool.AllNamespaces,
+			AllowedNamespaces: logTool.AllowedNamespaces,
+			UserTimeZone:      logTool.UserTimeZone,
+			Now:               logTool.Now,
+		}
 	}
 	if cluster, err := s.db.GetCluster(ctx, conversation.ClusterID); err == nil {
 		prompt.ClusterDescription = cluster.Description
@@ -443,17 +470,24 @@ func (s *Server) promptContext(ctx context.Context, user *store.User, conversati
 	return prompt
 }
 
-// maxReplayedToolOutputs bounds how many successful analysis outputs enter the provider
-// history in full. Older output is bulky and rarely matters once newer commands have run;
-// the tool call and its result stay paired, with only the text replaced.
+// maxReplayedToolOutputs bounds how many successful tool results — commands and log
+// searches together — enter the provider history in full. Older output is bulky and
+// rarely matters once newer results exist; the tool call and its result stay paired, with
+// only the text replaced.
 const maxReplayedToolOutputs = 12
 
-// clearedOutputMarker replaces an old command output in the provider history.
+// clearedOutputMarker replaces an old command result in the provider history.
 const clearedOutputMarker = "[older command output cleared from context]"
 
+// clearedLogSearchMarker replaces an old log-search result in the provider history.
+const clearedLogSearchMarker = "[older log search results cleared from context]"
+
+// missingLogSearchMarker stands in for a search_logs result whose stored row is missing.
+const missingLogSearchMarker = "[log search result is not available]"
+
 // conversationMessages rebuilds the provider history from stored messages. Display-mode
-// and sensitive output never enters it; only the newest analysis outputs keep their
-// excerpt, and older ones collapse to a marker.
+// and sensitive output never enters it; only the newest analysis outputs and log search
+// results keep their excerpt, and older ones collapse to a marker.
 func (s *Server) conversationMessages(ctx context.Context, conversationID uuid.UUID) ([]provider.Message, error) {
 	messages, err := s.db.ListMessages(ctx, conversationID)
 	if err != nil {
@@ -467,6 +501,14 @@ func (s *Server) conversationMessages(ctx context.Context, conversationID uuid.U
 	for _, run := range runs {
 		byToolCall[run.ToolCallID] = run
 	}
+	searches, err := s.db.ListLogSearches(ctx, conversationID)
+	if err != nil {
+		return nil, err
+	}
+	logsByToolCall := make(map[string]store.LogSearch, len(searches))
+	for _, search := range searches {
+		logsByToolCall[search.ToolCallID] = search
+	}
 
 	result := make([]provider.Message, 0, len(messages))
 	for _, message := range messages {
@@ -476,18 +518,46 @@ func (s *Server) conversationMessages(ctx context.Context, conversationID uuid.U
 		}
 		result = append(result, provider.Message{Role: message.Role, Content: blocks})
 	}
-	replayed := recentOutputIDs(result, byToolCall)
+	// The tool name lets a result with no stored row still be named: a search_logs
+	// result must not read like a command's security block.
+	toolNames := make(map[string]string)
+	for _, message := range result {
+		for _, block := range message.Content {
+			if block.Type == "tool_call" {
+				toolNames[block.ToolCallID] = block.ToolName
+			}
+		}
+	}
+	replayed := recentReplayIDs(result, byToolCall, logsByToolCall)
 
 	for i := range result {
 		for j := range result[i].Content {
 			block := &result[i].Content[j]
 			if block.Type == "tool_call" {
-				// The purpose is shown from the run row; replaying it would duplicate the
+				// The purpose is shown from the stored row; replaying it would duplicate the
 				// narration the model already wrote.
 				block.Input = withoutPurpose(block.Input)
 				continue
 			}
 			if block.Type != "tool_result" {
+				continue
+			}
+			if search, ok := logsByToolCall[block.ToolCallID]; ok {
+				// A log result is always the evidence the user asked for: there is no
+				// display/analysis distinction. An unfinished search, though, must never
+				// look like a success.
+				switch {
+				case search.Status != "finished":
+					block.Text = fmt.Sprintf("[log search did not finish: %s]", search.Status)
+				case !replayed[block.ToolCallID]:
+					block.Text = clearedLogSearchMarker
+				default:
+					block.Text = assistant.Excerpt(search.Output, 16*1024, 16*1024)
+				}
+				continue
+			}
+			if toolNames[block.ToolCallID] == "search_logs" {
+				block.Text = missingLogSearchMarker
 				continue
 			}
 			run, ok := byToolCall[block.ToolCallID]
@@ -516,9 +586,11 @@ func (s *Server) conversationMessages(ctx context.Context, conversationID uuid.U
 	return result, nil
 }
 
-// recentOutputIDs returns the tool call ids whose successful analysis output should be
-// replayed in full: the newest maxReplayedToolOutputs of them.
-func recentOutputIDs(messages []provider.Message, byToolCall map[string]store.ToolRun) map[string]bool {
+// recentReplayIDs returns the tool call ids whose stored result should be replayed in
+// full: the newest maxReplayedToolOutputs replayable results, commands and log searches
+// sharing one budget. A result that would only replay a marker does not consume a slot.
+func recentReplayIDs(messages []provider.Message, byToolCall map[string]store.ToolRun,
+	logsByToolCall map[string]store.LogSearch) map[string]bool {
 	recent := make(map[string]bool, maxReplayedToolOutputs)
 	for i := len(messages) - 1; i >= 0 && len(recent) < maxReplayedToolOutputs; i-- {
 		blocks := messages[i].Content
@@ -526,12 +598,19 @@ func recentOutputIDs(messages []provider.Message, byToolCall map[string]store.To
 			if blocks[j].Type != "tool_result" {
 				continue
 			}
-			run, ok := byToolCall[blocks[j].ToolCallID]
+			id := blocks[j].ToolCallID
+			if search, ok := logsByToolCall[id]; ok {
+				if search.Status == "finished" {
+					recent[id] = true
+				}
+				continue
+			}
+			run, ok := byToolCall[id]
 			if !ok || run.Mode != "analysis" || run.Sensitive || run.Status != "finished" ||
 				run.ExitCode == nil || *run.ExitCode != 0 {
 				continue
 			}
-			recent[blocks[j].ToolCallID] = true
+			recent[id] = true
 		}
 	}
 	return recent

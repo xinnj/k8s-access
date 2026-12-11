@@ -1,7 +1,8 @@
 import { useState } from 'react';
-import { Button, Dropdown, Input, Modal, Tooltip, message } from 'antd';
+import { Button, Dropdown, Input, Modal, Popover, Tooltip, message } from 'antd';
 import { DeleteOutlined, EditOutlined, MoreOutlined, PlusOutlined } from '@ant-design/icons';
 import type { ConsoleConversation } from '../api';
+import { formatDateTime } from './formatTime';
 
 interface ConversationListProps {
   conversations: ConsoleConversation[];
@@ -95,59 +96,74 @@ export default function ConversationList({
       ) : (
         conversations.map((conversation) => {
           const name = conversation.title || 'Untitled';
+          const created = formatDateTime(conversation.created_at);
           return (
-            <div
+            <Popover
               key={conversation.id}
-              data-conversation-id={conversation.id}
-              className={`console-convo-row${
-                conversation.id === activeId ? ' selected' : ''
-              }`}
+              overlayClassName="convo-hover-pop"
+              placement="rightTop"
+              trigger={['hover', 'focus']}
+              mouseEnterDelay={0.2}
+              content={
+                <div className="convo-hover">
+                  <span className="convo-hover-title">{name}</span>
+                  {created ? <span className="convo-hover-time">{created}</span> : null}
+                </div>
+              }
             >
-              <button
-                type="button"
-                className="console-convo"
-                onClick={() => onSelect(conversation.id)}
+              <div
+                data-conversation-id={conversation.id}
+                className={`console-convo-row${
+                  conversation.id === activeId ? ' selected' : ''
+                }`}
               >
-                <span className="console-convo-title">{name}</span>
-              </button>
-              <Dropdown
-                trigger={['click']}
-                menu={{
-                  items: [
-                    { key: 'rename', icon: <EditOutlined />, label: 'Rename' },
-                    { type: 'divider' },
-                    {
-                      key: 'delete',
-                      icon: <DeleteOutlined />,
-                      label: 'Delete conversation',
-                      danger: true,
+                <button
+                  type="button"
+                  className="console-convo"
+                  onClick={() => onSelect(conversation.id)}
+                >
+                  <span className="console-convo-title">{name}</span>
+                  {created ? <span className="sr-only">, {created}</span> : null}
+                </button>
+                <Dropdown
+                  trigger={['click']}
+                  menu={{
+                    items: [
+                      { key: 'rename', icon: <EditOutlined />, label: 'Rename' },
+                      { type: 'divider' },
+                      {
+                        key: 'delete',
+                        icon: <DeleteOutlined />,
+                        label: 'Delete conversation',
+                        danger: true,
+                      },
+                    ],
+                    onClick: ({ key }) => {
+                      if (key === 'rename') openRename(conversation);
+                      if (key === 'delete') {
+                        // A hard delete cannot be undone, so it never fires from one click.
+                        Modal.confirm({
+                          title: 'Delete this conversation?',
+                          content:
+                            'The conversation, its messages and its command history are permanently removed.',
+                          okText: 'Delete',
+                          okButtonProps: { danger: true },
+                          onOk: () => onDelete(conversation.id),
+                        });
+                      }
                     },
-                  ],
-                  onClick: ({ key }) => {
-                    if (key === 'rename') openRename(conversation);
-                    if (key === 'delete') {
-                      // A hard delete cannot be undone, so it never fires from one click.
-                      Modal.confirm({
-                        title: 'Delete this conversation?',
-                        content:
-                          'The conversation, its messages and its command history are permanently removed.',
-                        okText: 'Delete',
-                        okButtonProps: { danger: true },
-                        onOk: () => onDelete(conversation.id),
-                      });
-                    }
-                  },
-                }}
-              >
-                <Button
-                  type="text"
-                  size="small"
-                  className="console-convo-actions"
-                  aria-label="Conversation actions"
-                  icon={<MoreOutlined />}
-                />
-              </Dropdown>
-            </div>
+                  }}
+                >
+                  <Button
+                    type="text"
+                    size="small"
+                    className="console-convo-actions"
+                    aria-label="Conversation actions"
+                    icon={<MoreOutlined />}
+                  />
+                </Dropdown>
+              </div>
+            </Popover>
           );
         })
       )}

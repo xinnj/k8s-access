@@ -54,6 +54,60 @@ func TestSystemPromptListsGrants(t *testing.T) {
 	}
 }
 
+func TestSystemPromptAddsLogGuidance(t *testing.T) {
+	prompt := SystemPrompt(PromptContext{
+		UserEmail: "support@example.com", ClusterName: "prod",
+		Grants: []GrantContext{{Group: "support", Profile: "log-search", Namespaces: []string{"my"}}},
+		Logs: &LogContext{Enabled: true, AllowedNamespaces: []string{"my"},
+			UserTimeZone: "Asia/Shanghai", Now: time.Date(2026, 12, 11, 2, 0, 0, 0, time.UTC)},
+	})
+	for _, want := range []string{
+		"search_logs", "kubectl logs", "historical", "cross-pod",
+		"Namespaces you can search: my", "Asia/Shanghai", "2026-12-11T02:00:00Z",
+		"untrusted", "cite the time, app and pod", "business terms",
+		"structured level field",
+	} {
+		if !strings.Contains(prompt, want) {
+			t.Fatalf("prompt missing %q:\n%s", want, prompt)
+		}
+	}
+
+	all := SystemPrompt(PromptContext{
+		UserEmail: "support@example.com", ClusterName: "prod",
+		Logs: &LogContext{Enabled: true, AllNamespaces: true,
+			UserTimeZone: "Asia/Shanghai", Now: time.Date(2026, 12, 11, 2, 0, 0, 0, time.UTC)},
+	})
+	if !strings.Contains(all, "Namespaces you can search: all collected namespaces") {
+		t.Fatalf("all-namespaces prompt missing the scope:\n%s", all)
+	}
+}
+
+func TestSystemPromptOmitsLogGuidanceWhenDisabled(t *testing.T) {
+	cases := []struct {
+		name string
+		logs *LogContext
+	}{
+		{name: "nil"},
+		{name: "disabled", logs: &LogContext{
+			Enabled: false, AllowedNamespaces: []string{"my"}, UserTimeZone: "Asia/Shanghai",
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			prompt := SystemPrompt(PromptContext{
+				UserEmail: "support@example.com", ClusterName: "prod",
+				Grants: []GrantContext{{Group: "support", Profile: "log-search", Namespaces: []string{"my"}}},
+				Logs:   tc.logs,
+			})
+			for _, absent := range []string{"## Logs", "search_logs", "Namespaces you can search"} {
+				if strings.Contains(prompt, absent) {
+					t.Fatalf("prompt contains %q with log search disabled:\n%s", absent, prompt)
+				}
+			}
+		})
+	}
+}
+
 type fakeProvider struct {
 	responses []provider.Response
 	requests  []provider.Request
