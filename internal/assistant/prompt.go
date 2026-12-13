@@ -73,6 +73,8 @@ func SystemPrompt(ctx PromptContext) string {
 
 	if ctx.Logs != nil && ctx.Logs.Enabled {
 		writeLogGuidance(&b, *ctx.Logs)
+	} else {
+		writeNoLogGuidance(&b)
 	}
 
 	b.WriteString("## Language\n")
@@ -99,6 +101,15 @@ func SystemPrompt(ctx PromptContext) string {
 	b.WriteString("- purpose: one sentence written to the user before this command; for an intermediate command say what you are doing and why, for the final command summarize what you found and what you are about to do.\n\n")
 	b.WriteString("Read-only commands run immediately. Mutating commands wait for the user's confirmation; explain what the command will change before proposing it.\n")
 	return b.String()
+}
+
+// writeNoLogGuidance tells the model what to do when log search is not available for this
+// user or cluster: never call the hidden tool, and either inspect a named pod with
+// kubectl logs or explain the limitation instead of ending the turn silently.
+func writeNoLogGuidance(b *strings.Builder) {
+	b.WriteString("## Log search\n")
+	b.WriteString("- Log search is not available for this cluster or your access. Do not call the search_logs tool.\n")
+	b.WriteString("- If the user asks to search logs, use the run_command tool with kubectl logs for a named pod or container when their grant allows it. Otherwise tell the user that log search is unavailable and that an administrator can grant log-search access.\n\n")
 }
 
 // writeLogGuidance adds the log-search section: routing, scope, the prompt clock, and the

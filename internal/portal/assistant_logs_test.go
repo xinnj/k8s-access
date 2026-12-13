@@ -854,6 +854,52 @@ func TestAssistantRunLogToolSetupFailureContinues(t *testing.T) {
 	}
 }
 
+func TestAssistantRunWithoutLogGrantFallsBackFromLogSearch(t *testing.T) {
+	// The model asks for logs even though this user has no log-search grant. The run must
+	// not end with an empty answer: the prompt tells the model logs are unavailable, and a
+	// defensive fallback informs the user when the model still returns nothing.
+	ts, login, fakeProvider, _, conversationID := setupAssistantRunWith(t,
+		[]provider.Response{
+			logSearchToolTurn("ls-1", validLogSearchInput()),
+			textTurn(""),
+		}, nil, false)
+	_, conversation := loadLogRun(t, ts, conversationID)
+	saveTestLogSource(t, ts, conversation.ClusterID, true)
+	// Deliberately no addLogSearchGrant: the source exists but the user cannot search it.
+
+	resp := startAssistantRun(t, ts, login, conversationID, "search the logs for errors")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d", resp.StatusCode)
+	}
+	body := readBody(t, resp)
+	if len(fakeProvider.requests) == 0 {
+		t.Fatal("the provider was never called")
+	}
+	request := fakeProvider.requests[0]
+	if len(request.Tools) != 1 || request.Tools[0].Name != "run_command" {
+		t.Fatalf("tools = %+v, want only run_command without a log-search grant", request.Tools)
+	}
+	if !strings.Contains(request.System, "Log search is not available") {
+		t.Fatalf("the prompt does not tell the model log search is unavailable:\n%s", request.System)
+	}
+	if !strings.Contains(body, "Log search is not available") {
+		t.Fatalf("the run ended silently instead of informing the user:\n%s", body)
+	}
+
+	ctx := context.Background()
+	messages, err := ts.db.ListMessages(ctx, mustUUID(t, conversationID))
+	if err != nil {
+		t.Fatalf("ListMessages: %v", err)
+	}
+	if len(messages) == 0 {
+		t.Fatal("the conversation has no messages")
+	}
+	last := messages[len(messages)-1]
+	if last.Role != "assistant" || !strings.Contains(string(last.Content), "Log search is not available") {
+		t.Fatalf("the fallback was not stored as the last assistant message: %+v", last)
+	}
+}
+
 func TestAssistantRunWithoutLogSourceHasNoTool(t *testing.T) {
 	ts, login, fakeProvider, _, _, conversationID := setupAssistantLogRun(t,
 		[]provider.Response{textTurn("Hello.")}, nil, false)

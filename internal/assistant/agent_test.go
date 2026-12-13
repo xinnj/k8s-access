@@ -99,10 +99,14 @@ func TestSystemPromptOmitsLogGuidanceWhenDisabled(t *testing.T) {
 				Grants: []GrantContext{{Group: "support", Profile: "log-search", Namespaces: []string{"my"}}},
 				Logs:   tc.logs,
 			})
-			for _, absent := range []string{"## Logs", "search_logs", "Namespaces you can search"} {
+			for _, absent := range []string{"## Logs", "Namespaces you can search"} {
 				if strings.Contains(prompt, absent) {
 					t.Fatalf("prompt contains %q with log search disabled:\n%s", absent, prompt)
 				}
+			}
+			if !strings.Contains(prompt, "## Log search") ||
+				!strings.Contains(prompt, "Log search is not available") {
+				t.Fatalf("prompt does not explain that log search is unavailable:\n%s", prompt)
 			}
 		})
 	}

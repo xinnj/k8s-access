@@ -138,6 +138,7 @@ func RunAgent(ctx context.Context, cfg AgentConfig) ([]provider.Message, error) 
 		tools = append(tools, logToolDefinition())
 	}
 	searches := 0
+	logSearchUnavailable := false
 
 	for turn := 0; turn < maxTurns; turn++ {
 		response, err := cfg.Provider.Stream(ctx, provider.Request{
@@ -171,6 +172,9 @@ func RunAgent(ctx context.Context, cfg AgentConfig) ([]provider.Message, error) 
 		var results []provider.Block
 		for _, call := range calls {
 			if call.ToolName == logToolName {
+				if cfg.Logs == nil {
+					logSearchUnavailable = true
+				}
 				results = append(results, runLogSearch(ctx, cfg, call, &searches, emit))
 				continue
 			}
@@ -180,8 +184,36 @@ func RunAgent(ctx context.Context, cfg AgentConfig) ([]provider.Message, error) 
 		messages = append(messages, toolMessage)
 		added = append(added, toolMessage)
 	}
+	// A model can call search_logs even when it was not offered (for example after asking
+	// for logs without a log-search grant). If it then returns no prose, the user would see
+	// an empty turn; leave an explicit explanation instead.
+	if logSearchUnavailable && !hasAssistantText(added) {
+		const fallback = "Log search is not available for this cluster or your access. I can check logs for a named pod with a kubectl logs command instead. An administrator can grant you log-search access."
+		emit(Event{Type: "text_delta", Text: fallback})
+		fallbackMessage := provider.Message{
+			Role:    "assistant",
+			Content: []provider.Block{{Type: "text", Text: fallback}},
+		}
+		messages = append(messages, fallbackMessage)
+		added = append(added, fallbackMessage)
+	}
 	emit(Event{Type: "run_finished"})
 	return added, nil
+}
+
+// hasAssistantText reports whether the run produced any visible assistant prose.
+func hasAssistantText(messages []provider.Message) bool {
+	for _, message := range messages {
+		if message.Role != "assistant" {
+			continue
+		}
+		for _, block := range message.Content {
+			if block.Type == "text" && strings.TrimSpace(block.Text) != "" {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func runCommandTool() provider.Tool {
