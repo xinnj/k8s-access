@@ -24,6 +24,24 @@ func TestLocalModeServesSPAAtRoot(t *testing.T) {
 	if !strings.Contains(string(body), `window.__K8S_ACCESS_OIDC_ENABLED__ = "false"`) {
 		t.Fatalf("SPA OIDC mode was not injected: %s", body)
 	}
+	if !strings.Contains(string(body), `window.__K8S_ACCESS_MANAGE_ENABLED__ = "false"`) {
+		t.Fatalf("SPA manage mode was not injected: %s", body)
+	}
+}
+
+func TestManageFlagInjectedInSPA(t *testing.T) {
+	ts := newTestServer(t, func(cfg *Config) {
+		cfg.ManageEnabled = true
+	})
+	resp, err := ts.client.Get(ts.baseURL + "/")
+	if err != nil {
+		t.Fatalf("GET root: %v", err)
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(resp.Body)
+	if !strings.Contains(string(body), `window.__K8S_ACCESS_MANAGE_ENABLED__ = "true"`) {
+		t.Fatalf("SPA manage mode was not injected: %s", body)
+	}
 }
 
 func TestOIDCModeRedirectsRootAndLoginToProvider(t *testing.T) {

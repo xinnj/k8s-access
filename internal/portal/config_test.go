@@ -32,6 +32,9 @@ func TestLoadConfigDefaults(t *testing.T) {
 	if cfg.OIDCEnabled {
 		t.Fatal("OIDCEnabled = true, want false")
 	}
+	if cfg.ManageEnabled {
+		t.Fatal("ManageEnabled = true, want false")
+	}
 	if cfg.LocalLoginMode() != LocalLoginAll {
 		t.Fatalf("LocalLoginMode = %v, want all", cfg.LocalLoginMode())
 	}
@@ -201,5 +204,28 @@ func TestLoadConfigBuildsDatabaseURLFromPGEnv(t *testing.T) {
 	}
 	if parsed.Query().Get("sslmode") != "disable" {
 		t.Fatalf("DatabaseURL sslmode = %q", parsed.Query().Get("sslmode"))
+	}
+}
+
+func TestLoadConfigManageEnabled(t *testing.T) {
+	cfg, err := LoadConfig(env(map[string]string{
+		"DATABASE_URL":   "postgres://example",
+		"MANAGE_ENABLED": "true",
+	}))
+	if err != nil {
+		t.Fatalf("LoadConfig: %v", err)
+	}
+	if !cfg.ManageEnabled {
+		t.Fatal("ManageEnabled = false, want true")
+	}
+}
+
+func TestLoadConfigRejectsBadManageFlag(t *testing.T) {
+	_, err := LoadConfig(env(map[string]string{
+		"DATABASE_URL":   "postgres://example",
+		"MANAGE_ENABLED": "yes",
+	}))
+	if err == nil {
+		t.Fatal("LoadConfig accepted MANAGE_ENABLED=yes")
 	}
 }

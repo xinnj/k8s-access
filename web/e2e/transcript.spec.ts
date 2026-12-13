@@ -61,7 +61,23 @@ async function signedIn(page: Page, fixtures: Fixtures = {}) {
     route.fulfill({
       status: 200,
       contentType: 'application/json',
-      body: JSON.stringify({ clusters: [], orphaned_clusters: [] }),
+      body: JSON.stringify({
+        clusters: [
+          {
+            id: 'c1',
+            name: 'prod',
+            description: 'Production',
+            access_mode: 'direct',
+            validation_state: 'Ready',
+            disabled: false,
+            has_access: true,
+            can_create: true,
+            grants: [],
+            kubeconfigs: [],
+          },
+        ],
+        orphaned_clusters: [],
+      }),
     }),
   );
   const all: Fixtures = {
@@ -153,9 +169,9 @@ test('a canceled run adds no card to the transcript', async ({ page }) => {
   await expect(page.getByText('Canceled before it ran.')).toHaveCount(0);
 });
 
-test('a conversation opened by URL is named even when the list is stale', async ({ page }) => {
+test('a conversation opened by URL loads even when the list is stale', async ({ page }) => {
   // The conversation list was fetched before this conversation existed (a fresh one
-  // opened from the URL). The title bar must still name it and search must work.
+  // opened from the URL). The transcript must still load and search must work.
   await signedIn(page, {
     '/api/v1/me/assistant/conversations': { conversations: [] },
   });
@@ -164,8 +180,9 @@ test('a conversation opened by URL is named even when the list is stale', async 
   await page.evaluate(() => {
     location.hash = '#/console?cluster=c1&conversation=conv1';
   });
-  await expect(page.locator('.console-tb-title')).toHaveText('existing chat');
-  await expect(page.getByRole('textbox', { name: 'Search this conversation' })).toBeVisible();
+  await expect(page.getByText('Here they are.')).toBeVisible();
+  await page.getByRole('button', { name: 'Search in conversation' }).click();
+  await expect(page.getByRole('textbox', { name: 'Search this conversation' })).toBeFocused();
 });
 
 test('a missing conversation falls back to the newest without an error', async ({ page }) => {
@@ -180,7 +197,9 @@ test('a missing conversation falls back to the newest without an error', async (
     }),
   );
   await page.goto('/#/console?cluster=c1&conversation=gone');
-  await expect(page.locator('.console-tb-title')).toHaveText('existing chat');
+  await expect(
+    page.locator('.console-convo-row.selected .console-convo-title'),
+  ).toHaveText('existing chat');
   await expect(page.getByText('conversation not found')).toHaveCount(0);
   await expect(page).toHaveURL(/conversation=conv1/);
 });
@@ -543,6 +562,7 @@ test('search opens a folded trace at the matching step', async ({ page }) => {
   await page.goto('/#/console?cluster=c1&conversation=conv1');
   await expect(page.getByText('查找 ingress-nginx 的 Pod')).toHaveCount(0);
 
+  await page.getByRole('button', { name: 'Search in conversation' }).click();
   await page.getByRole('textbox', { name: /search this conversation/i }).fill('查找 ingress');
   await expect(page.getByText('查找 ingress-nginx 的 Pod')).toBeVisible();
   await expect(page.locator('mark.search-current')).toHaveCount(1);
@@ -1087,7 +1107,7 @@ test('a line cut off sideways shows Expand, which widens the card', async ({ pag
   // Only the width is hidden, yet the action is offered.
   await expect(page.getByRole('button', { name: 'Expand' })).toBeVisible();
   await page.getByRole('button', { name: 'Expand' }).click();
-  await expect(page.getByRole('button', { name: 'Collapse' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Collapse', exact: true })).toBeVisible();
   const after = await card.boundingBox();
   const scroller = await page.locator('.console-thread-scroll').evaluate((el) => ({
     clientWidth: el.clientWidth,
@@ -1104,7 +1124,7 @@ test('a line cut off sideways shows Expand, which widens the card', async ({ pag
   expect(overflow).toBe(false);
   // Pre formatting is kept: long lines still do not wrap.
   await expect(page.locator('.cmd-out pre')).toHaveCSS('white-space', 'pre');
-  await page.getByRole('button', { name: 'Collapse' }).click();
+  await page.getByRole('button', { name: 'Collapse', exact: true }).click();
   const collapsed = await card.boundingBox();
   expect(collapsed!.width).toBeCloseTo(before!.width, 0);
 });

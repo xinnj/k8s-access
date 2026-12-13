@@ -1,10 +1,19 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Avatar, Button, Layout, Menu, Popover, Spin, Tag, message, type MenuProps } from 'antd';
 import {
-  AppstoreOutlined,
+  Avatar,
+  Button,
+  Layout,
+  Menu,
+  Popover,
+  Spin,
+  Tag,
+  Tooltip,
+  message,
+  type MenuProps,
+} from 'antd';
+import {
   AuditOutlined,
   CloudServerOutlined,
-  CodeOutlined,
   LogoutOutlined,
   MenuFoldOutlined,
   MenuUnfoldOutlined,
@@ -17,31 +26,31 @@ import {
 } from '@ant-design/icons';
 import {
   OIDC_ENABLED,
-  fetchConsoleClusters,
-  fetchConsoleStatus,
+  fetchAccess,
   fetchConversations,
   fetchMe,
   logout,
   redirectToSSO,
-  type ConsoleCluster,
+  type ClusterAccess,
   type Me,
 } from './api';
 import BrandMark from './components/BrandMark';
 import LoginPage from './pages/LoginPage';
 import ChangePasswordPage from './pages/ChangePasswordPage';
-import AccessPage from './pages/AccessPage';
+import MyKubeconfigsPage from './pages/MyKubeconfigsPage';
 import UsersPage from './pages/UsersPage';
 import GroupsPage from './pages/GroupsPage';
 import PoliciesPage from './pages/PoliciesPage';
 import ClustersPage from './pages/ClustersPage';
 import AuditPage from './pages/AuditPage';
-import ConsolePage from './pages/ConsolePage';
+import ClusterPage from './pages/ClusterPage';
 import AssistantSettingsPage from './pages/AssistantSettingsPage';
 import RetentionSettingsPage from './pages/RetentionSettingsPage';
+import { clusterTabHash, parseHash, type AppRoute } from './routes';
+import { readSiderRail, writeSiderRail } from './sider';
 
 const { Sider, Content } = Layout;
 
-const userItems = [{ key: '/access', icon: <AppstoreOutlined />, label: 'My access' }];
 const adminItems = [
   { key: '/admin/users', icon: <UserOutlined />, label: 'Users' },
   { key: '/admin/groups', icon: <TeamOutlined />, label: 'Groups' },
@@ -66,22 +75,31 @@ function currentRoute(): string {
   return hash.split('?')[0];
 }
 
-/** The cluster named in the console hash, e.g. #/console?cluster=c1. */
-function clusterFromHash(): string {
-  const query = window.location.hash.replace(/^#/, '').split('?')[1] ?? '';
-  return new URLSearchParams(query).get('cluster') ?? '';
-}
 
 export default function App() {
   const [me, setMe] = useState<Me | null>(null);
   const [loading, setLoading] = useState(true);
   const [collapsed, setCollapsed] = useState(false);
+  const [isMobile, setIsMobile] = useState(false);
+  const [siderRail, setSiderRail] = useState(readSiderRail);
   const [route, setRoute] = useState(currentRoute());
+  const [parsed, setParsed] = useState<AppRoute>(() => parseHash(window.location.hash));
   const [openKeys, setOpenKeys] = useState<string[]>([]);
-  const [selectedCluster, setSelectedCluster] = useState(clusterFromHash());
-  const [consoleAvailable, setConsoleAvailable] = useState(false);
-  const [clusters, setClusters] = useState<ConsoleCluster[]>([]);
+  const [profileOpen, setProfileOpen] = useState(false);
+  const [navLoaded, setNavLoaded] = useState(false);
+  const [accessClusters, setAccessClusters] = useState<ClusterAccess[]>([]);
   const [clusterCounts, setClusterCounts] = useState<Record<string, number>>({});
+
+  const siderCollapsed = isMobile ? collapsed : siderRail;
+  const toggleSider = useCallback(() => {
+    if (isMobile) {
+      setCollapsed((value) => !value);
+      return;
+    }
+    const next = !siderRail;
+    setSiderRail(next);
+    writeSiderRail(next);
+  }, [isMobile, siderRail]);
 
   const loadMe = async () => {
     try {
@@ -100,8 +118,7 @@ export default function App() {
     void loadMe();
     const onHashChange = () => {
       setRoute(currentRoute());
-      // The route alone does not change when only the cluster does, so track it too.
-      setSelectedCluster(clusterFromHash());
+      setParsed(parseHash(window.location.hash));
     };
     window.addEventListener('hashchange', onHashChange);
     return () => window.removeEventListener('hashchange', onHashChange);
@@ -116,40 +133,19 @@ export default function App() {
     setRoute('/settings/ai-provider');
   }, [route]);
 
-  // The route opens the relevant submenu; elsewhere the user controls it. The console
-  // must close when the sidebar collapses: at width 0 antd would float a popup with no
-  // visible trigger.
+  // The route opens the relevant submenu; elsewhere the user controls it. A collapsed
+  // sidebar must close open submenus: antd would otherwise float a popup with no trigger.
   useEffect(() => {
-    if (collapsed) {
+    if (siderCollapsed) {
       setOpenKeys([]);
-      return;
-    }
-    if (route === '/console') {
-      setOpenKeys(['/console']);
       return;
     }
     if (route.startsWith('/settings')) {
       setOpenKeys(['/settings']);
     }
-  }, [route, collapsed]);
+  }, [route, siderCollapsed]);
 
   const isAdmin = Boolean(me?.user.is_admin);
-  useEffect(() => {
-    if (!me) return;
-    let cancelled = false;
-    // The console entry is hidden only when the console cannot run at all; AI being off
-    // does not remove it, because typed commands still work.
-    void fetchConsoleStatus()
-      .then((status) => {
-        if (!cancelled) setConsoleAvailable(status.console_available);
-      })
-      .catch(() => {
-        if (!cancelled) setConsoleAvailable(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [me]);
 
   useEffect(() => {
     if (me && !isAdmin && (route.startsWith('/admin') || route.startsWith('/settings'))) {
@@ -162,78 +158,126 @@ export default function App() {
   // conversation, so the numbers do not go stale.
   const loadConsoleNav = useCallback(async () => {
     try {
-      const [clusterResponse, conversationResponse] = await Promise.all([
-        fetchConsoleClusters(),
-        fetchConversations(),
+      const [accessResponse, conversationResponse] = await Promise.all([
+        fetchAccess(),
+        // Counts are decoration: a failure here must not hide the clusters or the landing.
+        fetchConversations().catch(() => ({ conversations: [] })),
       ]);
-      setClusters(clusterResponse.clusters);
+      setAccessClusters(accessResponse.clusters);
       const counts: Record<string, number> = {};
       for (const conversation of conversationResponse.conversations) {
         counts[conversation.cluster_id] = (counts[conversation.cluster_id] ?? 0) + 1;
       }
       setClusterCounts(counts);
     } catch {
-      // The console page reports its own errors; the nav keeps the data it already has.
+      // The pages report their own errors; the nav keeps the data it already has.
+    } finally {
+      setNavLoaded(true);
     }
   }, []);
 
   useEffect(() => {
-    if (!me || !consoleAvailable) return;
+    if (!me) return;
     void loadConsoleNav();
-  }, [me, consoleAvailable, loadConsoleNav]);
+  }, [me, loadConsoleNav]);
+
+  const accessNavClusters = useMemo(
+    () => accessClusters.filter((cluster) => cluster.has_access && !cluster.disabled),
+    [accessClusters],
+  );
+
+  // #/ is the cluster workspace. Pick the first reachable cluster once the nav is loaded;
+  // with none, fall back to the kubeconfig cleanup page.
+  useEffect(() => {
+    if (parsed.name !== 'home' || loading || !me || !navLoaded) return;
+    const first = accessNavClusters[0];
+    const target = first ? `#/cluster/${first.id}` : '#/access';
+    if (window.location.hash === target) return;
+    window.history.replaceState(null, '', target);
+    setParsed(parseHash(target));
+    setRoute(currentRoute());
+  }, [parsed.name, loading, me, navLoaded, accessNavClusters]);
+
+  // Old console bookmarks keep their conversation. replaceState keeps the legacy URL out of
+  // the Back history, so Back does not bounce the user forward again.
+  useEffect(() => {
+    if (parsed.name !== 'legacyConsole') return;
+    const target = clusterTabHash(parsed.clusterID, 'console', parsed.conversation);
+    window.history.replaceState(null, '', target);
+    setParsed(parseHash(target));
+    setRoute(currentRoute());
+  }, [parsed]);
+
+  // Bare #/console opens the first accessible cluster's Console tab; the workspace decides
+  // whether that tab exists. With no clusters, the cleanup page explains where to go.
+  useEffect(() => {
+    if (parsed.name !== 'consoleHome' || loading || !me || !navLoaded) return;
+    const first = accessNavClusters[0];
+    const target = first ? clusterTabHash(first.id, 'console') : '#/access';
+    window.history.replaceState(null, '', target);
+    setParsed(parseHash(target));
+    setRoute(currentRoute());
+    if (!first) message.info('No cluster is available for the console.');
+  }, [parsed.name, loading, me, navLoaded, accessNavClusters]);
 
   const clusterItems = useMemo(
     () =>
-      clusters.map((cluster) => ({
-        key: `/console?cluster=${cluster.id}`,
-        label: (
-          <span className="console-nav-cluster">
-            <span className="console-nav-dot" aria-hidden="true" />
-            <span className="console-nav-name">{cluster.name}</span>
-            {clusterCounts[cluster.id] ? (
-              <span className="console-nav-count">{clusterCounts[cluster.id]}</span>
-            ) : null}
-          </span>
-        ),
-      })),
-    [clusters, clusterCounts],
+      accessNavClusters.map((cluster) => {
+        const name = <span className="console-nav-name">{cluster.name}</span>;
+        return {
+          key: `/cluster/${cluster.id}`,
+          icon: <span className="console-nav-dot" aria-hidden="true" />,
+          label: (
+            <span className="console-nav-cluster">
+              {cluster.description ? (
+                <Tooltip title={cluster.description} placement="right">
+                  {name}
+                </Tooltip>
+              ) : (
+                name
+              )}
+              {cluster.validation_state !== 'Ready' ? (
+                <Tag color="gold" className="console-nav-status">
+                  {cluster.validation_state}
+                </Tag>
+              ) : null}
+              {clusterCounts[cluster.id] ? (
+                <span className="console-nav-count">{clusterCounts[cluster.id]}</span>
+              ) : null}
+            </span>
+          ),
+        };
+      }),
+    [accessNavClusters, clusterCounts],
   );
 
-  const menuItems = useMemo(() => {
-    let consoleItem: NonNullable<MenuProps['items']>[number] | null = null;
-    if (consoleAvailable) {
-      consoleItem = {
-        key: '/console',
-        icon: <CodeOutlined />,
-        label: (
-          <span
-            className="console-nav-label"
-            onClick={() => {
-              window.location.hash = '#/console';
-            }}
-          >
-            Cluster console
-          </span>
-        ),
-        ...(clusterItems.length > 0 ? { children: clusterItems } : {}),
-      };
+  const navigate = useCallback((hash: string, options?: { replace?: boolean }) => {
+    if (options?.replace) {
+      // A redirect must not consume Back: replace the entry and update the hash state by
+      // hand, because replaceState does not fire hashchange.
+      window.history.replaceState(null, '', hash);
+      setParsed(parseHash(hash));
+      setRoute(currentRoute());
+      return;
     }
-    return [
-      ...userItems,
-      ...(consoleItem ? [consoleItem] : []),
-      ...(isAdmin ? [{ type: 'group' as const, label: 'Administration', children: adminItems }] : []),
-    ];
-  }, [isAdmin, consoleAvailable, clusterItems]);
+    window.location.hash = hash;
+  }, []);
 
-  // The selected cluster's own key highlights that row; the submenu title highlights
-  // too, because Ant Design marks a submenu selected when one of its children is.
-  const selectedKeys = useMemo(() => {
-    if (route !== '/console') return [route];
-    if (selectedCluster && clusters.some((cluster) => cluster.id === selectedCluster)) {
-      return [`/console?cluster=${selectedCluster}`];
+  const menuItems = useMemo(() => {
+    const items: NonNullable<MenuProps['items']> = [];
+    if (clusterItems.length > 0) {
+      items.push({ type: 'group' as const, label: 'Clusters', children: clusterItems });
     }
-    return ['/console'];
-  }, [route, selectedCluster, clusters]);
+    if (isAdmin) {
+      items.push({ type: 'group' as const, label: 'Administration', children: adminItems });
+    }
+    return items;
+  }, [clusterItems, isAdmin]);
+
+  const selectedKeys = useMemo(() => {
+    if (parsed.name === 'cluster') return [`/cluster/${parsed.clusterID}`];
+    return [route];
+  }, [parsed, route]);
 
   // Stable identity: page effects use it as a dependency, and a new function on every
   // App render would refetch their data (and reset in-progress form edits).
@@ -269,42 +313,47 @@ export default function App() {
     );
   }
 
-  let page = <AccessPage onSessionExpired={sessionExpired} />;
-  switch (route) {
-    case '/admin/users':
-      page = <UsersPage oidcEnabled={OIDC_ENABLED} onSessionExpired={sessionExpired} />;
-      break;
-    case '/admin/groups':
-      page = <GroupsPage onSessionExpired={sessionExpired} />;
-      break;
-    case '/admin/policies':
-      page = <PoliciesPage onSessionExpired={sessionExpired} />;
-      break;
-    case '/admin/clusters':
-      page = <ClustersPage onSessionExpired={sessionExpired} />;
-      break;
-    case '/admin/audit':
-      page = <AuditPage onSessionExpired={sessionExpired} />;
-      break;
-    case '/console':
-      page = (
-        <ConsolePage
-          onSessionExpired={sessionExpired}
-          isAdmin={isAdmin}
-          clusters={clusters}
-          onConversationsChanged={() => void loadConsoleNav()}
-        />
-      );
-      break;
-    case '/settings/ai-provider':
-    case '/admin/assistant':
-      page = <AssistantSettingsPage onSessionExpired={sessionExpired} />;
-      break;
-    case '/settings/retention':
-      page = <RetentionSettingsPage onSessionExpired={sessionExpired} />;
-      break;
-    default:
-      page = <AccessPage onSessionExpired={sessionExpired} />;
+  // #/access and unknown routes fall back to the kubeconfig cleanup page.
+  let page = <MyKubeconfigsPage onSessionExpired={sessionExpired} isAdmin={isAdmin} />;
+  if (parsed.name === 'cluster') {
+    page = (
+      <ClusterPage
+        clusterID={parsed.clusterID}
+        tab={parsed.tab}
+        conversation={parsed.conversation}
+        isAdmin={isAdmin}
+        onNavigate={navigate}
+        onSessionExpired={sessionExpired}
+        onConversationsChanged={() => void loadConsoleNav()}
+      />
+    );
+  } else if (parsed.name === 'admin' || parsed.name === 'settings') {
+    switch (parsed.path) {
+      case '/admin/users':
+        page = <UsersPage oidcEnabled={OIDC_ENABLED} onSessionExpired={sessionExpired} />;
+        break;
+      case '/admin/groups':
+        page = <GroupsPage onSessionExpired={sessionExpired} />;
+        break;
+      case '/admin/policies':
+        page = <PoliciesPage onSessionExpired={sessionExpired} />;
+        break;
+      case '/admin/clusters':
+        page = <ClustersPage onSessionExpired={sessionExpired} />;
+        break;
+      case '/admin/audit':
+        page = <AuditPage onSessionExpired={sessionExpired} />;
+        break;
+      case '/settings/ai-provider':
+      case '/admin/assistant':
+        page = <AssistantSettingsPage onSessionExpired={sessionExpired} />;
+        break;
+      case '/settings/retention':
+        page = <RetentionSettingsPage onSessionExpired={sessionExpired} />;
+        break;
+      default:
+        page = <MyKubeconfigsPage onSessionExpired={sessionExpired} isAdmin={isAdmin} />;
+    }
   }
 
   const initials = (me.user.display_name || me.user.email)
@@ -321,18 +370,31 @@ export default function App() {
         className="app-sider"
         width={236}
         collapsible
-        collapsed={collapsed}
-        collapsedWidth={0}
+        collapsed={siderCollapsed}
+        collapsedWidth={isMobile ? 0 : 64}
         trigger={null}
         breakpoint="lg"
-        onBreakpoint={(broken) => setCollapsed(broken)}
+        onBreakpoint={(broken) => {
+          setIsMobile(broken);
+          if (broken) setCollapsed(true);
+        }}
       >
-        <div className="brand sider-brand">
-          <BrandMark size={28} />
-          <span>
-            k8s-access
-            <span className="brand-sub">Access platform</span>
-          </span>
+        <div className={`brand sider-brand${siderCollapsed ? ' rail' : ''}`}>
+          {!siderCollapsed ? <BrandMark size={28} /> : null}
+          {!siderCollapsed ? (
+            <span>
+              k8s-access
+              <span className="brand-sub">Access platform</span>
+            </span>
+          ) : null}
+          <button
+            type="button"
+            className="sider-toggle"
+            aria-label={siderCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+            onClick={toggleSider}
+          >
+            {siderCollapsed ? <MenuUnfoldOutlined /> : <MenuFoldOutlined />}
+          </button>
         </div>
         <Menu
           theme="dark"
@@ -343,7 +405,7 @@ export default function App() {
           // no visible trigger to close it, so the list must be closed then.
           openKeys={openKeys}
           onOpenChange={(keys) => {
-            if (!collapsed) setOpenKeys(keys);
+            if (!siderCollapsed) setOpenKeys(keys);
           }}
           items={menuItems}
           onClick={({ key }) => {
@@ -359,7 +421,9 @@ export default function App() {
             trigger="click"
             placement="rightTop"
             title="Your profile"
+            open={profileOpen}
             onOpenChange={(open) => {
+              setProfileOpen(open);
               if (open) void loadMe();
             }}
             content={
@@ -382,6 +446,13 @@ export default function App() {
                     <span className="muted small">No groups</span>
                   )}
                 </div>
+                <a
+                  className="profile-link"
+                  href="#/access"
+                  onClick={() => setProfileOpen(false)}
+                >
+                  My kubeconfigs
+                </a>
               </div>
             }
           >
@@ -410,7 +481,15 @@ export default function App() {
         </div>
       </Sider>
       <Layout>
-        <Content className={`app-content${route === '/console' ? ' app-content-console' : ''}`}>
+        <Content
+          className={`app-content${
+            parsed.name === 'cluster'
+              ? ' app-content-cluster'
+              : route === '/console'
+                ? ' app-content-console'
+                : ''
+          }`}
+        >
           <div className="mobile-bar">
             <Button
               type="text"

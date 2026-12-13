@@ -1,0 +1,219 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Alert, Button, Spin, Tag, message } from 'antd';
+import {
+  ApiError,
+  MANAGE_ENABLED,
+  fetchAccess,
+  fetchConsoleClusters,
+  fetchConsoleStatus,
+  type AccessResponse,
+  type ConsoleCluster,
+} from '../api';
+import { availableClusterTabs, defaultAvailableTab } from '../cluster/tabs';
+import { clusterTabHash, type ClusterTab } from '../routes';
+import AccessPanel from '../access/AccessPanel';
+import ConsolePage from './ConsolePage';
+
+interface ClusterPageProps {
+  clusterID: string;
+  tab: ClusterTab | null;
+  conversation: string;
+  isAdmin?: boolean;
+  onNavigate: (hash: string, options?: { replace?: boolean }) => void;
+  onSessionExpired: () => void;
+  onConversationsChanged?: () => void;
+}
+
+const TAB_LABELS: Record<ClusterTab, string> = {
+  manage: 'Manage',
+  console: 'Console',
+  access: 'Access',
+};
+
+export default function ClusterPage({
+  clusterID,
+  tab,
+  conversation,
+  isAdmin = false,
+  onNavigate,
+  onSessionExpired,
+  onConversationsChanged,
+}: ClusterPageProps) {
+  const [access, setAccess] = useState<AccessResponse | null>(null);
+  const [consoleClusters, setConsoleClusters] = useState<ConsoleCluster[]>([]);
+  const [consoleAvailable, setConsoleAvailable] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [visited, setVisited] = useState<ClusterTab[]>([]);
+
+  const load = useCallback(
+    async (showSpinner = false) => {
+      if (showSpinner) setLoading(true);
+      setError('');
+      try {
+        const [accessResponse, consoleResponse, status] = await Promise.all([
+          fetchAccess(),
+          fetchConsoleClusters().catch(() => ({ clusters: [] as ConsoleCluster[] })),
+          fetchConsoleStatus().catch(() => null),
+        ]);
+        setAccess(accessResponse);
+        setConsoleClusters(consoleResponse.clusters ?? []);
+        setConsoleAvailable(Boolean(status?.console_available));
+      } catch (err) {
+        if (err instanceof ApiError && err.status === 401) {
+          onSessionExpired();
+          return;
+        }
+        setError(err instanceof Error ? err.message : 'Could not load this cluster.');
+      } finally {
+        setLoading(false);
+      }
+    },
+    [clusterID, onSessionExpired],
+  );
+
+  useEffect(() => {
+    void load(true);
+  }, [load]);
+
+  useEffect(() => {
+    setVisited([]);
+  }, [clusterID]);
+
+  const cluster = access?.clusters.find((item) => item.id === clusterID) ?? null;
+  const consoleCluster = consoleClusters.find((item) => item.id === clusterID) ?? null;
+  const tabs = useMemo(
+    () =>
+      cluster
+        ? availableClusterTabs({
+            hasAccess: cluster.has_access,
+            disabled: cluster.disabled,
+            validationState: cluster.validation_state,
+            consoleAvailable,
+            consoleCluster: Boolean(consoleCluster),
+            manageEnabled: MANAGE_ENABLED,
+          })
+        : [],
+    [cluster, consoleAvailable, consoleCluster],
+  );
+  const activeTab = tab && tabs.includes(tab) ? tab : defaultAvailableTab(tabs);
+
+  // Stable identity: ConsolePage's data effects depend on this callback. An inline arrow
+  // would change on every render and make the conversation detail refetch on each one.
+  const handleConversationChange = useCallback(
+    (id: string) => onNavigate(clusterTabHash(clusterID, 'console', id)),
+    [clusterID, onNavigate],
+  );
+
+  useEffect(() => {
+    if (loading || !cluster || !activeTab || tab === activeTab) return;
+    // A direct link to a tab this cluster cannot show is replaced, not pushed, and it says
+    // why: silently swapping tabs is an anti-goal.
+    if (tab) {
+      message.info(`${TAB_LABELS[tab]} is not available; opened ${TAB_LABELS[activeTab]} instead.`);
+    }
+    onNavigate(clusterTabHash(clusterID, activeTab, conversation), { replace: true });
+  }, [loading, cluster, activeTab, tab, clusterID, conversation, onNavigate]);
+
+  useEffect(() => {
+    if (!activeTab) return;
+    setVisited((current) => (current.includes(activeTab) ? current : [...current, activeTab]));
+  }, [activeTab]);
+
+  if (loading) {
+    return (
+      <div className="cluster-unavailable">
+        <Spin />
+      </div>
+    );
+  }
+
+  if (error) {
+    return (
+      <div className="cluster-unavailable">
+        <Alert type="error" showIcon message={error} />
+        <Button onClick={() => onNavigate('#/')}>Back to clusters</Button>
+      </div>
+    );
+  }
+
+  if (!cluster || !cluster.has_access || cluster.disabled || !activeTab) {
+    return (
+      <div className="cluster-unavailable">
+        <Alert
+          type="warning"
+          showIcon
+          message="Cluster unavailable"
+          description="You no longer have access to this cluster, or it is disabled."
+        />
+        <Button onClick={() => onNavigate('#/')}>Back to clusters</Button>
+      </div>
+    );
+  }
+
+  return (
+    <div className="cluster-workspace">
+      <div className="cluster-strip">
+        <div className="cluster-crumb">
+          <a href="#/">Clusters</a>
+          <span aria-hidden="true"> / </span>
+          <strong>{cluster.name}</strong>
+          <Tag color={cluster.validation_state === 'Ready' ? 'green' : 'gold'}>
+            {cluster.validation_state}
+          </Tag>
+          <Tag color={cluster.access_mode === 'tunnel' ? 'cyan' : 'blue'}>
+            {cluster.access_mode}
+          </Tag>
+        </div>
+        <div className="cluster-pills" role="tablist" aria-label="Cluster workspace tabs">
+          {tabs.map((item) => (
+            <button
+              key={item}
+              type="button"
+              role="tab"
+              aria-selected={activeTab === item}
+              className={`cluster-pill${activeTab === item ? ' active' : ''}`}
+              onClick={() => onNavigate(clusterTabHash(clusterID, item, conversation))}
+            >
+              {TAB_LABELS[item]}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <div className="cluster-panes">
+        {visited.includes('console') && consoleCluster ? (
+          <div
+            className="cluster-pane cluster-pane-console"
+            role="tabpanel"
+            hidden={activeTab !== 'console'}
+          >
+            <ConsolePage
+              key={consoleCluster.id}
+              onSessionExpired={onSessionExpired}
+              isAdmin={isAdmin}
+              cluster={consoleCluster}
+              conversationID={conversation}
+              onConversationChange={handleConversationChange}
+              onConversationsChanged={onConversationsChanged}
+            />
+          </div>
+        ) : null}
+        {visited.includes('access') ? (
+          <div className="cluster-pane" role="tabpanel" hidden={activeTab !== 'access'}>
+            <AccessPanel
+              cluster={cluster}
+              onSessionExpired={onSessionExpired}
+              onChange={() => void load()}
+            />
+          </div>
+        ) : null}
+        {MANAGE_ENABLED && visited.includes('manage') ? (
+          <div className="cluster-pane" role="tabpanel" hidden={activeTab !== 'manage'}>
+            <div className="cluster-pane-placeholder">Manage</div>
+          </div>
+        ) : null}
+      </div>
+    </div>
+  );
+}

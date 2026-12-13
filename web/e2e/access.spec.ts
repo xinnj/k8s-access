@@ -87,7 +87,7 @@ test('shows the brand logo on the login page, sidebar and favicon', async ({ pag
 
   signedIn = true;
   await page.goto('/');
-  await expect(page.getByRole('heading', { name: 'My access' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'My kubeconfigs' })).toBeVisible();
   await expect(page.locator('.app-sider .brand-logo')).toBeVisible();
 });
 
@@ -154,8 +154,8 @@ test('creates, downloads and deletes a kubeconfig through the API', async ({ pag
     await route.fulfill({ status: 204 });
   });
 
-  await page.goto('/');
-  await expect(page.getByRole('heading', { name: 'My access' })).toBeVisible();
+  await page.goto('/#/cluster/cluster-1/access');
+  await expect(page.locator('.access-panel')).toBeVisible();
   await expect(page.getByText('prod-eu').first()).toBeVisible();
 
   await page.getByRole('button', { name: 'Create kubeconfig' }).first().click();
@@ -178,18 +178,10 @@ test('creates, downloads and deletes a kubeconfig through the API', async ({ pag
   await resultDialog.getByRole('button', { name: 'Done' }).click();
   await expect(resultDialog).toBeHidden();
 
-  // The card already draws the bottom edge. The table's last-row border would
-  // sit 4px above it and read as a second line.
-  await expect(
-    page
-      .locator('.cluster-kubeconfigs .ant-table-tbody > tr:last-child > td')
-      .first(),
-  ).toHaveCSS('border-bottom-width', '0px');
-
   const downloadRequest = page.waitForRequest(
     '**/k8s-access/api/v1/me/kubeconfigs/*/download',
   );
-  await page.locator('.cluster-kubeconfigs').getByRole('button', { name: 'Download' }).click();
+  await page.locator('.access-panel').getByRole('button', { name: 'Download' }).click();
   expect((await downloadRequest).url()).toContain(
     '/api/v1/me/kubeconfigs/kubeconfig-1/download',
   );
@@ -203,7 +195,7 @@ test('creates, downloads and deletes a kubeconfig through the API', async ({ pag
 
   await resultDialog.getByRole('button', { name: 'Done' }).click();
   await expect(resultDialog).toBeHidden();
-  await page.locator('.cluster-kubeconfigs').getByRole('button', { name: 'Delete' }).click();
+  await page.locator('.access-panel').getByRole('button', { name: 'Delete' }).click();
   const deleteRequest = page.waitForRequest(
     (request) =>
       request.url().includes('/k8s-access/api/v1/me/kubeconfigs/kubeconfig-1') &&
@@ -215,7 +207,7 @@ test('creates, downloads and deletes a kubeconfig through the API', async ({ pag
   );
 });
 
-test('labels grant columns and explains profiles on My access', async ({ page }) => {
+test('labels grant columns and explains profiles on the Access tab', async ({ page }) => {
   await page.route('**/k8s-access/api/v1/me', async (route) => {
     await route.fulfill({
       status: 200,
@@ -253,13 +245,10 @@ test('labels grant columns and explains profiles on My access', async ({ page })
     });
   });
 
-  await page.goto('/');
-  await expect(page.getByRole('heading', { name: 'My access' })).toBeVisible();
+  await page.goto('/#/cluster/cluster-1/access');
+  await expect(page.locator('.access-panel')).toBeVisible();
 
   const grants = page.locator('.cluster-grants');
-  const card = page.locator('.cluster-card').first();
-  await expect(card).toHaveCSS('border-top-color', 'rgb(213, 222, 232)');
-  await expect(card).toHaveCSS('box-shadow', /rgba\(15, 23, 42, 0\.06\) 0px 1px 3px/);
   await expect(grants).toHaveCSS('background-color', 'rgb(238, 242, 247)');
   await expect(grants.getByText('Profile', { exact: true })).toBeVisible();
   await expect(grants.getByText('Namespaces', { exact: true })).toBeVisible();
@@ -301,46 +290,13 @@ test('keeps a long profile name inside its tag border', async ({ page }) => {
     });
   });
 
-  await page.goto('/');
-  await expect(page.getByRole('heading', { name: 'My access' })).toBeVisible();
+  await page.goto('/#/cluster/cluster-1/access');
+  await expect(page.locator('.access-panel')).toBeVisible();
 
   const profileTag = page.locator('.grant-row .ant-tag').filter({ hasText: 'cluster-admin' });
   await expect(profileTag).toBeVisible();
   const overflow = await profileTag.evaluate((el) => el.scrollWidth - el.clientWidth);
   expect(overflow).toBeLessThanOrEqual(0);
-});
-
-test('shows the cluster description on the access page', async ({ page }) => {
-  await page.route('**/k8s-access/api/v1/me', async (route) => {
-    await route.fulfill({
-      status: 200,
-      contentType: 'application/json',
-      body: JSON.stringify({
-        user: admin,
-        groups: ['platform-admins'],
-        auth_method: 'local',
-      }),
-    });
-  });
-  await page.route('**/k8s-access/api/v1/me/access', async (route) => {
-    await route.fulfill({
-      status: 200,
-      contentType: 'application/json',
-      body: JSON.stringify({
-        clusters: [{ ...cluster, description: '生产环境 EU 集群 — 由平台团队维护' }],
-        orphaned_clusters: [],
-      }),
-    });
-  });
-
-  await page.goto('/');
-  await expect(page.getByRole('heading', { name: 'My access' })).toBeVisible();
-  const headerDescription = page.locator('.ant-card-head .cluster-description');
-  await expect(headerDescription).toHaveText('生产环境 EU 集群 — 由平台团队维护');
-  const nameBox = await page.locator('.ant-card-head .cluster-name').first().boundingBox();
-  const descriptionBox = await headerDescription.first().boundingBox();
-  expect(descriptionBox!.x).toBeCloseTo(nameBox!.x, 0);
-  expect(descriptionBox!.y).toBeGreaterThan(nameBox!.y);
 });
 
 test('creates a kubeconfig with no label when the label is blank', async ({ page }) => {
@@ -384,7 +340,8 @@ test('creates a kubeconfig with no label when the label is blank', async ({ page
     });
   });
 
-  await page.goto('/');
+  await page.goto('/#/cluster/cluster-1/access');
+  await expect(page.locator('.access-panel')).toBeVisible();
   await page.getByRole('button', { name: 'Create kubeconfig' }).first().click();
   const dialog = page.getByRole('dialog', { name: /Create kubeconfig for prod-eu/ });
   await dialog.getByRole('button', { name: 'Create kubeconfig' }).click();
@@ -400,7 +357,7 @@ test('creates a kubeconfig with no label when the label is blank', async ({ page
   expect(download.suggestedFilename()).toBe('prod-eu.yaml');
 
   await resultDialog.getByRole('button', { name: 'Done' }).click();
-  const noLabel = page.locator('.cluster-kubeconfigs').getByText('no label', { exact: true });
+  const noLabel = page.locator('.access-panel').getByText('no label', { exact: true });
   await expect(noLabel).toHaveClass(/muted/);
 });
 
@@ -1188,7 +1145,7 @@ test('shows the current user groups in the profile popover', async ({ page }) =>
   });
 
   await page.goto('/');
-  await expect(page.getByRole('heading', { name: 'My access' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'My kubeconfigs' })).toBeVisible();
   await page.getByRole('button', { name: 'Open profile' }).click();
   const profile = page.locator('.profile-popover');
   await expect(profile).toBeVisible();
@@ -1633,7 +1590,7 @@ test('shows an orphaned kubeconfig with Delete only', async ({ page }) => {
   await page.goto('/');
   await expect(page.getByText('No current access').first()).toBeVisible();
   await expect(page.getByRole('button', { name: 'Create kubeconfig' })).toHaveCount(0);
-  await expect(page.getByRole('button', { name: 'Download' })).toBeDisabled();
+  await expect(page.getByRole('button', { name: 'Download' })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Delete' })).toBeVisible();
 });
 

@@ -67,7 +67,23 @@ async function signedIn(page: Page, fixtures: Fixtures = {}) {
     route.fulfill({
       status: 200,
       contentType: 'application/json',
-      body: JSON.stringify({ clusters: [], orphaned_clusters: [] }),
+      body: JSON.stringify({
+        clusters: [
+          {
+            id: 'c1',
+            name: 'prod',
+            description: 'Production',
+            access_mode: 'direct',
+            validation_state: 'Ready',
+            disabled: false,
+            has_access: true,
+            can_create: true,
+            grants: [],
+            kubeconfigs: [],
+          },
+        ],
+        orphaned_clusters: [],
+      }),
     }),
   );
   const all: Fixtures = {
@@ -267,8 +283,8 @@ test('Expand widens a sideways-cut log card and Collapse restores the column', a
   const before = await card.boundingBox();
   expect(before!.width).toBeCloseTo(thread!.width, 0);
 
-  await page.getByRole('button', { name: 'Expand' }).click();
-  await expect(page.getByRole('button', { name: 'Collapse' })).toBeVisible();
+  await page.getByRole('button', { name: 'Expand', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Collapse', exact: true })).toBeVisible();
   await expect(card).toHaveClass(/cmd-wide/);
   const after = await card.boundingBox();
   const scroller = await page.locator('.console-thread-scroll').evaluate((el) => ({
@@ -280,7 +296,7 @@ test('Expand widens a sideways-cut log card and Collapse restores the column', a
   expect(after!.width).toBeGreaterThan(before!.width + 100);
   expect(after!.x).toBeCloseTo(scroller.left, 0);
 
-  await page.getByRole('button', { name: 'Collapse' }).click();
+  await page.getByRole('button', { name: 'Collapse', exact: true }).click();
   await expect(card).not.toHaveClass(/cmd-wide/);
   const collapsed = await card.boundingBox();
   expect(collapsed!.width).toBeCloseTo(960, 0);
@@ -302,6 +318,6 @@ test('a cluster without a log source shows no Logs chip', async ({ page }) => {
     },
   });
   await page.goto('/#/console?cluster=c1');
-  await expect(page.locator('.console-titlebar').getByText('prod', { exact: true })).toBeVisible();
+  await expect(page.locator('.cluster-strip')).toContainText('prod');
   await expect(page.locator('.console-logs-chip')).toHaveCount(0);
 });

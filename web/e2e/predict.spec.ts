@@ -68,7 +68,23 @@ async function signedIn(page: Page, fixtures: Fixtures = {}) {
     route.fulfill({
       status: 200,
       contentType: 'application/json',
-      body: JSON.stringify({ clusters: [], orphaned_clusters: [] }),
+      body: JSON.stringify({
+        clusters: [
+          {
+            id: 'c1',
+            name: 'prod',
+            description: 'Production',
+            access_mode: 'direct',
+            validation_state: 'Ready',
+            disabled: false,
+            has_access: true,
+            can_create: true,
+            grants: [],
+            kubeconfigs: [],
+          },
+        ],
+        orphaned_clusters: [],
+      }),
     }),
   );
   const all: Fixtures = {

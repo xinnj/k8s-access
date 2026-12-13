@@ -72,6 +72,7 @@ func (s *Server) serveIndex(w http.ResponseWriter, r *http.Request) {
 	}
 	body := strings.ReplaceAll(string(data), "__K8S_ACCESS_BASE_PATH_VALUE__", s.cfg.BasePath)
 	body = strings.ReplaceAll(body, "__K8S_ACCESS_OIDC_ENABLED_VALUE__", strconv.FormatBool(s.cfg.OIDCEnabled))
+	body = strings.ReplaceAll(body, "__K8S_ACCESS_MANAGE_ENABLED_VALUE__", strconv.FormatBool(s.cfg.ManageEnabled))
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")

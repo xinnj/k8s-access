@@ -73,7 +73,23 @@ async function shell(page: Page, status = aiOn) {
     route.fulfill({
       status: 200,
       contentType: 'application/json',
-      body: JSON.stringify({ clusters: [], orphaned_clusters: [] }),
+      body: JSON.stringify({
+        clusters: [
+          {
+            id: 'c1',
+            name: 'prod',
+            description: 'Production',
+            access_mode: 'direct',
+            validation_state: 'Ready',
+            disabled: false,
+            has_access: true,
+            can_create: true,
+            grants: [],
+            kubeconfigs: [],
+          },
+        ],
+        orphaned_clusters: [],
+      }),
     }),
   );
   await page.route('**/k8s-access/api/v1/me/assistant/status**', (route) =>
@@ -94,9 +110,11 @@ async function shell(page: Page, status = aiOn) {
 /** An empty cluster: the list returns no rows; a create returns `newConversation`. */
 async function emptyCluster(page: Page) {
   let createBody: unknown = null;
+  let created = false;
   await page.route(/\/api\/v1\/me\/assistant\/conversations(\?.*)?$/, (route) => {
     if (route.request().method() === 'POST') {
       createBody = JSON.parse(route.request().postData() || '{}');
+      created = true;
       return route.fulfill({
         status: 200,
         contentType: 'application/json',
@@ -106,9 +124,16 @@ async function emptyCluster(page: Page) {
     return route.fulfill({
       status: 200,
       contentType: 'application/json',
-      body: JSON.stringify({ conversations: [] }),
+      body: JSON.stringify({ conversations: created ? [newConversation] : [] }),
     });
   });
+  await page.route(/\/api\/v1\/me\/assistant\/conversations\/conv-new$/, (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ conversation: newConversation, messages: [], tool_runs: [] }),
+    }),
+  );
   return {
     get createBody() {
       return createBody;
@@ -131,7 +156,9 @@ test('an empty cluster shows a guided empty state', async ({ page }) => {
   await expect.poll(() => created.createBody).toEqual({ cluster_id: 'c1', title: '' });
   await expect(page.getByRole('heading', { name: 'No conversations in prod yet' })).toBeHidden();
   // The new conversation is open before any message exists.
-  await expect(page.locator('.console-tb-title')).toHaveText('Untitled');
+  await expect(
+    page.locator('.console-convo-row.selected .console-convo-title'),
+  ).toHaveText('Untitled');
 });
 
 test('the first question starts a conversation and sends into it', async ({ page }) => {
@@ -197,13 +224,17 @@ test('the first question starts a conversation and sends into it', async ({ page
   // The page opened the new conversation before the stream began: the empty state is
   // gone and the question is already in the transcript.
   await expect(page.getByRole('heading', { name: 'No conversations in prod yet' })).toBeHidden();
-  await expect(page.getByText('why is it crashing?')).toBeVisible();
+  await expect(
+    page.locator('.console-msg.user').getByText('why is it crashing?'),
+  ).toBeVisible();
   await expect(page.getByText('Start a conversation before asking a question.')).toBeHidden();
 
   stream.resolve();
 
   await expect(page.getByText('The pod is OOMKilled.')).toBeVisible();
-  await expect(page.locator('.console-tb-title')).toHaveText('why is it crashing?');
+  await expect(
+    page.locator('.console-convo-row.selected .console-convo-title'),
+  ).toHaveText('why is it crashing?');
 });
 
 test('the first command starts a conversation before the stream begins', async ({ page }) => {
@@ -269,12 +300,14 @@ test('the first command starts a conversation before the stream begins', async (
 
   // The optimistic command is visible while the stream is still pending.
   await expect(page.getByRole('heading', { name: 'No conversations in prod yet' })).toBeHidden();
-  await expect(page.getByText('kubectl get pods')).toBeVisible();
+  await expect(page.locator('.console-msg').getByText('kubectl get pods').first()).toBeVisible();
 
   stream.resolve();
 
   await expect(page.locator('.cmd')).toBeVisible();
-  await expect(page.locator('.console-tb-title')).toHaveText('kubectl get pods');
+  await expect(
+    page.locator('.console-convo-row.selected .console-convo-title'),
+  ).toHaveText('kubectl get pods');
 });
 
 test('an AI-off empty cluster invites a command, not a question', async ({ page }) => {

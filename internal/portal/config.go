@@ -36,7 +36,8 @@ type Config struct {
 	DefaultAdminEmail    string
 	DefaultAdminPassword string
 
-	OIDCEnabled bool
+	OIDCEnabled   bool
+	ManageEnabled bool
 
 	EncryptionKey []byte
 	PublicURL     string
@@ -136,6 +137,13 @@ func LoadConfig(getenv func(string) string) (Config, error) {
 			return Config{}, fmt.Errorf("OIDC_ENABLED must be true or false: %q", value)
 		}
 		cfg.OIDCEnabled = enabled
+	}
+	if value := getenv("MANAGE_ENABLED"); value != "" {
+		enabled, err := strconv.ParseBool(value)
+		if err != nil {
+			return Config{}, fmt.Errorf("MANAGE_ENABLED must be true or false: %q", value)
+		}
+		cfg.ManageEnabled = enabled
 	}
 	cfg.OIDCIssuerURL = strings.TrimSpace(getenv("OIDC_ISSUER_URL"))
 	cfg.OIDCClientID = strings.TrimSpace(getenv("OIDC_CLIENT_ID"))

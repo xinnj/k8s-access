@@ -1,0 +1,123 @@
+import { expect, test, type Page } from '@playwright/test';
+
+const me = {
+  user: {
+    id: 'u1',
+    email: 'alex@example.com',
+    display_name: 'Alex Morgan',
+    enabled: true,
+    is_admin: false,
+    must_change_password: false,
+    sso_linked: false,
+  },
+  groups: ['platform'],
+  auth_method: 'local',
+};
+
+const clusters = [
+  {
+    id: 'c1',
+    name: 'prod-eu',
+    description: 'Production cluster',
+    access_mode: 'direct',
+    validation_state: 'Ready',
+    disabled: false,
+    has_access: true,
+    can_create: true,
+    grants: [{ group: 'platform', profile: 'read', namespaces: ['*'] }],
+    kubeconfigs: [],
+  },
+  {
+    id: 'c2',
+    name: 'dev-eu',
+    description: 'EU development cluster',
+    access_mode: 'tunnel',
+    validation_state: 'Pending',
+    disabled: false,
+    has_access: true,
+    can_create: false,
+    grants: [{ group: 'platform', profile: 'read', namespaces: ['*'] }],
+    kubeconfigs: [],
+  },
+];
+
+async function signedIn(page: Page) {
+  await page.route('**/k8s-access/api/v1/me', (route) =>
+    route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(me) }),
+  );
+  await page.route('**/k8s-access/api/v1/me/access', (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ clusters, orphaned_clusters: [] }),
+    }),
+  );
+  await page.route('**/k8s-access/api/v1/me/assistant/status', (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        enabled: true,
+        configured: true,
+        console_available: true,
+        ai_enabled: true,
+      }),
+    }),
+  );
+  await page.route('**/k8s-access/api/v1/me/assistant/clusters', (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        clusters: [{ id: 'c1', name: 'prod-eu', description: 'Production cluster' }],
+      }),
+    }),
+  );
+  await page.route('**/k8s-access/api/v1/me/assistant/conversations**', (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ conversations: [] }),
+    }),
+  );
+}
+
+test('the sidebar has one cluster section, descriptions and a persisted manual collapse', async ({
+  page,
+}) => {
+  await signedIn(page);
+  await page.goto('/#/cluster/c1/console');
+
+  const menu = page.getByRole('menu');
+  await expect(menu.getByText('My access')).toHaveCount(0);
+  await expect(page.locator('.ant-menu-item-group-title', { hasText: 'Clusters' })).toBeVisible();
+  await expect(menu.getByText('prod-eu')).toBeVisible();
+  await expect(menu.getByText('dev-eu')).toBeVisible();
+  // A non-Ready cluster keeps its entry but says why Console will be missing.
+  await expect(menu.getByRole('menuitem', { name: /dev-eu/ })).toContainText('Pending');
+
+  await menu.getByText('dev-eu').hover();
+  await expect(page.getByText('EU development cluster')).toBeVisible();
+
+  const before = await page.locator('.app-sider').boundingBox();
+  await page.getByRole('button', { name: 'Collapse sidebar' }).click();
+  await expect
+    .poll(async () => (await page.locator('.app-sider').boundingBox())?.width)
+    .toBeLessThan(before?.width ?? Number.POSITIVE_INFINITY);
+  // Wait for the rail transition to settle before comparing the persisted width.
+  await expect
+    .poll(async () => Math.round((await page.locator('.app-sider').boundingBox())?.width ?? 0))
+    .toBe(64);
+
+  // A tab change is not a collapse trigger.
+  await page.getByRole('tab', { name: 'Access' }).click();
+  await expect
+    .poll(async () => Math.round((await page.locator('.app-sider').boundingBox())?.width ?? 0))
+    .toBe(64);
+
+  await page.reload();
+  await expect(page.getByRole('menu')).toBeVisible();
+  await expect
+    .poll(async () => Math.round((await page.locator('.app-sider').boundingBox())?.width ?? 0))
+    .toBe(64);
+});

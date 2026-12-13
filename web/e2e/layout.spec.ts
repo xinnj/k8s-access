@@ -15,6 +15,23 @@ const me = {
 };
 
 const clusters = { clusters: [{ id: 'c1', name: 'prod', description: 'Production' }] };
+const accessClusters = {
+  clusters: [
+    {
+      id: 'c1',
+      name: 'prod',
+      description: 'Production',
+      access_mode: 'direct',
+      validation_state: 'Ready',
+      disabled: false,
+      has_access: true,
+      can_create: true,
+      grants: [],
+      kubeconfigs: [],
+    },
+  ],
+  orphaned_clusters: [],
+};
 const conversation = {
   id: 'conv1',
   cluster_id: 'c1',
@@ -74,7 +91,7 @@ async function signedIn(page: Page, fixtures: Fixtures = {}) {
     route.fulfill({
       status: 200,
       contentType: 'application/json',
-      body: JSON.stringify({ clusters: [], orphaned_clusters: [] }),
+      body: JSON.stringify(accessClusters),
     }),
   );
   const all: Fixtures = {
@@ -194,7 +211,7 @@ test('New conversation lives in the list panel', async ({ page }) => {
   expect(widths.button && widths.list).toBeTruthy();
   expect(widths.button!.width).toBeGreaterThan(widths.list!.width - 40);
   await expect(
-    page.locator('.console-titlebar').getByRole('button', { name: /new conversation/i }),
+    page.locator('.console-main').getByRole('button', { name: /new conversation/i }),
   ).toHaveCount(0);
 });
 

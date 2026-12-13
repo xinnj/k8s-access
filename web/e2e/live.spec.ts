@@ -28,10 +28,18 @@ async function signIn(page: Page) {
     await page.locator('input#password').fill(password!);
   }
   await page.getByRole('button', { name: /^sign in$/i }).click();
-  await expect(page.getByRole('heading', { name: 'My access' })).toBeVisible({
+  // The portal opens the first cluster's workspace, or My kubeconfigs when the account has
+  // no clusters; the shell is the common landing surface.
+  await expect(page.locator('.app-sider')).toBeVisible({
     // The first visit of a run can be slow (cold ingress, cold provider session).
     timeout: 60_000,
   });
+}
+
+/** The cluster id in a `#/cluster/<id>/...` hash, or '' for another route. */
+function clusterFromHash(hash: string): string {
+  const match = hash.match(/^#\/cluster\/([^/?]+)/);
+  return match ? decodeURIComponent(match[1]) : '';
 }
 
 /**
@@ -45,28 +53,23 @@ let suiteConversation = { cluster: '', id: '' };
 /** Signs in and opens the console on this suite run's conversation. */
 async function openConsole(page: Page) {
   await signIn(page);
+  // Bare console redirects to the first accessible cluster's Console tab.
   await page.goto(`${baseURL!}/#/console`);
-  // D36: the clusters are indented children of the Cluster console menu item.
   await expect(page.locator('.console-nav-cluster').first()).toBeVisible({ timeout: 30_000 });
   await expect(page.getByRole('textbox', { name: /command or question/i })).toBeVisible();
   await expect
-    .poll(
-      () => new URLSearchParams(new URL(page.url()).hash.split('?')[1] ?? '').get('cluster'),
-      { timeout: 30_000 },
-    )
-    .not.toBeNull();
+    .poll(() => clusterFromHash(new URL(page.url()).hash), { timeout: 30_000 })
+    .not.toBe('');
+  const cluster = clusterFromHash(new URL(page.url()).hash);
   // Create the suite conversation directly: clicking "New conversation" here races the
   // page's initial load, and the suite shares one admin account with anyone else using
   // the deployment: a follow stream, or a mutation waiting for an approval nobody clicks,
   // locks the newest conversation ("the console is still working") for as long as it runs.
   if (!suiteConversation.id) {
-    const created = await page.evaluate(async ({ basePath }) => {
-      const cluster = new URLSearchParams(location.hash.split('?')[1] ?? '').get('cluster');
-      if (!cluster) return { cluster: '', id: '', error: 'no cluster in the URL' };
+    const created = await page.evaluate(async ({ basePath, cluster }) => {
       const csrf =
         document.cookie
-          .split(';')
-          .map((value) => value.trim())
+          .split('; ')
           .find((value) => value.startsWith('k8s_access_csrf='))
           ?.slice('k8s_access_csrf='.length) ?? '';
       const response = await fetch(`${basePath}/api/v1/me/assistant/conversations`, {
@@ -78,12 +81,12 @@ async function openConsole(page: Page) {
       if (!response.ok) return { cluster, id: '', error: `status ${response.status}` };
       const body = await response.json();
       return { cluster, id: body.conversation?.id ?? '' };
-    }, { basePath });
+    }, { basePath, cluster });
     expect(created.id, `could not create a conversation: ${JSON.stringify(created)}`).toBeTruthy();
     suiteConversation = { cluster: created.cluster, id: created.id };
   }
   await page.goto(
-    `${baseURL!}/#/console?cluster=${suiteConversation.cluster}&conversation=${suiteConversation.id}`,
+    `${baseURL!}/#/cluster/${encodeURIComponent(suiteConversation.cluster)}/console?conversation=${encodeURIComponent(suiteConversation.id)}`,
   );
   await expect(page.getByRole('textbox', { name: /command or question/i })).toBeVisible();
   await page.waitForLoadState('networkidle');
@@ -102,15 +105,44 @@ async function runCommand(page: Page, command: string) {
   return card;
 }
 
-test('live portal: local login reaches My access', async ({ page }) => {
+test('live portal: sign-in reaches the workspace', async ({ page }) => {
   await signIn(page);
 });
 
-test('live console: the title bar names the cluster and the AI state', async ({ page }) => {
+test('live workspace: tabs, cluster status and My kubeconfigs', async ({ page }) => {
+  test.setTimeout(120_000);
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  await signIn(page);
+  await page.goto(`${baseURL!}/#/`);
+
+  // The home route opens a cluster: Access always exists, Manage is off in Phase 1.
+  const access = page.getByRole('tab', { name: 'Access' });
+  await expect(access).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByRole('tab', { name: 'Manage' })).toHaveCount(0);
+
+  await access.click();
+  await expect(page.locator('.cluster-status')).toBeVisible();
+  await expect(page.locator('.cluster-status')).toContainText('Cluster status');
+  await expect(page.locator('.cluster-status')).toContainText(/Connected|Pending|Degraded/);
+  const panelWidth = await page
+    .locator('.access-panel')
+    .evaluate((element) => element.getBoundingClientRect().width);
+  expect(panelWidth).toBeLessThanOrEqual(1200);
+
+  // The avatar menu, not the sidebar, owns kubeconfig cleanup.
+  await page.getByRole('button', { name: 'Open profile' }).click();
+  await page.getByRole('link', { name: 'My kubeconfigs' }).click();
+  await expect(page.getByRole('heading', { name: 'My kubeconfigs' })).toBeVisible();
+  const cleanupWidth = await page
+    .locator('.my-kubeconfigs-page')
+    .evaluate((element) => element.getBoundingClientRect().width);
+  expect(cleanupWidth).toBeLessThanOrEqual(1200);
+});
+
+test('live console: the workspace names the cluster and the AI state', async ({ page }) => {
   await openConsole(page);
-  const bar = page.locator('.console-titlebar');
-  await expect(bar.locator('.console-tb-cluster')).not.toBeEmpty();
-  await expect(bar.getByText(/AI (on|off)/)).toBeVisible();
+  await expect(page.locator('.cluster-strip')).toContainText('Ready');
+  await expect(page.locator('.console-list-label').getByText(/AI (on|off)/)).toBeVisible();
 });
 
 test('live console: a typed command runs and appears in the transcript', async ({ page }) => {
@@ -225,12 +257,13 @@ test('live console: search finds text inside a command card', async ({ page }) =
   const card = await runCommand(page, 'kubectl version');
   await expect(card).toContainText('exit 0', { timeout: 60_000 });
 
+  await page.getByRole('button', { name: 'Search in conversation' }).click();
   const search = page.getByRole('textbox', { name: 'Search this conversation' });
   await search.fill('Kustomize');
   await expect(page.locator('.console-search-count')).not.toHaveText('0 / 0');
   await page.getByRole('button', { name: 'Close search' }).click();
-  await expect(search).toHaveValue('');
-  await expect(page.locator('.console-search-pill .console-search-count')).toHaveCount(0);
+  await expect(search).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Search in conversation' })).toBeVisible();
 });
 
 test('live console: a follow streams live output and Stop marks it stopped', async ({ page }) => {

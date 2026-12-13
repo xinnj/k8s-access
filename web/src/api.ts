@@ -2,6 +2,7 @@ const rawBasePath = window.__K8S_ACCESS_BASE_PATH__;
 export const BASE_PATH =
   rawBasePath && !rawBasePath.includes('__K8S_ACCESS_BASE_PATH_VALUE__') ? rawBasePath : '/k8s-access';
 export const OIDC_ENABLED = window.__K8S_ACCESS_OIDC_ENABLED__ === 'true';
+export const MANAGE_ENABLED = window.__K8S_ACCESS_MANAGE_ENABLED__ === 'true';
 
 export class ApiError extends Error {
   status: number;

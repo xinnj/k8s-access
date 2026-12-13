@@ -1,19 +1,26 @@
 import { useCallback, useEffect, useRef } from 'react';
-import { Button, Input, type InputRef } from 'antd';
+import { Button, Input, Tooltip, type InputRef } from 'antd';
 import { CloseOutlined, DownOutlined, SearchOutlined, UpOutlined } from '@ant-design/icons';
 import type { SearchState } from './useTranscriptSearch';
 
 interface InlineSearchProps {
   search: SearchState;
+  /** "pill" is the legacy always-visible search; "icon" is the toolbar control. */
+  variant?: 'pill' | 'icon';
+}
+
+/** The shortcut shown in the icon tooltip. */
+export function searchShortcutLabel(): string {
+  const platform = typeof navigator !== 'undefined' ? navigator.platform : '';
+  return /Mac|iPhone|iPad|iPod/.test(platform) ? '⌘F' : 'Ctrl F';
 }
 
 /**
- * The conversation search, always present in the title bar as a pill. The closed state is
- * just the placeholder; a query folds the count, the arrows and the close button into the
- * same pill. Ctrl/Cmd+F focuses it; Escape clears it from anywhere. Closing from inside the
- * pill returns focus to where the search was opened from, never to the page body.
+ * The conversation search. In icon mode it is a 40×32 control in the toolbar that expands
+ * into the same input/count/arrows pill. Ctrl/Cmd+F opens it; Escape clears it. Closing
+ * from inside the pill returns focus to where the search was opened from.
  */
-export default function InlineSearch({ search }: InlineSearchProps) {
+export default function InlineSearch({ search, variant = 'pill' }: InlineSearchProps) {
   const inputRef = useRef<InputRef>(null);
   const pillRef = useRef<HTMLDivElement>(null);
   // The element focus returns to when the search closes. The pill stays mounted, but the
@@ -89,7 +96,7 @@ export default function InlineSearch({ search }: InlineSearchProps) {
   const total = search.matches.length;
   const shown = total === 0 ? 0 : search.current + 1;
 
-  return (
+  const pill = (
     <div
       ref={pillRef}
       className={`console-search-pill${active ? ' active' : ''}`}
@@ -157,4 +164,26 @@ export default function InlineSearch({ search }: InlineSearchProps) {
       ) : null}
     </div>
   );
+
+  if (variant === 'icon') {
+    if (!active) {
+      return (
+        <div className="console-search-wrap">
+          <Tooltip title={`Search in conversation · ${searchShortcutLabel()}`}>
+            <button
+              type="button"
+              className="console-search-button"
+              aria-label="Search in conversation"
+              onClick={openSearch}
+            >
+              <SearchOutlined />
+            </button>
+          </Tooltip>
+        </div>
+      );
+    }
+    return <div className="console-search-wrap open">{pill}</div>;
+  }
+
+  return pill;
 }

@@ -1,6 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, Button, Spin } from 'antd';
-import { ArrowDownOutlined, MessageOutlined, PlusOutlined } from '@ant-design/icons';
+import {
+  ArrowDownOutlined,
+  MenuFoldOutlined,
+  MenuUnfoldOutlined,
+  MessageOutlined,
+  PlusOutlined,
+} from '@ant-design/icons';
 import {
   ApiError,
   createConversation,
@@ -30,7 +36,6 @@ import {
 import InlineSearch from '../console/InlineSearch';
 import Transcript from '../console/Transcript';
 import { messageText, transcriptSearchItems, visibleRuns } from '../console/transcriptModel';
-import TitleBar from '../console/TitleBar';
 import { useTranscriptSearch } from '../console/useTranscriptSearch';
 import type { ConsoleEvent } from '../console/sse';
 const LIST_COLLAPSED_KEY = 'console.list.collapsed';
@@ -54,42 +59,28 @@ function writeListCollapsed(collapsed: boolean) {
 interface ConsolePageProps {
   onSessionExpired: () => void;
   isAdmin?: boolean;
-  /** The clusters the sidebar lists for this user; the page does not fetch them again. */
-  clusters: ConsoleCluster[];
+  /** The cluster this console is scoped to; the page does not select or switch clusters. */
+  cluster: ConsoleCluster | null;
+  /** The conversation named in the route, or '' for none. */
+  conversationID: string;
+  /** Called when the open conversation changes, so the route can preserve it. */
+  onConversationChange: (id: string) => void;
   /** Called after a conversation is created or removed, so the sidebar counts catch up. */
   onConversationsChanged?: () => void;
-}
-
-/** Reads the cluster id from the hash query, e.g. #/console?cluster=c1. */
-function clusterFromHash(): string {
-  const hash = window.location.hash.replace(/^#/, '');
-  const query = hash.split('?')[1] ?? '';
-  return new URLSearchParams(query).get('cluster') ?? '';
-}
-
-function conversationFromHash(): string {
-  const hash = window.location.hash.replace(/^#/, '');
-  const query = hash.split('?')[1] ?? '';
-  return new URLSearchParams(query).get('conversation') ?? '';
-}
-
-/** Keeps the cluster and the open conversation in the URL so a reload restores both. */
-function setHash(clusterId: string, conversationId: string) {
-  const params = new URLSearchParams({ cluster: clusterId });
-  if (conversationId) params.set('conversation', conversationId);
-  window.location.hash = `#/console?${params.toString()}`;
 }
 
 export default function ConsolePage({
   onSessionExpired,
   isAdmin = false,
-  clusters,
+  cluster,
+  conversationID,
+  onConversationChange,
   onConversationsChanged,
 }: ConsolePageProps) {
   const [status, setStatus] = useState<ConsoleStatus | null>(null);
   const [conversations, setConversations] = useState<ConsoleConversation[]>([]);
-  const [activeId, setActiveId] = useState(clusterFromHash());
-  const [activeConversation, setActiveConversation] = useState(conversationFromHash());
+  const activeId = cluster?.id ?? '';
+  const [activeConversation, setActiveConversation] = useState(conversationID);
   // A conversation created by the first Send has no stored messages yet. The detail
   // effect must not fetch it and replace the optimistic first message with an empty list.
   const freshConversation = useRef<string | null>(null);
@@ -100,6 +91,12 @@ export default function ConsolePage({
     activeConversationRef.current = id;
     setActiveConversation(id);
   }, []);
+  // The route owns the conversation; follow Back/Forward and tab switches.
+  useEffect(() => {
+    if (conversationID !== activeConversationRef.current) {
+      activateConversation(conversationID);
+    }
+  }, [conversationID, activateConversation]);
   const [messages, setMessages] = useState<ConsoleMessage[]>([]);
   const [toolRuns, setToolRuns] = useState<ToolRunDTO[]>([]);
   // The conversation's stored log searches, reloaded with the transcript.
@@ -184,7 +181,7 @@ export default function ConsolePage({
     const thread = threadRef.current;
     if (!thread || !stuckToBottom.current) return;
     thread.scrollTop = thread.scrollHeight;
-  }, [messages, toolRuns, loading, clusters.length, liveRun]);
+  }, [messages, toolRuns, loading, cluster?.id, liveRun]);
 
   // The transcript's scrollbar takes width from the thread but not from the composer
   // below it, so their right edges step apart. Mirror that width as a CSS variable and
@@ -214,7 +211,7 @@ export default function ConsolePage({
       observer.disconnect();
       window.removeEventListener('resize', sync);
     };
-  }, [loading, clusters.length, activeConversation]);
+  }, [loading, cluster?.id, activeConversation]);
 
   const jumpToLatest = () => {
     const thread = threadRef.current;
@@ -283,23 +280,6 @@ export default function ConsolePage({
     };
   }, [handleError]);
 
-  // Open the cluster named in the URL, or the first one the user can reach.
-  useEffect(() => {
-    if (activeId || clusters.length === 0) return;
-    setActiveId(clusters[0].id);
-    setHash(clusters[0].id, conversationFromHash());
-  }, [activeId, clusters]);
-
-  // The sidebar switches clusters by changing the hash, so the page follows the hash.
-  useEffect(() => {
-    const onHashChange = () => {
-      setActiveId(clusterFromHash());
-      activateConversation(conversationFromHash());
-    };
-    window.addEventListener('hashchange', onHashChange);
-    return () => window.removeEventListener('hashchange', onHashChange);
-  }, [activateConversation]);
-
   useEffect(() => {
     if (!activeId) return;
     let cancelled = false;
@@ -308,13 +288,14 @@ export default function ConsolePage({
         const response = await fetchConversations(activeId);
         if (cancelled) return;
         setConversations(response.conversations);
-        // The detail effect owns the conversation named in the URL, including the silent
+        // The detail effect owns the conversation named in the route, including the silent
         // fallback when retention pruned it. Adopting the newest row here would change
         // the open conversation first, cancel that request, and leave the dead id in the
-        // URL. Only an URL without a conversation picks the newest one.
-        if (conversationFromHash()) return;
+        // URL. Only a route without a conversation picks the newest one.
+        if (activeConversationRef.current) return;
         const fallback = response.conversations[0];
         activateConversation(fallback ? fallback.id : '');
+        onConversationChange(fallback ? fallback.id : '');
       } catch (err) {
         if (!cancelled) handleError(err);
       }
@@ -322,7 +303,7 @@ export default function ConsolePage({
     return () => {
       cancelled = true;
     };
-  }, [activeId, handleError, activateConversation]);
+  }, [activeId, handleError, activateConversation, onConversationChange]);
 
   // A conversation can vanish between loads: deleted in another tab, or pruned by the
   // retention worker while the tab stays open. The URL still names it, so every load
@@ -337,11 +318,11 @@ export default function ConsolePage({
       setConversations(list.conversations);
       const newest = list.conversations[0];
       activateConversation(newest ? newest.id : '');
-      setHash(activeId, newest ? newest.id : '');
+      onConversationChange(newest ? newest.id : '');
     } catch (err) {
       handleError(err);
     }
-  }, [activeId, handleError, activateConversation]);
+  }, [activeId, handleError, activateConversation, onConversationChange]);
 
   useEffect(() => {
     if (!activeConversation) {
@@ -441,7 +422,7 @@ export default function ConsolePage({
       const newest = list.conversations[0];
       if (!newest) return;
       activateConversation(newest.id);
-      setHash(activeId, newest.id);
+      onConversationChange(newest.id);
       const response = await fetchConversation(newest.id);
       setMessages(response.messages ?? []);
       setToolRuns(response.tool_runs ?? []);
@@ -455,7 +436,7 @@ export default function ConsolePage({
       }
       handleError(err);
     }
-  }, [activeId, dropMissingConversation, handleError, onConversationsChanged, activateConversation]);
+  }, [activeId, dropMissingConversation, handleError, onConversationsChanged, activateConversation, onConversationChange]);
 
   // The stream has closed and the server has stored the turn: reload the transcript, then
   // drop the live log cards. The reload's stored rows replace them where they sit, so
@@ -510,7 +491,7 @@ export default function ConsolePage({
         if (!conversationId) return;
         if (event.conversation_id && event.conversation_id !== open) {
           activateConversation(event.conversation_id);
-          setHash(activeId, event.conversation_id);
+          onConversationChange(event.conversation_id);
         }
         setConfirmation({
           conversationId,
@@ -537,7 +518,7 @@ export default function ConsolePage({
         setStreamNotice(event.reason ?? 'the run failed');
       }
     },
-    [activeId, refreshAfterRun, activateConversation],
+    [activeId, refreshAfterRun, activateConversation, onConversationChange],
   );
 
   const decide = useCallback(
@@ -568,7 +549,7 @@ export default function ConsolePage({
 
   const openConversation = (id: string) => {
     activateConversation(id);
-    setHash(activeId, id);
+    onConversationChange(id);
   };
 
   const createAndOpenConversation = useCallback(async () => {
@@ -590,10 +571,10 @@ export default function ConsolePage({
       return limit > 0 ? next.slice(0, limit) : next;
     });
     activateConversation(conversation.id);
-    setHash(activeId, conversation.id);
+    onConversationChange(conversation.id);
     onConversationsChanged?.();
     return conversation.id;
-  }, [activeId, activateConversation, onConversationsChanged, status?.conversation_limit]);
+  }, [activeId, activateConversation, onConversationChange, onConversationsChanged, status?.conversation_limit]);
 
   const startConversation = useCallback(async () => {
     try {
@@ -617,11 +598,11 @@ export default function ConsolePage({
       await reloadConversations();
       if (id === activeConversationRef.current) {
         activateConversation('');
-        setHash(activeId, '');
+        onConversationChange('');
       }
       onConversationsChanged?.();
     },
-    [activeConversation, activeId, reloadConversations, onConversationsChanged],
+    [activeConversation, activeId, reloadConversations, onConversationsChanged, onConversationChange],
   );
 
   const toggleList = () => {
@@ -631,19 +612,9 @@ export default function ConsolePage({
     });
   };
 
-  const activeCluster = useMemo(
-    () => clusters.find((cluster) => cluster.id === activeId),
-    [clusters, activeId],
-  );
-
   // Every hook must run before any early return: a useMemo below these returns changes
   // the hook count between renders and React throws "Rendered more hooks than during the
   // previous render" (error #310).
-  const activeConversationMeta = useMemo(
-    () => conversations.find((c) => c.id === activeConversation) ?? null,
-    [conversations, activeConversation],
-  );
-
   // A live run renders as one more card at the end of the transcript, with the same
   // badges a stored row carries.
   const liveDTO = useMemo(() => (liveRun ? liveRunDTO(liveRun) : null), [liveRun]);
@@ -703,17 +674,8 @@ export default function ConsolePage({
 
   return (
     <div className="console-page">
-      <TitleBar
-        cluster={activeCluster ?? null}
-        status={status}
-        conversation={activeConversationMeta}
-        logsAvailable={Boolean(activeCluster?.logs_available)}
-        listVisible={listVisible}
-        onToggleList={toggleList}
-        search={<InlineSearch search={search} />}
-      />
       {error ? <Alert type="error" showIcon message={error} /> : null}
-      {clusters.length === 0 ? (
+      {cluster === null ? (
         <Alert
           type="info"
           showIcon
@@ -726,6 +688,8 @@ export default function ConsolePage({
             <ConversationList
               conversations={conversations}
               activeId={activeConversation}
+              status={status}
+              logsAvailable={Boolean(cluster?.logs_available)}
               limit={status?.conversation_limit}
               onSelect={openConversation}
               onNew={() => void startConversation()}
@@ -734,6 +698,17 @@ export default function ConsolePage({
             />
           ) : null}
           <main className="console-main" ref={mainRef}>
+            <div className="console-conversation-tools">
+              <Button
+                type="text"
+                className="console-list-toggle"
+                aria-label={listVisible ? 'Hide conversation list' : 'Show conversation list'}
+                aria-pressed={!listVisible}
+                icon={listVisible ? <MenuFoldOutlined /> : <MenuUnfoldOutlined />}
+                onClick={toggleList}
+              />
+              <InlineSearch search={search} variant="icon" />
+            </div>
             <div className="console-thread-wrap">
               <div
                 className="console-thread-scroll"
@@ -761,7 +736,7 @@ export default function ConsolePage({
                     </div>
                     <h2>
                       {conversations.length === 0
-                        ? `No conversations in ${activeCluster?.name ?? 'this cluster'} yet`
+                        ? `No conversations in ${cluster?.name ?? 'this cluster'} yet`
                         : 'No conversation open'}
                     </h2>
                     <p>

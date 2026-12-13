@@ -23,6 +23,36 @@ const clusters = {
   ],
 };
 
+const accessClusters = {
+  clusters: [
+    {
+      id: 'c1',
+      name: 'prod',
+      description: 'Production',
+      access_mode: 'direct',
+      validation_state: 'Ready',
+      disabled: false,
+      has_access: true,
+      can_create: true,
+      grants: [],
+      kubeconfigs: [],
+    },
+    {
+      id: 'c2',
+      name: 'staging',
+      description: 'Staging',
+      access_mode: 'direct',
+      validation_state: 'Ready',
+      disabled: false,
+      has_access: true,
+      can_create: true,
+      grants: [],
+      kubeconfigs: [],
+    },
+  ],
+  orphaned_clusters: [],
+};
+
 type Fixtures = Record<string, unknown>;
 
 async function signedIn(page: Page, fixtures: Fixtures = {}) {
@@ -33,7 +63,7 @@ async function signedIn(page: Page, fixtures: Fixtures = {}) {
     route.fulfill({
       status: 200,
       contentType: 'application/json',
-      body: JSON.stringify({ clusters: [], orphaned_clusters: [] }),
+      body: JSON.stringify(accessClusters),
     }),
   );
   const all: Fixtures = {
@@ -68,7 +98,7 @@ test('the console uses the full workspace width on a wide screen', async ({ page
   await page.goto('/#/console?cluster=c1&conversation=conv1');
   // The old shell capped every page at 1440px; at 1920 the console must use the rest.
   const width = await page
-    .locator('.app-content-console')
+    .locator('.app-content-cluster')
     .evaluate((element) => element.getBoundingClientRect().width);
   expect(width).toBeGreaterThan(1500);
 });
@@ -103,7 +133,7 @@ test('an assistant answer stays a readable column on a wide screen', async ({ pa
   expect(width).toBeLessThan(1000);
 });
 
-test('shows clusters as indented children of the console menu item', async ({ page }) => {
+test('shows clusters in the sidebar and opens the routed one', async ({ page }) => {
   await signedIn(page);
   const conversations = page.waitForRequest(
     (request) =>
@@ -114,11 +144,10 @@ test('shows clusters as indented children of the console menu item', async ({ pa
   await page.goto('/#/console?cluster=c1');
   expect((await conversations).url()).toContain('cluster_id=c1');
 
-  // D36: the cluster list lives in the sidebar, indented under Cluster console.
-  const entry = page.locator('.ant-menu-submenu', { hasText: 'Cluster console' }).first();
-  await expect(entry.getByRole('menuitem', { name: /prod/i })).toBeVisible();
-  await expect(entry.getByRole('menuitem', { name: /staging/i })).toBeVisible();
-  await expect(entry.getByRole('menuitem', { name: /prod/i })).toHaveClass(
+  // One Clusters group; the selected cluster is marked in place.
+  await expect(page.getByRole('menuitem', { name: /prod/i })).toBeVisible();
+  await expect(page.getByRole('menuitem', { name: /staging/i })).toBeVisible();
+  await expect(page.getByRole('menuitem', { name: /prod/i })).toHaveClass(
     /ant-menu-item-selected/,
   );
 });
@@ -126,35 +155,31 @@ test('shows clusters as indented children of the console menu item', async ({ pa
 test('switching clusters in the sidebar re-queries that cluster and updates the URL', async ({ page }) => {
   await signedIn(page);
   await page.goto('/#/console?cluster=c1');
-  const entry = page.locator('.ant-menu-submenu', { hasText: 'Cluster console' }).first();
-  const staging = entry.getByRole('menuitem', { name: /staging/i });
+  const staging = page.getByRole('menuitem', { name: /staging/i });
   await expect(staging).toBeVisible();
   const switched = page.waitForRequest(
     (request) => request.url().includes('/conversations?cluster_id=c2'),
   );
   await staging.click();
   expect((await switched).url()).toContain('cluster_id=c2');
-  await expect(page).toHaveURL(/cluster=c2/);
+  await expect(page).toHaveURL(/\/cluster\/c2/);
 });
 
 test('a narrow window does not leave the cluster list floating as a popup', async ({ page }) => {
-  // Opening the console in a narrow window collapses the sider to width 0. The force-open
-  // submenu must not then float over the page as a popup: its trigger is gone, so there is
-  // no way to close it and it covers the conversation.
+  // Opening the workspace in a narrow window collapses the sider to width 0. The cluster
+  // list must not then float over the page without a visible trigger.
   await signedIn(page);
   await page.setViewportSize({ width: 800, height: 800 });
   await page.goto('/#/console?cluster=c1');
   await expect(page.locator('.ant-layout-sider')).toHaveClass(/ant-layout-sider-collapsed/);
   // Wait until the cluster data has rendered; before that there is nothing to pop up.
-  await expect(page.locator('.console-titlebar').getByText('prod', { exact: true })).toBeVisible();
+  await expect(page.locator('.cluster-strip')).toContainText('prod');
 
-  const submenu = page.locator('.sider-menu .ant-menu-submenu', { hasText: 'Cluster console' });
-  await expect(submenu).not.toHaveClass(/ant-menu-submenu-open/);
   await expect(page.locator('.ant-menu-submenu-popup:visible')).toHaveCount(0);
 
   // The mobile bar's toggle still opens the sidebar, with the cluster list inside it.
   await page.locator('.mobile-bar').getByRole('button').first().click();
-  await expect(submenu.getByRole('menuitem', { name: /prod/i })).toBeVisible();
+  await expect(page.getByRole('menuitem', { name: /prod/i })).toBeVisible();
 });
 
 test('the sidebar counts the active conversations of each cluster', async ({ page }) => {
@@ -174,12 +199,11 @@ test('the sidebar counts the active conversations of each cluster', async ({ pag
     },
   });
   await page.goto('/#/console?cluster=c1');
-  const entry = page.locator('.ant-menu-submenu', { hasText: 'Cluster console' }).first();
-  await expect(entry.getByRole('menuitem', { name: /prod/i })).toContainText('2');
-  await expect(entry.getByRole('menuitem', { name: /staging/i })).toContainText('1');
+  await expect(page.getByRole('menuitem', { name: /prod/i })).toContainText('2');
+  await expect(page.getByRole('menuitem', { name: /staging/i })).toContainText('1');
 });
 
-test('hides the console entry when the console is not configured', async ({ page }) => {
+test('hides the Console tab when the console is not configured', async ({ page }) => {
   await signedIn(page, {
     '/api/v1/me/assistant/status': {
       enabled: false,
@@ -188,11 +212,12 @@ test('hides the console entry when the console is not configured', async ({ page
       ai_enabled: false,
     },
   });
-  await page.goto('/');
-  await expect(page.getByRole('menuitem', { name: /cluster console/i })).toHaveCount(0);
+  await page.goto('/#/cluster/c1');
+  await expect(page.getByRole('tab', { name: 'Console' })).toHaveCount(0);
+  await expect(page.getByRole('tab', { name: 'Access' })).toBeVisible();
 });
 
-test('shows the console entry even when AI is off', async ({ page }) => {
+test('keeps the Console tab when AI is off', async ({ page }) => {
   // The console runs typed commands without the LLM, so AI being off must not hide it.
   await signedIn(page, {
     '/api/v1/me/assistant/status': {
@@ -202,11 +227,11 @@ test('shows the console entry even when AI is off', async ({ page }) => {
       ai_enabled: false,
     },
   });
-  await page.goto('/');
-  await expect(page.getByRole('menuitem', { name: /cluster console/i })).toBeVisible();
+  await page.goto('/#/cluster/c1');
+  await expect(page.getByRole('tab', { name: 'Console' })).toBeVisible();
 });
 
-test('shows a setup hint when the console page is opened but unavailable', async ({ page }) => {
+test('shows a setup hint when the console is unavailable and no cluster can host it', async ({ page }) => {
   await signedIn(page, {
     '/api/v1/me/assistant/status': {
       enabled: false,
@@ -215,6 +240,14 @@ test('shows a setup hint when the console page is opened but unavailable', async
       ai_enabled: false,
     },
   });
+  // No accessible cluster: the bare console falls back to My kubeconfigs.
+  await page.route('**/k8s-access/api/v1/me/access', (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ clusters: [], orphaned_clusters: [] }),
+    }),
+  );
   // The configure link is admin-only; override the signed-in user for this test.
   await page.route('**/k8s-access/api/v1/me', (route) =>
     route.fulfill({
@@ -224,6 +257,7 @@ test('shows a setup hint when the console page is opened but unavailable', async
     }),
   );
   await page.goto('/#/console');
+  await expect(page).toHaveURL(/#\/access$/);
   await expect(page.getByText(/console is not configured/i)).toBeVisible();
   await expect(page.getByRole('link', { name: /configure the ai provider/i })).toHaveAttribute(
     'href',
@@ -423,25 +457,16 @@ test('the mode chip follows the input', async ({ page }) => {
   await expect(page.getByRole('button', { name: 'Send' })).toBeVisible();
 });
 
-// ---- the title bar matches the mockup: cluster, AI flag, then the conversation ----
+// ---- the list header carries AI, the cluster strip carries the cluster name ----
 
-test('the title bar keeps the search action', async ({ page }) => {
+test('the AI flag lives in the conversation list header', async ({ page }) => {
   await signedIn(page);
   await page.goto('/#/console?cluster=c1');
-  await expect(
-    page.locator('.console-titlebar').getByRole('textbox', { name: /search this conversation/i }),
-  ).toBeVisible();
+  await expect(page.locator('.console-list-label').getByText('AI on')).toBeVisible();
+  await expect(page.locator('.cluster-strip')).toContainText('prod');
 });
 
-test('the title bar holds the cluster name and the AI flag', async ({ page }) => {
-  await signedIn(page);
-  await page.goto('/#/console?cluster=c1');
-  const bar = page.locator('.console-titlebar');
-  await expect(bar.getByText('prod', { exact: true })).toBeVisible();
-  await expect(bar.getByText('AI on')).toBeVisible();
-});
-
-test('the title bar shows the open conversation after a divider', async ({ page }) => {
+test('the conversation list marks the open conversation', async ({ page }) => {
   await signedIn(page, {
     '/api/v1/me/assistant/conversations': {
       conversations: [
@@ -469,13 +494,11 @@ test('the title bar shows the open conversation after a divider', async ({ page 
     },
   });
   await page.goto('/#/console?cluster=c1&conversation=conv1');
-  const bar = page.locator('.console-titlebar');
-  await expect(bar.getByText('prod', { exact: true })).toBeVisible();
-  await expect(bar.getByText('AI on')).toBeVisible();
-  await expect(bar.getByText('existing chat', { exact: true })).toBeVisible();
+  const selected = page.locator('.console-convo-row.selected');
+  await expect(selected.getByText('existing chat', { exact: true })).toBeVisible();
 });
 
-test('an untitled conversation is named the same in the list and the title bar', async ({ page }) => {
+test('an untitled conversation is labeled Untitled in the list', async ({ page }) => {
   const untitled = {
     id: 'conv1',
     cluster_id: 'c1',
@@ -493,10 +516,6 @@ test('an untitled conversation is named the same in the list and the title bar',
     },
   });
   await page.goto('/#/console?cluster=c1&conversation=conv1');
-  // The list says Untitled; the title bar must not silently rename the same conversation.
-  await expect(
-    page.locator('.console-titlebar').getByText('Untitled', { exact: true }),
-  ).toBeVisible();
   await expect(page.locator('.console-convo-title', { hasText: 'Untitled' })).toBeVisible();
 });
 
@@ -533,11 +552,8 @@ test('a conversation names itself from the first question without a reload', asy
   await page.getByRole('textbox', { name: /command or question/i }).fill('why is it crashing?');
   await page.getByRole('button', { name: 'Send' }).click();
   // The server names the conversation when it stores the turn; the page takes the new
-  // title from the refreshed detail, so neither label needs a manual reload.
+  // title from the refreshed detail, so the list label needs no manual reload.
   await expect(page.locator('.console-convo-title', { hasText: 'why is it crashing?' })).toBeVisible();
-  await expect(
-    page.locator('.console-titlebar').getByText('why is it crashing?', { exact: true }),
-  ).toBeVisible();
 });
 
 // ---- a run the server finishes must appear without a manual reload ----

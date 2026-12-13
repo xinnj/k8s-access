@@ -1,12 +1,17 @@
 import { useState } from 'react';
 import { Button, Dropdown, Input, Modal, Popover, Tooltip, message } from 'antd';
 import { DeleteOutlined, EditOutlined, MoreOutlined, PlusOutlined } from '@ant-design/icons';
-import type { ConsoleConversation } from '../api';
+import type { ConsoleConversation, ConsoleStatus } from '../api';
+import AIFlag from './AIFlag';
 import { formatDateTime } from './formatTime';
 
 interface ConversationListProps {
   conversations: ConsoleConversation[];
   activeId: string;
+  /** AI availability for this cluster. */
+  status: ConsoleStatus | null;
+  /** True when this cluster has a log source the user may search through AI. */
+  logsAvailable?: boolean;
   /** Conversations kept per user per cluster from Settings → Retention; 0 or absent
    * means no cap. The count is the list length because retention counts rows, including
    * conversations whose only content is a canceled command. */
@@ -25,6 +30,8 @@ interface ConversationListProps {
 export default function ConversationList({
   conversations,
   activeId,
+  status,
+  logsAvailable = false,
   limit,
   onSelect,
   onNew,
@@ -65,19 +72,29 @@ export default function ConversationList({
   return (
     <aside className="console-list" aria-label="Conversations">
       <div className="console-list-label">
-        <span>Conversations</span>
-        <Tooltip title={limitNote}>
-          <span
-            className={`console-count${atCap ? ' full' : ''}`}
-            aria-label={
-              capped
-                ? `${conversations.length} of ${limit} conversations kept`
-                : `${conversations.length} conversations kept`
-            }
-          >
-            {countLabel}
-          </span>
-        </Tooltip>
+        <span className="console-list-flags">
+          <AIFlag status={status} />
+          {logsAvailable ? (
+            <Tooltip title="Application logs are searchable with AI">
+              <span className="console-logs-chip">Logs</span>
+            </Tooltip>
+          ) : null}
+        </span>
+        <span className="console-list-title-row">
+          <span className="console-list-title">Conversations</span>
+          <Tooltip title={limitNote}>
+            <span
+              className={`console-count${atCap ? ' full' : ''}`}
+              aria-label={
+                capped
+                  ? `${conversations.length} of ${limit} conversations kept`
+                  : `${conversations.length} conversations kept`
+              }
+            >
+              {countLabel}
+            </span>
+          </Tooltip>
+        </span>
       </div>
       <Button
         type="primary"
