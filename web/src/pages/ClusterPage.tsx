@@ -44,7 +44,13 @@ export default function ClusterPage({
   const [consoleAvailable, setConsoleAvailable] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
-  const [visited, setVisited] = useState<ClusterTab[]>([]);
+  // Panes are kept mounted per cluster. Keying the state by cluster makes a switch start
+  // from an empty set in the same render, instead of clearing it in an effect after the
+  // active-tab effect has already run (which left the new cluster blank until reload).
+  const [visitedState, setVisitedState] = useState<{ clusterID: string; tabs: ClusterTab[] }>({
+    clusterID,
+    tabs: [],
+  });
 
   const load = useCallback(
     async (showSpinner = false) => {
@@ -76,9 +82,6 @@ export default function ClusterPage({
     void load(true);
   }, [load]);
 
-  useEffect(() => {
-    setVisited([]);
-  }, [clusterID]);
 
   const cluster = access?.clusters.find((item) => item.id === clusterID) ?? null;
   const consoleCluster = consoleClusters.find((item) => item.id === clusterID) ?? null;
@@ -97,6 +100,11 @@ export default function ClusterPage({
     [cluster, consoleAvailable, consoleCluster],
   );
   const activeTab = tab && tabs.includes(tab) ? tab : defaultAvailableTab(tabs);
+  const visited = visitedState.clusterID === clusterID ? visitedState.tabs : [];
+  // Mount the active pane in the same render as a tab or cluster change; the effect below
+  // only records it for later switches. Waiting for that effect left a blank pane first.
+  const mountedTabs =
+    activeTab && !visited.includes(activeTab) ? [...visited, activeTab] : visited;
 
   // Stable identity: ConsolePage's data effects depend on this callback. An inline arrow
   // would change on every render and make the conversation detail refetch on each one.
@@ -117,8 +125,12 @@ export default function ClusterPage({
 
   useEffect(() => {
     if (!activeTab) return;
-    setVisited((current) => (current.includes(activeTab) ? current : [...current, activeTab]));
-  }, [activeTab]);
+    setVisitedState((current) => {
+      const currentTabs = current.clusterID === clusterID ? current.tabs : [];
+      if (currentTabs.includes(activeTab)) return current;
+      return { clusterID, tabs: [...currentTabs, activeTab] };
+    });
+  }, [activeTab, clusterID]);
 
   if (loading) {
     return (
@@ -182,7 +194,7 @@ export default function ClusterPage({
       </div>
 
       <div className="cluster-panes">
-        {visited.includes('console') && consoleCluster ? (
+        {mountedTabs.includes('console') && consoleCluster ? (
           <div
             className="cluster-pane cluster-pane-console"
             role="tabpanel"
@@ -199,7 +211,7 @@ export default function ClusterPage({
             />
           </div>
         ) : null}
-        {visited.includes('access') ? (
+        {mountedTabs.includes('access') ? (
           <div className="cluster-pane" role="tabpanel" hidden={activeTab !== 'access'}>
             <AccessPanel
               cluster={cluster}
@@ -208,7 +220,7 @@ export default function ClusterPage({
             />
           </div>
         ) : null}
-        {MANAGE_ENABLED && visited.includes('manage') ? (
+        {MANAGE_ENABLED && mountedTabs.includes('manage') ? (
           <div className="cluster-pane" role="tabpanel" hidden={activeTab !== 'manage'}>
             <div className="cluster-pane-placeholder">Manage</div>
           </div>

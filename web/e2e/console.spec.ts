@@ -653,3 +653,18 @@ test('opens the conversation a first command starts', async ({ page }) => {
   await expect(page).toHaveURL(/conversation=conv1/);
   await expect(page.locator('div.cmd')).toHaveCount(1);
 });
+
+test('switching clusters renders the new console without a reload', async ({ page }) => {
+  await signedIn(page);
+  await page.goto('/#/cluster/c1/console');
+  await expect(page.getByRole('textbox', { name: /command or question/i })).toBeVisible();
+  await expect(page.locator('.console-empty')).toBeVisible();
+
+  await page.getByRole('menuitem', { name: /staging/i }).click();
+  await expect(page).toHaveURL(/\/cluster\/c2/);
+  await expect(page.getByRole('textbox', { name: /command or question/i })).toBeVisible({
+    timeout: 10_000,
+  });
+  await expect(page.locator('.console-empty')).toBeVisible();
+});
+
