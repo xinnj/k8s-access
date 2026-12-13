@@ -205,7 +205,7 @@ the next request, even if a kubeconfig is still installed.
 
 Kubeconfig lifecycle:
 
-- **Create** on **My access** for one cluster. The YAML is returned once in the dialog
+- **Create** on the cluster's **Access** tab. The YAML is returned once in the dialog
   and can be downloaded again later.
 - **Download** returns the same kubeconfig from the encrypted copy.
 - **Delete** hard-deletes the row and invalidates the token immediately. There is no

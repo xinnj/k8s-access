@@ -56,7 +56,7 @@ gateway scenario passes.
 | RB-07 | Kubeconfig deletion | Delete a kubeconfig; retry `kubectl get` | `401` on the next request, including after a gateway restart | |
 | RB-08 | Wrong cluster | Use a kubeconfig for cluster A against cluster B | `403` | |
 | RB-09 | Expired kubeconfig | Wait past the per-kubeconfig expiry | `401`; no cache resurrection | |
-| RB-10 | Orphaned kubeconfig | Remove all grants; open My access | Cluster appears under "No current access"; Delete only | |
+| RB-10 | Orphaned kubeconfig | Remove all grants; open My kubeconfigs from the avatar menu | Cluster appears under "No current access"; Delete only | |
 | RB-11 | Cluster-wide execute | Admin grants `execute` with `*`; user runs `helm ls -A` and `kubectl get secrets -n kube-system` | Both allowed; Secret read covers every namespace (security trade-off) | |
 
 ## Gateway data plane
@@ -78,7 +78,7 @@ gateway scenario passes.
 
 | ID | Scenario | Steps | Expected | Result |
 |---|---|---|---|---|
-| UI-01 | My access | User with two clusters and two kubeconfigs | Grants and kubeconfigs are grouped per cluster | |
+| UI-01 | Access tab and My kubeconfigs | User with two clusters and two kubeconfigs | Grants and kubeconfigs are grouped per cluster; cleanup lives on My kubeconfigs | |
 | UI-02 | Download again | Download a kubeconfig after a portal restart | Same YAML and token; `Cache-Control: no-store` | |
 | UI-03 | SSO redirect | Open `/` with OIDC on | Straight redirect to the IdP; no local form or break-glass link | |
 | UI-04 | Admin pages | Users, groups, policies, clusters, audit | No runtime errors; redacted secrets | |

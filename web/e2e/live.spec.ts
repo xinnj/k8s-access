@@ -115,10 +115,21 @@ test('live workspace: tabs, cluster status and My kubeconfigs', async ({ page })
   await signIn(page);
   await page.goto(`${baseURL!}/#/`);
 
-  // The home route opens a cluster: Access always exists, Manage is off in Phase 1.
+  // The home route opens a cluster: Access always exists; Manage exists only when
+  // this deployment has it enabled and the sidecar is healthy.
+  const manageStatusResponse = await page.request.get(
+    `${baseURL!.replace(/\/+$/, '')}/api/v1/me/manage/status`
+  );
+  const manageStatus = manageStatusResponse.ok()
+    ? await manageStatusResponse.json()
+    : { enabled: false, available: false };
   const access = page.getByRole('tab', { name: 'Access' });
   await expect(access).toBeVisible({ timeout: 30_000 });
-  await expect(page.getByRole('tab', { name: 'Manage' })).toHaveCount(0);
+  if (manageStatus.enabled && manageStatus.available) {
+    await expect(page.getByRole('tab', { name: 'Manage' })).toBeVisible();
+  } else {
+    await expect(page.getByRole('tab', { name: 'Manage' })).toHaveCount(0);
+  }
 
   await access.click();
   await expect(page.locator('.cluster-status')).toBeVisible();
@@ -133,10 +144,39 @@ test('live workspace: tabs, cluster status and My kubeconfigs', async ({ page })
   await page.getByRole('button', { name: 'Open profile' }).click();
   await page.getByRole('link', { name: 'My kubeconfigs' }).click();
   await expect(page.getByRole('heading', { name: 'My kubeconfigs' })).toBeVisible();
+  // This account has one active cluster and no cleanup items; the page must say so
+  // instead of showing a header over an empty body.
+  await expect(page.getByText('Nothing to clean up')).toBeVisible();
   const cleanupWidth = await page
     .locator('.my-kubeconfigs-page')
     .evaluate((element) => element.getBoundingClientRect().width);
   expect(cleanupWidth).toBeLessThanOrEqual(1200);
+});
+
+test('live sidebar: the rail footer fits and Settings submenus open', async ({ page }) => {
+  test.setTimeout(120_000);
+  await signIn(page);
+
+  const sider = page.locator('.app-sider');
+  await page.getByRole('button', { name: 'Collapse sidebar' }).click();
+  await expect
+    .poll(async () => Math.round((await sider.boundingBox())?.width ?? 0))
+    .toBe(64);
+
+  await expect(page.locator('.sider-user-text')).toBeHidden();
+  const signOut = page.getByRole('button', { name: 'Sign out' });
+  await expect(signOut).toBeVisible();
+  const siderBox = await sider.boundingBox();
+  const signOutBox = await signOut.boundingBox();
+  expect(signOutBox!.x).toBeGreaterThanOrEqual(siderBox!.x - 1);
+  expect(signOutBox!.x + signOutBox!.width).toBeLessThanOrEqual(
+    siderBox!.x + siderBox!.width + 1,
+  );
+
+  const settings = sider.getByRole('menuitem', { name: /Settings/i });
+  await settings.hover();
+  await expect(page.getByRole('menuitem', { name: 'AI provider' })).toBeVisible();
+  await expect(page.getByRole('menuitem', { name: 'Retention' })).toBeVisible();
 });
 
 test('live console: the workspace names the cluster and the AI state', async ({ page }) => {

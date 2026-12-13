@@ -1,0 +1,436 @@
+/*
+ * Copyright 2025 The Kubernetes Authors
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ * http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { act, renderHook, waitFor } from '@testing-library/react';
+import { createElement, type ReactNode } from 'react';
+import { afterEach, beforeEach, vi } from 'vitest';
+import { createRouteURL } from '../router/createRouteURL';
+import { labelSelectorToQuery, ResourceClasses, useClustersVersion } from '.';
+import { clusterRequest } from './api/v1/clusterRequests';
+import { Cluster, LabelSelector } from './cluster';
+import { KubeObjectClass } from './KubeObject';
+import Namespace from './namespace';
+
+vi.mock('./api/v1/clusterRequests', async () => {
+  const actual = await vi.importActual<typeof import('./api/v1/clusterRequests')>(
+    './api/v1/clusterRequests'
+  );
+  return { ...actual, clusterRequest: vi.fn() };
+});
+
+// Remove NetworkPolicy and ControllerRevision since we don't have list/details pages for them.
+const k8sClassesToTest = Object.values(ResourceClasses).filter(
+  cls => cls.className !== 'NetworkPolicy' && cls.className !== 'ControllerRevision'
+);
+
+const mockK8sObject = (className: string) => ({
+  apiVersion: 'v1',
+  kind: className,
+  metadata: {
+    name: 'phony',
+    namespace: 'macaroni',
+    creationTimestamp: '2020-01-01T00:00:00Z',
+    uid: 'phony-01-02-03',
+    resourceVersion: '01',
+    selfLink: 'http://localhost/api/v1/phony/01',
+  },
+});
+
+describe('Class tests', () => {
+  Object.values(ResourceClasses).forEach((cls: KubeObjectClass) => {
+    test(`Check plurals for ${cls.className}`, () => {
+      expect(cls.pluralName).toBe(cls.pluralName.toLowerCase());
+      // Check naive plural for classes ending in 's'. E.g. Check plural for myClass != myClasss
+      if (cls.className.endsWith('s')) {
+        expect(cls.pluralName.toLowerCase()).not.toBe(cls.className.toLowerCase() + 's');
+      }
+      if (cls.className.endsWith('s')) {
+        expect(cls.listRoute.toLowerCase()).not.toBe(cls.className.toLowerCase() + 's');
+      }
+    });
+  });
+
+  k8sClassesToTest.forEach((cls: KubeObjectClass) => {
+    const instance = new cls(mockK8sObject(cls.className));
+
+    test(`List routes for "${cls.className}"`, () => {
+      const route = createRouteURL(instance.listRoute, { cluster: 'MyCluster' });
+      expect(route).not.toBe('');
+      expect(route).not.toBe('/');
+    });
+  });
+
+  k8sClassesToTest.forEach((cls: KubeObjectClass) => {
+    const instance = new cls(mockK8sObject(cls.className));
+
+    test(`Details routes for "${cls.className}"`, () => {
+      const route = createRouteURL(instance.detailsRoute, {
+        cluster: 'MyCluster',
+        name: instance.metadata.name,
+        namespace: instance.metadata.namespace,
+      });
+      expect(route).not.toBe('');
+      expect(route).not.toBe('/');
+    });
+  });
+});
+
+const labelSelector: LabelSelector = {
+  matchLabels: {
+    app: 'test',
+    label1: 'value1',
+  },
+};
+
+describe('Label selector', () => {
+  test('Match labels alone', () => {
+    const query = labelSelectorToQuery(labelSelector);
+    expect(query).toBe('app=test,label1=value1');
+  });
+
+  test('Match labels and match expressions', () => {
+    const query = labelSelectorToQuery({
+      ...labelSelector,
+      matchExpressions: [
+        {
+          key: 'label2',
+          operator: 'In',
+          values: ['value2', 'value3'],
+        },
+      ],
+    });
+    expect(query).toBe('app=test,label1=value1,label2 in (value2,value3)');
+  });
+
+  test('Match expression In', () => {
+    const query = labelSelectorToQuery({
+      matchExpressions: [
+        {
+          key: 'label2',
+          operator: 'In',
+          values: ['value2', 'value3'],
+        },
+      ],
+    });
+    expect(query).toBe('label2 in (value2,value3)');
+  });
+
+  test('Match expression NotIn', () => {
+    const query = labelSelectorToQuery({
+      matchExpressions: [
+        {
+          key: 'label2',
+          operator: 'NotIn',
+          values: ['value2', 'value3'],
+        },
+      ],
+    });
+    expect(query).toBe('label2 notin (value2,value3)');
+  });
+
+  test('Match expression Equals', () => {
+    const query = labelSelectorToQuery({
+      matchExpressions: [
+        {
+          key: 'label2',
+          operator: 'Equals',
+          values: ['value2'],
+        },
+      ],
+    });
+    expect(query).toBe('label2=value2');
+  });
+
+  test('Match expression DoubleEquals', () => {
+    const query = labelSelectorToQuery({
+      matchExpressions: [
+        {
+          key: 'label2',
+          operator: 'DoubleEquals',
+          values: ['value2'],
+        },
+      ],
+    });
+    expect(query).toBe('label2==value2');
+  });
+
+  test('Match expression NotEquals', () => {
+    const query = labelSelectorToQuery({
+      matchExpressions: [
+        {
+          key: 'label2',
+          operator: 'NotEquals',
+          values: ['value2'],
+        },
+      ],
+    });
+    expect(query).toBe('label2!=value2');
+  });
+
+  test('Match expression GreaterThan', () => {
+    const query = labelSelectorToQuery({
+      matchExpressions: [
+        {
+          key: 'label2',
+          operator: 'GreaterThan',
+          values: ['value2'],
+        },
+      ],
+    });
+    expect(query).toBe('label2>value2');
+  });
+
+  test('Match expression LessThan', () => {
+    const query = labelSelectorToQuery({
+      matchExpressions: [
+        {
+          key: 'label2',
+          operator: 'LessThan',
+          values: ['value2'],
+        },
+      ],
+    });
+    expect(query).toBe('label2<value2');
+  });
+
+  test('Match expression Exists', () => {
+    const query = labelSelectorToQuery({
+      matchExpressions: [
+        {
+          key: 'label2',
+          operator: 'Exists',
+          values: [],
+        },
+      ],
+    });
+    expect(query).toBe('label2');
+  });
+
+  test('Match expression DoesNotExist', () => {
+    const query = labelSelectorToQuery({
+      matchExpressions: [
+        {
+          key: 'label2',
+          operator: 'DoesNotExist',
+          values: [],
+        },
+      ],
+    });
+    expect(query).toBe('!label2');
+  });
+});
+
+describe('useClustersVersion', () => {
+  let queryClient: QueryClient;
+
+  function wrapper({ children }: { children: ReactNode }) {
+    return createElement(QueryClientProvider, { client: queryClient }, children);
+  }
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    queryClient = new QueryClient({
+      defaultOptions: {
+        queries: {
+          refetchOnWindowFocus: false,
+          retry: false,
+          staleTime: 3 * 60_000,
+        },
+      },
+    });
+  });
+
+  afterEach(() => {
+    queryClient.clear();
+    vi.resetAllMocks();
+    vi.restoreAllMocks();
+    vi.useRealTimers();
+  });
+
+  test('returns versions and errors by cluster name', async () => {
+    const request = vi.mocked(clusterRequest);
+    request.mockImplementation((_path, params) => {
+      if (params?.cluster === 'unavailable') {
+        return Promise.reject(new Error('unavailable'));
+      }
+      return Promise.resolve({ gitVersion: 'v1.32.0' });
+    });
+
+    const clusters = [{ name: 'available' }, { name: 'unavailable' }] as Cluster[];
+    const { result } = renderHook(() => useClustersVersion(clusters), { wrapper });
+
+    await waitFor(() => expect(result.current[1].unavailable).toBeInstanceOf(Error));
+
+    expect(result.current[0]).toEqual({ available: { gitVersion: 'v1.32.0' } });
+    expect(result.current[1].available).toBeNull();
+  });
+
+  test('pauses polling while hidden and refetches immediately when visible', async () => {
+    const request = vi.mocked(clusterRequest).mockResolvedValue({ gitVersion: 'v1.32.0' });
+    const visibilityState = vi.spyOn(document, 'visibilityState', 'get');
+    visibilityState.mockReturnValue('visible');
+
+    renderHook(() => useClustersVersion([{ name: 'cluster' }] as Cluster[]), { wrapper });
+    await vi.waitFor(() => expect(request).toHaveBeenCalledTimes(1));
+
+    visibilityState.mockReturnValue('hidden');
+    act(() => window.dispatchEvent(new Event('visibilitychange')));
+    await act(() => vi.advanceTimersByTimeAsync(20_000));
+    expect(request).toHaveBeenCalledTimes(1);
+
+    visibilityState.mockReturnValue('visible');
+    act(() => window.dispatchEvent(new Event('visibilitychange')));
+    await vi.waitFor(() => expect(request).toHaveBeenCalledTimes(2));
+  });
+});
+
+const notNamespacedClasses = [
+  'ClusterRole',
+  'ClusterRoleBinding',
+  'CustomResourceDefinition',
+  'DeviceClass',
+  'GatewayClass',
+  'IngressClass',
+  'Namespace',
+  'Node',
+  'PersistentVolume',
+  'PriorityClass',
+  'RuntimeClass',
+  'StorageClass',
+  'VolumeAttributesClass',
+];
+
+const namespacedClasses = [
+  'CompositePodGroup',
+  'ConfigMap',
+  'ControllerRevision',
+  'CronJob',
+  'DaemonSet',
+  'Deployment',
+  'Endpoint',
+  'Endpoints',
+  'EndpointSlice',
+  'GRPCRoute',
+  'Gateway',
+  'HorizontalPodAutoscaler',
+  'HTTPRoute',
+  'Ingress',
+  'Job',
+  'JobSet',
+  'LeaderWorkerSet',
+  'Lease',
+  'LimitRange',
+  'NetworkPolicy',
+  'Pod',
+  'PodGroup',
+  'ReplicaSet',
+  'ResourceClaim',
+  'ResourceClaimTemplate',
+  'ResourceQuota',
+  'Role',
+  'RoleBinding',
+  'Secret',
+  'Service',
+  'ServiceAccount',
+  'StatefulSet',
+  'TCPRoute',
+  'UDPRoute',
+  'PodDisruptionBudget',
+  'PersistentVolumeClaim',
+  'Workload',
+];
+
+describe('Test class namespaces', () => {
+  const classCopy: Record<string, KubeObjectClass> = { ...ResourceClasses };
+  namespacedClasses.forEach(cls => {
+    test(`Check namespaced ${cls}`, () => {
+      expect(classCopy[cls]).toBeDefined();
+      expect(classCopy[cls].isNamespaced).toBe(true);
+      delete classCopy[cls];
+    });
+  });
+
+  notNamespacedClasses.forEach(cls => {
+    test(`Check not namespaced ${cls}`, () => {
+      expect(classCopy[cls]).toBeDefined();
+      expect(classCopy[cls].isNamespaced).toBe(false);
+      delete classCopy[cls];
+    });
+  });
+
+  test('Check all classes', () => {
+    expect(classCopy).toEqual({});
+  });
+});
+
+/**
+ * This is a function test for the Namespace class.
+ * note: this test will not work correctly if used in its own environment (i.e. namespace.test.ts)
+ */
+describe('Namespace testing', () => {
+  describe('test working isValidNamespaceFormat', () => {
+    it('should return true for valid namespace', () => {
+      expect(Namespace.isValidNamespaceFormat('valid-namespace')).toBe(true);
+    });
+
+    it('should return false for namespace longer than 63 characters', () => {
+      const longNamespace = 'a'.repeat(64);
+      expect(Namespace.isValidNamespaceFormat(longNamespace)).toBe(false);
+    });
+
+    it('should return false for namespace with invalid characters', () => {
+      expect(Namespace.isValidNamespaceFormat('invalid_namespace')).toBe(false);
+    });
+
+    it('should return false for namespace with capital letters', () => {
+      expect(Namespace.isValidNamespaceFormat('InvalidNamespace')).toBe(false);
+    });
+
+    it('should return false for empty namespace', () => {
+      expect(Namespace.isValidNamespaceFormat('')).toBe(false);
+    });
+  });
+
+  describe('test isProtected', () => {
+    const makeNamespace = (name: string, labelName?: string) =>
+      new Namespace({
+        kind: 'Namespace',
+        apiVersion: 'v1',
+        metadata: {
+          name,
+          uid: `uid-${name}`,
+          creationTimestamp: '',
+          ...(labelName ? { labels: { 'kubernetes.io/metadata.name': labelName } } : {}),
+        },
+        status: { phase: 'Active' },
+      });
+
+    it.each(Namespace.PROTECTED_NAMESPACES)('should protect system namespace %s', name => {
+      expect(makeNamespace(name).isProtected()).toBe(true);
+    });
+
+    it('should not protect a regular namespace', () => {
+      expect(makeNamespace('my-app').isProtected()).toBe(false);
+    });
+
+    it('should match the kubernetes.io/metadata.name label over the object name', () => {
+      // Label says kube-system even though metadata.name differs.
+      expect(makeNamespace('renamed', 'kube-system').isProtected()).toBe(true);
+      expect(makeNamespace('kube-system', 'my-app').isProtected()).toBe(false);
+    });
+  });
+});

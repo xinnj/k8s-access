@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/cookiejar"
+	"net/url"
 	"testing"
 
 	"github.com/xinnj/k8s-access/internal/store"
@@ -329,5 +330,74 @@ func TestAccessTokenRoles(t *testing.T) {
 	}
 	if roles := accessTokenRoles("a.b"); roles != nil {
 		t.Fatalf("malformed token roles = %v, want nil", roles)
+	}
+}
+
+// oidcRedirectAfterLogin drives the start -> IdP -> callback chain without following
+// the callback's final redirect, and returns the Location the portal chose.
+func oidcRedirectAfterLogin(t *testing.T, ts *testServer, redirect string) string {
+	t.Helper()
+	client := *ts.client
+	client.CheckRedirect = func(*http.Request, []*http.Request) error {
+		return http.ErrUseLastResponse
+	}
+	start := ts.baseURL + "/auth/oidc/start"
+	if redirect != "" {
+		start += "?redirect=" + url.QueryEscape(redirect)
+	}
+	resp, err := client.Get(start)
+	if err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusFound {
+		t.Fatalf("start status = %d, want 302", resp.StatusCode)
+	}
+	idp := resp.Header.Get("Location")
+	resp, err = client.Get(idp)
+	if err != nil {
+		t.Fatalf("idp: %v", err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusFound {
+		t.Fatalf("idp status = %d, want 302", resp.StatusCode)
+	}
+	callback := resp.Header.Get("Location")
+	resp, err = client.Get(callback)
+	if err != nil {
+		t.Fatalf("callback: %v", err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusSeeOther {
+		t.Fatalf("callback status = %d, want 303", resp.StatusCode)
+	}
+	return resp.Header.Get("Location")
+}
+
+func TestOIDCReturnsToThePreLoginRoute(t *testing.T) {
+	fake, caFile := newFakeOIDC(t, "k8s-access")
+	fake.setIdentity("return-sub", "return@example.com", "Return User", "return", nil)
+	ts := newOIDCTestServer(t, fake, caFile, nil)
+
+	target := "/k8s-access/#/cluster/c1/manage"
+	if got := oidcRedirectAfterLogin(t, ts, target); got != target {
+		t.Fatalf("redirect = %q, want %q", got, target)
+	}
+}
+
+func TestOIDCRejectsForeignRedirectTargets(t *testing.T) {
+	fake, caFile := newFakeOIDC(t, "k8s-access")
+	fake.setIdentity("safe-sub", "safe@example.com", "Safe User", "safe", nil)
+	ts := newOIDCTestServer(t, fake, caFile, nil)
+
+	for _, target := range []string{
+		"https://evil.example/",
+		"//evil.example/",
+		"/other",
+		"",
+	} {
+		if got := oidcRedirectAfterLogin(t, ts, target); got != "/k8s-access/" {
+			t.Errorf("redirect for %q = %q, want /k8s-access/", target, got)
+		}
 	}
 }

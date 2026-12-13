@@ -229,3 +229,46 @@ func TestLoadConfigRejectsBadManageFlag(t *testing.T) {
 		t.Fatal("LoadConfig accepted MANAGE_ENABLED=yes")
 	}
 }
+
+func TestLoadConfigManageProxy(t *testing.T) {
+	cfg, err := LoadConfig(env(map[string]string{
+		"DATABASE_URL": "postgres://example",
+	}))
+	if err != nil {
+		t.Fatalf("LoadConfig: %v", err)
+	}
+	if cfg.HeadlampURL != "http://127.0.0.1:4466" {
+		t.Fatalf("default HeadlampURL = %q", cfg.HeadlampURL)
+	}
+	if cfg.HeadlampKubeconfigPath != "" || cfg.ManageGatewayURL != "" {
+		t.Fatalf("unexpected default manage paths: %q %q", cfg.HeadlampKubeconfigPath, cfg.ManageGatewayURL)
+	}
+
+	cfg, err = LoadConfig(env(map[string]string{
+		"DATABASE_URL":             "postgres://example",
+		"MANAGE_ENABLED":           "true",
+		"HEADLAMP_URL":             "http://127.0.0.1:5000/",
+		"HEADLAMP_KUBECONFIG_PATH": "/var/run/k8s-access-headlamp/kubeconfig",
+		"MANAGE_GATEWAY_URL":       "http://gateway:8080/k8s-access/c/",
+	}))
+	if err != nil {
+		t.Fatalf("LoadConfig: %v", err)
+	}
+	if cfg.HeadlampURL != "http://127.0.0.1:5000" {
+		t.Fatalf("HeadlampURL = %q", cfg.HeadlampURL)
+	}
+	if cfg.HeadlampKubeconfigPath != "/var/run/k8s-access-headlamp/kubeconfig" {
+		t.Fatalf("HeadlampKubeconfigPath = %q", cfg.HeadlampKubeconfigPath)
+	}
+	if cfg.ManageGatewayURL != "http://gateway:8080/k8s-access/c" {
+		t.Fatalf("ManageGatewayURL = %q", cfg.ManageGatewayURL)
+	}
+
+	if _, err := LoadConfig(env(map[string]string{
+		"DATABASE_URL":   "postgres://example",
+		"MANAGE_ENABLED": "true",
+		"HEADLAMP_URL":   "not-a-url",
+	})); err == nil {
+		t.Fatal("LoadConfig accepted an invalid HEADLAMP_URL")
+	}
+}

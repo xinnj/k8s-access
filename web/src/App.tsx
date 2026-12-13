@@ -91,6 +91,10 @@ export default function App() {
   const [clusterCounts, setClusterCounts] = useState<Record<string, number>>({});
 
   const siderCollapsed = isMobile ? collapsed : siderRail;
+  // The 64 px icon rail still has visible submenu triggers. The mobile overlay collapses
+  // to width 0, where a floating submenu would have nothing to point at.
+  const railCollapsed = siderCollapsed && !isMobile;
+  const fullyCollapsed = isMobile && collapsed;
   const toggleSider = useCallback(() => {
     if (isMobile) {
       setCollapsed((value) => !value);
@@ -133,17 +137,18 @@ export default function App() {
     setRoute('/settings/ai-provider');
   }, [route]);
 
-  // The route opens the relevant submenu; elsewhere the user controls it. A collapsed
-  // sidebar must close open submenus: antd would otherwise float a popup with no trigger.
+  // The route opens the relevant submenu; elsewhere the user controls it. The icon rail
+  // clears the inline-open state because its submenus are hover popups. The mobile
+  // width-0 overlay clears it too: antd would otherwise float a popup with no trigger.
   useEffect(() => {
-    if (siderCollapsed) {
+    if (railCollapsed || fullyCollapsed) {
       setOpenKeys([]);
       return;
     }
     if (route.startsWith('/settings')) {
       setOpenKeys(['/settings']);
     }
-  }, [route, siderCollapsed]);
+  }, [route, railCollapsed, fullyCollapsed]);
 
   const isAdmin = Boolean(me?.user.is_admin);
 
@@ -404,8 +409,9 @@ export default function App() {
           // collapsed to width 0, antd renders an open submenu as a floating popup with
           // no visible trigger to close it, so the list must be closed then.
           openKeys={openKeys}
+          inlineCollapsed={railCollapsed}
           onOpenChange={(keys) => {
-            if (!siderCollapsed) setOpenKeys(keys);
+            if (!fullyCollapsed) setOpenKeys(keys);
           }}
           items={menuItems}
           onClick={({ key }) => {
@@ -460,6 +466,7 @@ export default function App() {
               type="button"
               className="sider-user sider-user-button"
               aria-label="Open profile"
+              title={railCollapsed ? 'Profile' : undefined}
             >
               <Avatar size={32} className="user-avatar">
                 {initials}
@@ -470,14 +477,17 @@ export default function App() {
               </div>
             </button>
           </Popover>
-          <Button
-            type="text"
-            icon={<LogoutOutlined />}
-            className="sign-out"
-            onClick={logout}
-          >
-            Sign out
-          </Button>
+          <Tooltip title={railCollapsed ? 'Sign out' : undefined} placement="right">
+            <Button
+              type="text"
+              icon={<LogoutOutlined />}
+              className="sign-out"
+              aria-label="Sign out"
+              onClick={logout}
+            >
+              Sign out
+            </Button>
+          </Tooltip>
         </div>
       </Sider>
       <Layout>

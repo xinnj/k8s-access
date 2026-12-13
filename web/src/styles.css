@@ -243,6 +243,52 @@ body {
   color: #f8fafc !important;
 }
 
+/* The 64 px icon rail: avatar and sign-out only, both centered in the rail. */
+.app-sider.ant-layout-sider-collapsed .sider-footer {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 8px;
+}
+
+.app-sider.ant-layout-sider-collapsed .sider-user {
+  width: 40px;
+  height: 40px;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+
+.app-sider.ant-layout-sider-collapsed .sider-user-button {
+  width: 40px;
+}
+
+.app-sider.ant-layout-sider-collapsed .sider-user:hover {
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.app-sider.ant-layout-sider-collapsed .sider-user-text {
+  display: none;
+}
+
+.app-sider.ant-layout-sider-collapsed .sign-out {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  min-width: 40px;
+  height: 40px;
+  margin-top: 0;
+  padding: 0;
+}
+
+.app-sider.ant-layout-sider-collapsed .sign-out > span:not(.ant-btn-icon) {
+  display: none;
+}
+
 .app-content {
   width: 100%;
   max-width: 1440px;
@@ -2024,9 +2070,30 @@ mark.search-hit.search-current {
   height: 100%;
 }
 
-.cluster-pane-placeholder {
+.cluster-pane-manage {
+  overflow: hidden;
+}
+
+.manage-frame {
+  display: block;
+  flex: 1 1 auto;
+  width: 100%;
+  min-height: 0;
+  border: 0;
+}
+
+.manage-unavailable {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 16px;
   padding: 32px;
-  color: #64748b;
+}
+
+.manage-unavailable-actions {
+  display: flex;
+  align-items: center;
+  gap: 16px;
 }
 
 .cluster-unavailable {

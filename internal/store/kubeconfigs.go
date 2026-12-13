@@ -12,10 +12,11 @@ import (
 )
 
 // Kubeconfig sources. Only user-sourced rows are listed, downloaded or deleted through
-// the kubeconfig API; assistant rows are internal short-lived tokens.
+// the kubeconfig API; assistant and manage rows are internal short-lived tokens.
 const (
 	SourceUser      = "user"
 	SourceAssistant = "assistant"
+	SourceManage    = "manage"
 )
 
 // Kubeconfig is one user kubeconfig. The token is bound to one cluster. TokenHash is
@@ -32,6 +33,7 @@ type Kubeconfig struct {
 	TokenHash          string
 	TokenEnc           string
 	Label              string
+	Source             string
 	CreatedAt          time.Time
 	ExpiresAt          *time.Time
 	LastUsedAt         *time.Time
@@ -45,8 +47,8 @@ type CreateKubeconfigParams struct {
 	TokenEnc  string
 	Label     string
 	ExpiresAt *time.Time
-	// Source distinguishes user-downloadable kubeconfigs from internal assistant
-	// tokens. Empty means "user".
+	// Source distinguishes user-downloadable kubeconfigs from internal assistant or
+	// manage tokens. Empty means "user".
 	Source string
 }
 
@@ -75,15 +77,15 @@ func (db *DB) CreateKubeconfig(ctx context.Context, params CreateKubeconfigParam
 	if source == "" {
 		source = SourceUser
 	}
-	if source != SourceUser && source != SourceAssistant {
+	if source != SourceUser && source != SourceAssistant && source != SourceManage {
 		return nil, errors.New("invalid kubeconfig source")
 	}
 
 	row := db.Pool.QueryRow(ctx, `
 		INSERT INTO kubeconfigs (id, user_id, cluster_id, token_hash, token_enc, label, expires_at, source)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-		RETURNING id, user_id, cluster_id, token_hash, token_enc, label, created_at,
-		          expires_at, last_used_at`,
+		RETURNING id, user_id, cluster_id, token_hash, token_enc, label, source,
+		          created_at, expires_at, last_used_at`,
 		uuid.New(), params.UserID, params.ClusterID, params.TokenHash, params.TokenEnc,
 		params.Label, params.ExpiresAt, source)
 
@@ -98,7 +100,8 @@ func (db *DB) CreateKubeconfig(ctx context.Context, params CreateKubeconfigParam
 // the encrypted token, so the gateway cannot read token material.
 func (db *DB) GetKubeconfigByHash(ctx context.Context, tokenHash string) (*Kubeconfig, error) {
 	row := db.Pool.QueryRow(ctx, `
-		SELECT id, user_id, cluster_id, token_hash, label, created_at, expires_at, last_used_at
+		SELECT id, user_id, cluster_id, token_hash, label, source, created_at,
+		       expires_at, last_used_at
 		FROM kubeconfigs
 		WHERE token_hash = $1`, tokenHash)
 
@@ -117,8 +120,8 @@ func (db *DB) GetKubeconfigByHash(ctx context.Context, tokenHash string) (*Kubec
 func (db *DB) GetKubeconfigForUser(ctx context.Context, id, userID uuid.UUID) (*Kubeconfig, error) {
 	row := db.Pool.QueryRow(ctx, `
 		SELECT k.id, k.user_id, k.cluster_id, c.name, c.access_mode, c.validation_state,
-		       c.disabled, k.token_hash, k.token_enc, k.label, k.created_at, k.expires_at,
-		       k.last_used_at
+		       c.disabled, k.token_hash, k.token_enc, k.label, k.source, k.created_at,
+		       k.expires_at, k.last_used_at
 		FROM kubeconfigs k
 		JOIN clusters c ON c.id = k.cluster_id
 		WHERE k.id = $1 AND k.user_id = $2 AND k.source = 'user'`, id, userID)
@@ -137,8 +140,8 @@ func (db *DB) GetKubeconfigForUser(ctx context.Context, id, userID uuid.UUID) (*
 func (db *DB) ListKubeconfigsForUser(ctx context.Context, userID uuid.UUID) ([]Kubeconfig, error) {
 	rows, err := db.Pool.Query(ctx, `
 		SELECT k.id, k.user_id, k.cluster_id, c.name, c.description, c.access_mode,
-		       c.validation_state, c.disabled, k.token_hash, k.label, k.created_at,
-		       k.expires_at, k.last_used_at
+		       c.validation_state, c.disabled, k.token_hash, k.label, k.source,
+		       k.created_at, k.expires_at, k.last_used_at
 		FROM kubeconfigs k
 		JOIN clusters c ON c.id = k.cluster_id
 		WHERE k.user_id = $1 AND k.source = 'user'
@@ -251,8 +254,8 @@ func scanKubeconfig(row rowScanner) (*Kubeconfig, error) {
 	var config Kubeconfig
 	if err := row.Scan(
 		&config.ID, &config.UserID, &config.ClusterID, &config.TokenHash,
-		&config.TokenEnc, &config.Label, &config.CreatedAt, &config.ExpiresAt,
-		&config.LastUsedAt,
+		&config.TokenEnc, &config.Label, &config.Source, &config.CreatedAt,
+		&config.ExpiresAt, &config.LastUsedAt,
 	); err != nil {
 		return nil, err
 	}
@@ -263,7 +266,8 @@ func scanKubeconfigAuth(row rowScanner) (*Kubeconfig, error) {
 	var config Kubeconfig
 	if err := row.Scan(
 		&config.ID, &config.UserID, &config.ClusterID, &config.TokenHash,
-		&config.Label, &config.CreatedAt, &config.ExpiresAt, &config.LastUsedAt,
+		&config.Label, &config.Source, &config.CreatedAt, &config.ExpiresAt,
+		&config.LastUsedAt,
 	); err != nil {
 		return nil, err
 	}
@@ -279,8 +283,8 @@ func scanKubeconfigJoined(row rowScanner) (*Kubeconfig, error) {
 	if err := row.Scan(
 		&config.ID, &config.UserID, &config.ClusterID, &config.ClusterName,
 		&config.ClusterDescription, &accessMode, &validation, &config.ClusterDisabled,
-		&config.TokenHash, &config.Label, &config.CreatedAt, &config.ExpiresAt,
-		&config.LastUsedAt,
+		&config.TokenHash, &config.Label, &config.Source, &config.CreatedAt,
+		&config.ExpiresAt, &config.LastUsedAt,
 	); err != nil {
 		return nil, err
 	}
@@ -298,8 +302,8 @@ func scanKubeconfigWithSecret(row rowScanner) (*Kubeconfig, error) {
 	if err := row.Scan(
 		&config.ID, &config.UserID, &config.ClusterID, &config.ClusterName,
 		&accessMode, &validation, &config.ClusterDisabled, &config.TokenHash,
-		&config.TokenEnc, &config.Label, &config.CreatedAt, &config.ExpiresAt,
-		&config.LastUsedAt,
+		&config.TokenEnc, &config.Label, &config.Source, &config.CreatedAt,
+		&config.ExpiresAt, &config.LastUsedAt,
 	); err != nil {
 		return nil, err
 	}

@@ -94,6 +94,20 @@ spec:
               {{- /* kubectl never sends a bearer token over plain http, so the sidecar must
                      reach the gateway through the same https address user kubeconfigs use. */}}
               value: {{ printf "%s%s/c" (include "k8s-access-platform.publicURL" .) .Values.basePath | quote }}
+            - name: MANAGE_ENABLED
+              value: {{ .Values.manage.enabled | quote }}
+            - name: HEADLAMP_URL
+              {{- /* Headlamp builds browser-absolute asset URLs and its router base from
+                     its own base URL, so the sidecar must run with <basePath>/headlamp.
+                     The portal proxy strips that prefix for its routing decisions and
+                     the target path below puts it back on the upstream hop. */}}
+              value: {{ printf "http://127.0.0.1:4466%s/headlamp" .Values.basePath | quote }}
+            - name: HEADLAMP_KUBECONFIG_PATH
+              value: {{ printf "%s/kubeconfig" .Values.manage.kubeconfigDir | quote }}
+            - name: MANAGE_GATEWAY_URL
+              {{- /* The portal mints manage tokens and sends them to the in-cluster gateway
+                     Service, not through the public Ingress. Same namespace, so no FQDN. */}}
+              value: {{ printf "http://%s:8080%s/c" (include "k8s-access-platform.gatewayName" .) .Values.basePath | quote }}
             {{- if .Values.kubeconfigCA.existingSecret }}
             - name: KUBECONFIG_CA_FILE
               value: /etc/k8s-access/kubeconfig-ca/ca.crt
@@ -145,6 +159,10 @@ spec:
               mountPath: /tmp
             - name: executor-socket
               mountPath: {{ .Values.assistant.executorDir | quote }}
+            {{- if .Values.manage.enabled }}
+            - name: headlamp-config
+              mountPath: {{ .Values.manage.kubeconfigDir | quote }}
+            {{- end }}
             {{- if .Values.kubeconfigCA.existingSecret }}
             - name: kubeconfig-ca
               mountPath: /etc/k8s-access/kubeconfig-ca
@@ -178,11 +196,76 @@ spec:
               mountPath: /tmp
             - name: executor-socket
               mountPath: {{ .Values.assistant.executorDir | quote }}
+        {{- if .Values.manage.enabled }}
+        - name: manage
+          image: "{{ include "k8s-access-platform.image" . }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command: ["/usr/local/bin/k8s-headlamp"]
+          env:
+            - name: HEADLAMP_SERVER_BIN
+              value: /headlamp/headlamp-server
+            - name: HEADLAMP_KUBECONFIG
+              value: {{ printf "%s/kubeconfig" .Values.manage.kubeconfigDir | quote }}
+            - name: HEADLAMP_LISTEN
+              value: "127.0.0.1:4466"
+            - name: HEADLAMP_STATIC_DIR
+              value: /headlamp/frontend
+            - name: HEADLAMP_PLUGINS_DIR
+              value: /headlamp/plugins
+            - name: HEADLAMP_BASE_URL
+              {{- /* The public prefix the portal proxies this sidecar under. Headlamp
+                     uses it for its router base, absolute asset URLs and /healthz. */}}
+              value: {{ printf "%s/headlamp" .Values.basePath | quote }}
+          # Headlamp binds the pod's loopback, and kubelet network probes run in the
+          # node's network namespace, so network probes can never reach it. Every probe
+          # execs the supervisor's healthcheck, which GETs /healthz over loopback.
+          startupProbe:
+            # The supervisor withholds Headlamp until the portal writes the shared
+            # kubeconfig; this startup budget keeps liveness from restarting the sidecar
+            # while it waits. 30 x 2s = 60s.
+            exec:
+              command: ["/usr/local/bin/k8s-headlamp", "-healthcheck"]
+            periodSeconds: 2
+            failureThreshold: 30
+          readinessProbe:
+            exec:
+              command: ["/usr/local/bin/k8s-headlamp", "-healthcheck"]
+            initialDelaySeconds: 3
+            periodSeconds: 5
+          livenessProbe:
+            exec:
+              command: ["/usr/local/bin/k8s-headlamp", "-healthcheck"]
+            initialDelaySeconds: 15
+            periodSeconds: 10
+            failureThreshold: 3
+          resources:
+            {{- toYaml .Values.manage.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: headlamp-config
+              mountPath: {{ .Values.manage.kubeconfigDir | quote }}
+            # Headlamp copies its static bundle into os.TempDir() at startup, so this
+            # must be a writable /tmp even though the root filesystem is read-only.
+            # It is private: the executor's shared tmp holds user token-bearing
+            # kubeconfigs, which this sidecar must never see.
+            - name: manage-tmp
+              mountPath: /tmp
+        {{- end }}
       volumes:
         - name: tmp
           emptyDir: {}
         - name: executor-socket
           emptyDir: {}
+        {{- if .Values.manage.enabled }}
+        - name: headlamp-config
+          emptyDir: {}
+        - name: manage-tmp
+          emptyDir: {}
+        {{- end }}
         {{- if .Values.kubeconfigCA.existingSecret }}
         - name: kubeconfig-ca
           secret:

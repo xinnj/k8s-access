@@ -1,192 +1,268 @@
 # k8s-access
 
-`k8s-access` is a multi-user access platform built on the `k8s-tunnel` transport. The platform
-design is in `.claude/docs/specs/platform.md`; this README covers the
-platform chart, web UI, transport server chart and the per-developer client.
+**Self-service Kubernetes access for teams.** Sign in once, see only the clusters your
+groups allow, and use them from the browser or from `kubectl` and `helm` — without
+sharing a cluster-admin kubeconfig.
 
-Reach a Kubernetes API server with `kubectl` and `helm` over an **existing, shared port 443** —
-without touching the load balancer.
+*Manage opens the full Headlamp UI inside the cluster workspace.*
 
-Built for the case where an external load balancer terminates TLS (L7) and cannot be reconfigured.
-That single constraint rules out the four obvious approaches:
+![The cluster Manage tab showing the Headlamp overview](docs/images/manage.png)
 
-| Approach | Why it fails |
+*The Console runs `kubectl` and `helm` commands and answers questions with AI.*
+
+![The cluster Console showing a question, command output and an AI answer](docs/images/console.png)
+
+## What you get
+
+- **One sign-in for every cluster.** Use your company SSO or a local account. The
+  sidebar lists only the clusters you can reach.
+- **Kubeconfigs on demand.** Create a kubeconfig for a cluster, give it a label and an
+  optional expiry, then download it and use `kubectl` or `helm`. Delete it when you no
+  longer need it, and it stops working immediately.
+- **A browser console.** Run `kubectl` and `helm` commands without installing anything.
+  Read-only commands run at once; commands that change the cluster wait for your
+  approval.
+- **An AI assistant.** Ask a question in natural language. The assistant can inspect the
+  cluster, run read-only commands and explain what it found. When a log source is
+  connected and your group has log-search access, it can also search logs and summarize
+  the matches.
+- **The full Headlamp UI.** The **Manage** tab opens Headlamp inside the workspace, with
+  the same permissions and no second login.
+- **Admin controls.** Manage users, groups, access policies, clusters and an audit trail
+  from the same UI.
+
+## Using the portal
+
+### Sign in and choose a cluster
+
+Open the portal URL and sign in. With OIDC configured, the identity provider handles
+authentication; otherwise use the local account that an administrator created for you.
+
+The sidebar shows a **Clusters** group. Each entry is a cluster you can open. The number
+next to a cluster is the number of conversations you have there.
+
+Administrators also see an **Administration** group.
+
+### Work in a cluster
+
+A cluster has up to three tabs. The tabs you can use depend on your grants; a tab you
+cannot use is hidden rather than shown empty.
+
+| Tab | What it is for |
 |---|---|
-| SNI / TLS passthrough | The LB already terminated the handshake |
-| HTTP `CONNECT` proxy | Plain nginx does not proxy `CONNECT` — only a patched build does |
-| SSH bastion | Raw TCP needs a dedicated port the LB will never forward |
-| mTLS client certs | The LB consumes client certificates; they never reach nginx |
+| **Manage** | The Headlamp UI: browse and edit resources, view logs, open a terminal in a Pod, open a node shell and more. |
+| **Console** | A chat-like shell for `kubectl`, `helm` and the AI assistant. |
+| **Access** | Your grants, cluster status and kubeconfigs for this cluster. |
 
-What survives is **WebSocket**, which nginx proxies natively. A `wstunnel` server runs
-in-cluster carrying **raw TCP** over WebSocket, so kubectl's own TLS handshake with the API
-server happens end-to-end *inside* the tunnel. Because the bytes are opaque, `exec`,
-`port-forward` and `logs -f` all work — an L7 proxy that re-originates HTTP would break them.
+### Run commands and ask questions in the Console
 
-```
-kubectl → 127.0.0.1:6443 → wstunnel client ──wss://host/<PREFIX>──> LB → nginx → wstunnel → kube-apiserver
-                                                  │                    │        │
-                                          terminated here         basic auth   --restrict-to
-```
+Open **Console** and type:
 
-## Layout
+- a command, for example `kubectl get pods -n payment`; or
+- a question, for example `Why is api-7f9c8d6b4-2xk9p restarting?`
 
-```
-charts/k8s-tunnel-server/   Helm chart — the tunnel server; one per BACKEND cluster
-scripts/                    Client-side tooling
-tests/                      Test suites: helm template + yq assertions, POSIX sh unit tests
-web/                        React/TypeScript/Vite portal UI
-.claude/docs/specs/         Design specs (including the k8s-access platform)
-```
+Press **Run** for a command, or **Send** for a question.
 
-## Server side
+- Read-only commands run immediately. Commands that change the cluster show an
+  **Approve this command?** card first. Nothing runs until you approve it.
+- Each command becomes a card with its output. You can copy the output. A command you
+  ran yourself can also be sent to the AI for analysis.
+- The conversation list keeps your history for that cluster. Use the search box to find
+  text in a conversation.
+- The **Logs** chip shows when the assistant can search logs for this cluster. An
+  administrator connects a log source under **Administration → Clusters → Configure
+  logs**.
+- AI answers are available to members of groups with AI access, plus administrators.
+  An administrator configures the AI provider once for the whole portal.
 
-Once per cluster you want to reach:
+### Get a kubeconfig and use `kubectl`
 
-```bash
-helm install k8s-tunnel-server charts/k8s-tunnel-server \
-  -n k8s-tunnel-server --create-namespace \
-  --set ingress.host=<your-shared-hostname>
-```
+![The cluster Access tab showing grants and kubeconfigs](docs/images/access.png)
 
-`ingress.host` is required — rendering **fails loudly** without it rather than emitting a
-host-less rule, which would silently land in nginx's default server block instead of your vhost.
+1. Open the cluster and choose **Access**.
+2. Under **Kubeconfigs**, select **Create kubeconfig**.
+3. Optionally add a label and an expiry, then select **Create kubeconfig**.
+4. Download the YAML. You can download it again later from the same page.
 
-`pathPrefix` and `basicAuth.password` are **generated on first install and preserved on every later
-upgrade**. The install output prints a `kubectl get secret` command for each one — run those where
-you have cluster access, then hand the four values to whoever needs them. There is deliberately no
-script for that: the people who need the values are the ones who cannot reach the cluster.
-
-`helm uninstall` deliberately leaves both Secrets behind (`helm.sh/resource-policy: keep`) so a
-reinstall recovers the same prefix instead of breaking every client.
-
-By default nginx serves plain HTTP, because the design assumes a load balancer in front terminates
-TLS. If the cluster is exposed directly instead, with nothing in front of nginx, turn TLS on at the
-Ingress:
+Then use it like any other kubeconfig:
 
 ```bash
-  --set ingress.tls.enabled=true \
-  --set ingress.tls.secretName=<cert-secret> \
-  --set ingress.annotations."cert-manager\.io/cluster-issuer"=<issuer>   # optional, cert-manager
+export KUBECONFIG=~/Downloads/prod-eu-laptop.yaml
+kubectl get pods -n payment
+helm list -n payment
 ```
 
-This chart does not create the certificate — it names the Secret that must exist. Leave the issuer
-annotation out if you create that Secret yourself, and leave `secretName` out entirely if the
-controller runs with `--default-ssl-certificate`: the `tls:` block is still emitted, so HTTPS is
-still forced and that default certificate is served. Without a `tls:` block at all nginx would serve
-the default certificate too, but would *not* force the redirect — which is the reason the block is
-worth emitting even when it names no Secret.
+Your kubeconfig is tied to your account and grants. It does not give you more access
+than your groups allow. **Delete** removes it and invalidates the token immediately;
+create a replacement if you need one.
 
-`ingress.forceSSLRedirect` is a separate, opposite-direction knob and defaults to false: it forces a
-redirect when TLS is terminated *before* nginx, which loops forever unless that load balancer
-forwards `X-Forwarded-Proto`. It neither causes nor suppresses the redirect that ingress-nginx
-already does on its own once `ingress.tls.enabled` is true.
+The **Your access** section on the same tab shows which profiles and namespaces you have
+on this cluster. The status row shows whether the cluster is connected, its access mode
+and whether TLS was verified.
 
-The image is the official `ghcr.io/erebe/wstunnel`, pinned by tag. Only the destinations listed in
-`restrictTo` are forwardable, enforced by wstunnel itself — so it holds whatever the CNI is, unlike
-a NetworkPolicy that plain flannel silently ignores. If ghcr.io is unreachable from your network,
-point `image.repository` at a mirror.
+### Clean up old kubeconfigs
 
-## Client side
+Open your profile at the bottom of the sidebar and choose **My kubeconfigs**. This page
+lists kubeconfigs for clusters that are disabled or that you can no longer access.
+Delete them when they are no longer needed.
 
-The per-developer tunnel: one process, loopback, one cluster, in the foreground.
+## Administration
+
+Administrators get an **Administration** group in the sidebar.
+
+| Page | What it controls |
+|---|---|
+| **Users** | Local accounts, SSO-linked accounts, display names, roles, passwords and disabled state. |
+| **Groups** | Group membership and whether the group can use the AI assistant. |
+| **Policies** | Grants: which group can use which cluster, with which profile and namespaces. |
+| **Clusters** | Add and edit clusters, bootstrap their access objects, validate the connection, rotate credentials, inspect RBAC and configure log sources. |
+| **Audit** | A redacted history of administrative and access events. Passwords, tokens and secret values never appear. |
+| **Settings → AI provider** | The model provider and encrypted API key shared by the portal. |
+| **Settings → Retention** | How long audit events are kept and how many conversations each user keeps per cluster. An hourly job applies the limits. |
+
+### How grants work
+
+A grant binds one group to one cluster with a profile and a set of namespaces.
+
+| Profile | What it allows |
+|---|---|
+| `read` | View resources in the namespaces. Secrets are not included. |
+| `write` | Read, create, update and delete resources, including Secrets. |
+| `execute` | Read, plus `exec`, attach and port-forward, plus listing Secrets for `helm`. |
+| `log-search` | Search logs in the Console only. It does not grant access to cluster resources. |
+| `cluster-admin` | Full cluster access. Use it only when it is really needed. |
+
+`write` and `execute` include `read`. A namespace of `*` means every namespace; use it
+carefully. The portal and gateway enforce these grants on every request, whether it comes
+from the UI, a kubeconfig or Headlamp.
+
+![The Policies page showing grants grouped by cluster](docs/images/policies.png)
+
+## Deploy the platform
+
+You need:
+
+- Kubernetes 1.26 or later.
+- Helm 3.14 or later.
+- PostgreSQL. The chart bundles one; a managed database is recommended for production.
+- An Ingress controller and a TLS certificate for the portal.
+- An Ingress that supports long-lived requests and WebSocket/SPDY upgrades for the
+  gateway.
+
+Create the encryption Secret once and keep it somewhere safe:
 
 ```bash
-scripts/install-client.sh                 # fetch the wstunnel client (version must match the server)
-export TUNNEL_HOST=... TUNNEL_PREFIX=...  # the four values, from whoever installed the tunnel
-export TUNNEL_USER=... TUNNEL_PASS=...
-scripts/connect.sh --write-kubeconfig     # needs SOURCE_KUBECONFIG=... to build the kubeconfig
+kubectl create namespace k8s-access
+
+kubectl -n k8s-access create secret generic k8s-access-encryption \
+  --from-literal=encryption-key="$(openssl rand -base64 32)"
 ```
 
-Then `kubectl --kubeconfig ~/.kube/<context>-tunnel.yaml get nodes`.
-
-The kubeconfig points at `https://127.0.0.1:6443` with `tls-server-name: kubernetes.default.svc`
-and the CA from the cluster's `kube-root-ca.crt`. Inside the tunnel kubectl does a real TLS
-handshake with the real API server, so **verification is genuine** — no
-`insecure-skip-tls-verify`.
-
-## Platform deployment
-
-The multi-user platform chart is `charts/k8s-access-platform`. It deploys the portal and
-gateway, embeds PostgreSQL state, and uses optional OIDC SSO. It creates no CRDs and no
-per-cluster Kubernetes objects.
+Install the platform chart:
 
 ```bash
 helm upgrade --install k8s-access charts/k8s-access-platform \
-  -n k8s-access --create-namespace \
+  -n k8s-access \
   --set publicURL=https://platform.example.com \
   --set ingress.host=platform.example.com \
   --set encryptionKey.existingSecret=k8s-access-encryption
 ```
 
-The Bitnami PostgreSQL subchart is bundled and enabled by default. For a managed
-database, add `--set postgresql.enabled=false --set database.existingSecret=...`.
-See `charts/k8s-access-platform/README.md` for the external database Secret, OIDC
-values and the default-admin retrieval command. The image is
-`docker.io/xinnj/k8s-access`.
+The Manage tab is enabled by default. Add this to the command to turn off the Headlamp
+sidecar:
 
-The opt-in `deploy.sh` follows the remote Docker-host pattern: it runs the local test
-suites, rsyncs the source, builds and pushes the image there, restarts both Deployments
-and waits for rollout. It reads configuration from `.env.local` and is not run by CI or
-by the default tests.
+```bash
+--set manage.enabled=false
+```
 
-## Operations
+The chart creates a default administrator. Read its password once and change it after
+the first local login:
 
-- [Operator runbook](docs/operator-runbook.md): install, OIDC, cluster bootstrap,
-  credential rotation, cleanup, backup and troubleshooting.
-- [Acceptance matrix](docs/acceptance.md): the real-ingress, gateway, authorization and
-  recovery checks for a pilot or cutover.
+```bash
+kubectl -n k8s-access get secret k8s-access-default-admin \
+  -o jsonpath='{.data.password}' | base64 -d; echo
+```
 
-The Clusters page also generates rotate and cleanup scripts. Rotation replaces both
-backend ServiceAccounts and invalidates the old tokens; cleanup removes the platform
-ServiceAccounts, profile ClusterRoles and every binding managed by the reconciler.
+For an external database, OIDC, the default admin and day-2 operations, follow the
+[operator runbook](docs/operator-runbook.md). The
+[platform chart README](charts/k8s-access-platform/README.md) covers every value in
+detail.
 
-## AI assistant (backend)
+### Add a cluster
 
-The portal can host a per-cluster AI assistant. It ships in the same image and the same
-pod as a second container, `executor`, which runs `kubectl` and `helm` for the portal
-over a unix socket in an `emptyDir`. The executor container has no database access, no
-encryption key and no provider key; the portal container holds those. The image bundles
-kubectl and helm from `alpine/k8s`, pinned in the Dockerfile.
+An administrator adds a backend cluster under **Administration → Clusters**. The portal
+generates a short script that creates the required objects in the backend cluster and
+prints a result line to paste back. The cluster then validates its connection and RBAC.
 
-Assistant tokens are ordinary per-cluster kubeconfigs with `source = 'assistant'`, so
-every command still passes through the gateway's impersonation and backend RBAC. Admins
-configure the provider in `PUT /api/v1/admin/assistant/settings`. The chat UI is not
-part of this release.
+Rotate credentials from the same page after a suspected leak; the old credentials stop
+working immediately.
 
-## Web UI
+### Tunnel access (optional)
 
-The portal SPA lives in `web/` and is embedded into the portal binary.
+If a backend API server cannot be reached directly, install the tunnel server chart in
+that cluster. It carries raw TCP over WebSocket on the existing shared port 443, so
+`kubectl`, `exec` and `helm` work without opening a new port or changing the load
+balancer.
+
+```bash
+helm install k8s-tunnel-server charts/k8s-tunnel-server \
+  -n k8s-tunnel-server --create-namespace \
+  --set ingress.host=<shared-hostname>
+```
+
+Choose **tunnel** when adding the cluster in the portal. The client-side scripts under
+`scripts/` can also build a local kubeconfig for the tunnel directly; see
+[`charts/k8s-tunnel-server`](charts/k8s-tunnel-server) and
+[`scripts/connect.sh`](scripts/connect.sh).
+
+## Development
+
+```text
+charts/k8s-access-platform/   portal, gateway, database and optional Headlamp sidecar
+charts/k8s-tunnel-server/     optional WebSocket tunnel for backend clusters
+internal/                     portal, gateway and assistant code
+cmd/                          portal, executor and Headlamp supervisor binaries
+web/                          React portal UI
+third_party/headlamp/         vendored Headlamp 0.46.0
+docs/                         operator, acceptance and Headlamp integration docs
+tests/                        chart and shell test suites
+scripts/                      tunnel client tooling
+```
+
+Build and test the web UI:
 
 ```bash
 cd web
 npm ci
-npm run build      # writes internal/portal/static
-npm run test:e2e   # Playwright UI flows with API interception
+npm run build        # writes internal/portal/static
+npm run test:unit
+npm run test:e2e     # Playwright with mocked APIs
 ```
 
-The built assets are committed so `go test ./...` and `go build ./...` work without
+The built assets are committed, so `go test ./...` and `go build ./...` work without
 Node. Rebuild after changing `web/src/`.
 
-## Tests
+Run the other suites:
 
 ```bash
-tests/run.sh        # needs helm, yq v4 and htpasswd; no cluster and no credentials
-tests/go.sh         # Go tests, loads .env.local when present
-cd web && npm ci && npm run build && npm run test:e2e
+tests/run.sh   # Helm chart and script tests
+tests/go.sh    # Go tests; uses .env.local and a local PostgreSQL when available
 ```
 
-The suites cover the server chart, the kubeconfig scripts and repository reference hygiene.
-Missing tools are a hard failure, never a skip.
+`tests/run.sh` needs `helm`, `yq` v4 and `htpasswd`. A missing tool fails the suite; it
+does not skip.
 
-`yq` is the only new dependency. Try `brew install yq` first. If brew has no bottle on your
-platform it falls back to building from source plus a Go upgrade; take the release binary instead:
+The Playwright suite runs fully mocked by default. To run the live smoke tests, set
+`E2E_BASE_URL`, `E2E_EMAIL` and `E2E_PASSWORD` before `npm run test:e2e`.
 
-```bash
-curl -fsSL -o /tmp/yq https://github.com/mikefarah/yq/releases/download/v4.53.6/yq_darwin_arm64
-install -m 0755 /tmp/yq "$HOME/.local/bin/yq"
-```
+## Documentation
 
-`htpasswd` is needed only by the server-chart suite, to check that the password stored for
-retrieval is the one nginx actually validates. macOS ships it at `/usr/sbin/htpasswd`; on Linux it
-comes from `apache2-utils` or `httpd-tools`. That suite **fails** rather than skipping if it is
-missing.
+- [Operator runbook](docs/operator-runbook.md): install, OIDC, cluster bootstrap,
+  credential rotation, backup, upgrades and troubleshooting.
+- [Acceptance matrix](docs/acceptance.md): the checks for a pilot or cutover.
+- [Headlamp integration](docs/headlamp-integration.md): the vendored version, every
+  frontend patch and the checklist for upgrading Headlamp.
+- [Platform design spec](.claude/docs/specs/platform.md): the longer design background
+  for developers and operators.
+
+Screenshots use sample clusters and data.

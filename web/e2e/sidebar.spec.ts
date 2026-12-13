@@ -14,6 +14,11 @@ const me = {
   auth_method: 'local',
 };
 
+const adminMe = {
+  ...me,
+  user: { ...me.user, is_admin: true },
+};
+
 const clusters = [
   {
     id: 'c1',
@@ -41,9 +46,9 @@ const clusters = [
   },
 ];
 
-async function signedIn(page: Page) {
+async function signedIn(page: Page, user = me) {
   await page.route('**/k8s-access/api/v1/me', (route) =>
-    route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(me) }),
+    route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(user) }),
   );
   await page.route('**/k8s-access/api/v1/me/access', (route) =>
     route.fulfill({
@@ -109,6 +114,20 @@ test('the sidebar has one cluster section, descriptions and a persisted manual c
     .poll(async () => Math.round((await page.locator('.app-sider').boundingBox())?.width ?? 0))
     .toBe(64);
 
+  // The footer becomes avatar + icon-only sign out, both inside the rail.
+  const sider = page.locator('.app-sider');
+  const siderBox = await sider.boundingBox();
+  await expect(page.locator('.sider-user-text')).toBeHidden();
+  await expect(page.locator('.sign-out > span:not(.ant-btn-icon)')).toBeHidden();
+  await expect(page.getByRole('button', { name: 'Open profile' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Sign out' })).toBeVisible();
+  for (const selector of ['.sider-user-button', '.sign-out']) {
+    const box = await sider.locator(selector).boundingBox();
+    expect(box).not.toBeNull();
+    expect(box!.x).toBeGreaterThanOrEqual(siderBox!.x - 1);
+    expect(box!.x + box!.width).toBeLessThanOrEqual(siderBox!.x + siderBox!.width + 1);
+  }
+
   // A tab change is not a collapse trigger.
   await page.getByRole('tab', { name: 'Access' }).click();
   await expect
@@ -120,4 +139,21 @@ test('the sidebar has one cluster section, descriptions and a persisted manual c
   await expect
     .poll(async () => Math.round((await page.locator('.app-sider').boundingBox())?.width ?? 0))
     .toBe(64);
+});
+
+test('the rail keeps the Settings submenus reachable', async ({ page }) => {
+  await signedIn(page, adminMe);
+  await page.goto('/#/cluster/c1/console');
+  await page.getByRole('button', { name: 'Collapse sidebar' }).click();
+  await expect
+    .poll(async () => Math.round((await page.locator('.app-sider').boundingBox())?.width ?? 0))
+    .toBe(64);
+
+  const settings = page.locator('.app-sider').getByRole('menuitem', { name: /Settings/i });
+  await settings.hover();
+  await expect(page.getByRole('menuitem', { name: 'AI provider' })).toBeVisible();
+  await expect(page.getByRole('menuitem', { name: 'Retention' })).toBeVisible();
+
+  await page.getByRole('menuitem', { name: 'AI provider' }).click();
+  await expect(page).toHaveURL(/#\/settings\/ai-provider/);
 });

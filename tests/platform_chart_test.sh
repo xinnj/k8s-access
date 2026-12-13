@@ -132,6 +132,9 @@ scenario_custom_base_path() {
   assert_contains "gateway path uses /access/c" "/access/c" "$paths"
   assert_contains "portal path uses /access" "/access" "$paths"
   assert_eq "BASE_PATH uses /access" "/access" "$(yq 'select(.kind=="Deployment" and .metadata.name=="k8s-access-portal") | .spec.template.spec.containers[0].env[] | select(.name=="BASE_PATH") | .value' "$d/manifest.yaml")"
+  portal_env=$(yq 'select(.kind=="Deployment" and .metadata.name=="k8s-access-portal") | .spec.template.spec.containers[0].env[] | .name + "=" + (.value // "")' "$d/manifest.yaml" | tr '\n' ' ')
+  assert_contains "the manage gateway URL follows the base path" "MANAGE_GATEWAY_URL=http://k8s-access-gateway:8080/access/c" "$portal_env"
+  assert_contains "the Headlamp upstream URL follows the base path" "HEADLAMP_URL=http://127.0.0.1:4466/access/headlamp" "$portal_env"
 }
 
 scenario_oidc() {
@@ -162,7 +165,7 @@ scenario_assistant_sidecar() {
   d=$(new_tmp)
   render >"$d/manifest.yaml"
 
-  assert_eq "portal pod has two containers" "2" \
+  assert_eq "portal pod has three containers by default" "3" \
     "$(yq 'select(.kind=="Deployment" and .metadata.name=="k8s-access-portal") | .spec.template.spec.containers | length' "$d/manifest.yaml")"
   assert_eq "executor image is the portal image" "docker.io/xinnj/k8s-access:0.1.0" \
     "$(yq 'select(.kind=="Deployment" and .metadata.name=="k8s-access-portal") | .spec.template.spec.containers[] | select(.name=="executor") | .image' "$d/manifest.yaml")"
@@ -178,6 +181,120 @@ scenario_assistant_sidecar() {
   # the gateway through the same https address user kubeconfigs use.
   assert_contains "portal reaches the gateway over https" "ASSISTANT_GATEWAY_URL=https://platform.example.test/k8s-access/c" "$portal_env"
   assert_not_contains "gateway URL is not plain http" "ASSISTANT_GATEWAY_URL=http://" "$portal_env"
+}
+
+scenario_manage_sidecar() {
+  case_start "the manage sidecar shares the kubeconfig volume and has no secrets"
+
+  dep='select(.kind=="Deployment" and .metadata.name=="k8s-access-portal")'
+
+  # Manage is on by default: three containers, the Headlamp volume and the portal flag.
+  d=$(new_tmp)
+  render >"$d/manifest.yaml"
+  assert_eq "manage.enabled=true is the default: three containers" "3" \
+    "$(yq "$dep | .spec.template.spec.containers | length" "$d/manifest.yaml")"
+  assert_eq "the default render creates the headlamp-config volume" "1" \
+    "$(yq "$dep | .spec.template.spec.volumes[] | select(.name==\"headlamp-config\") | .name" "$d/manifest.yaml" | wc -l | tr -d ' ')"
+  assert_eq "MANAGE_ENABLED is true by default" "true" \
+    "$(yq "$dep | .spec.template.spec.containers[] | select(.name==\"portal\") | .env[] | select(.name==\"MANAGE_ENABLED\") | .value" "$d/manifest.yaml")"
+
+  # An operator can still opt out.
+  d=$(new_tmp)
+  render --set manage.enabled=false >"$d/manifest.yaml"
+  assert_eq "manage.enabled=false keeps two containers" "2" \
+    "$(yq "$dep | .spec.template.spec.containers | length" "$d/manifest.yaml")"
+  assert_eq "manage.enabled=false creates no headlamp-config volume" "0" \
+    "$(yq "$dep | .spec.template.spec.volumes[] | select(.name==\"headlamp-config\") | .name" "$d/manifest.yaml" | wc -l | tr -d ' ')"
+  assert_eq "MANAGE_ENABLED is false when disabled" "false" \
+    "$(yq "$dep | .spec.template.spec.containers[] | select(.name==\"portal\") | .env[] | select(.name==\"MANAGE_ENABLED\") | .value" "$d/manifest.yaml")"
+
+  d=$(new_tmp)
+  render --set manage.enabled=true >"$d/manifest.yaml"
+  manifest="$d/manifest.yaml"
+
+  assert_eq "portal pod has three containers" "3" \
+    "$(yq "$dep | .spec.template.spec.containers | length" "$manifest")"
+  assert_eq "manage image is the portal image" "docker.io/xinnj/k8s-access:0.1.0" \
+    "$(yq "$dep | .spec.template.spec.containers[] | select(.name==\"manage\") | .image" "$manifest")"
+  assert_eq "manage command" "/usr/local/bin/k8s-headlamp" \
+    "$(yq "$dep | .spec.template.spec.containers[] | select(.name==\"manage\") | .command[0]" "$manifest")"
+  assert_eq "manage resources come from the values" "512Mi" \
+    "$(yq "$dep | .spec.template.spec.containers[] | select(.name==\"manage\") | .resources.limits.memory" "$manifest")"
+
+  manage_env=$(yq "$dep | .spec.template.spec.containers[] | select(.name==\"manage\") | .env[] | .name + \"=\" + (.value // \"\")" "$manifest" | tr '\n' ' ')
+  assert_contains "manage runs the vendored server" "HEADLAMP_SERVER_BIN=/headlamp/headlamp-server" "$manage_env"
+  assert_contains "manage reads the shared kubeconfig" "HEADLAMP_KUBECONFIG=/var/run/k8s-access-headlamp/kubeconfig" "$manage_env"
+  assert_contains "manage listens on loopback" "HEADLAMP_LISTEN=127.0.0.1:4466" "$manage_env"
+  assert_contains "manage serves the vendored frontend" "HEADLAMP_STATIC_DIR=/headlamp/frontend" "$manage_env"
+  assert_contains "manage serves the vendored plugins" "HEADLAMP_PLUGINS_DIR=/headlamp/plugins" "$manage_env"
+  assert_contains "manage builds URLs under the proxy prefix" "HEADLAMP_BASE_URL=/k8s-access/headlamp" "$manage_env"
+  assert_not_contains "manage has no database" "DATABASE_URL" "$manage_env"
+  assert_not_contains "manage has no encryption key" "K8S_ACCESS_ENCRYPTION_KEY" "$manage_env"
+  manage_env_names=$(yq "$dep | .spec.template.spec.containers[] | select(.name==\"manage\") | .env[].name" "$manifest" | sort | tr '\n' ' ')
+  assert_eq "manage env is exactly the six HEADLAMP_* names" \
+    "HEADLAMP_BASE_URL HEADLAMP_KUBECONFIG HEADLAMP_LISTEN HEADLAMP_PLUGINS_DIR HEADLAMP_SERVER_BIN HEADLAMP_STATIC_DIR " "$manage_env_names"
+  assert_eq "manage has no envFrom" "false" \
+    "$(yq "$dep | .spec.template.spec.containers[] | select(.name==\"manage\") | has(\"envFrom\")" "$manifest")"
+
+  portal_env=$(yq "$dep | .spec.template.spec.containers[] | select(.name==\"portal\") | .env[] | .name + \"=\" + (.value // \"\")" "$manifest" | tr '\n' ' ')
+  assert_contains "portal knows manage" "MANAGE_ENABLED=true" "$portal_env"
+  assert_contains "portal reaches Headlamp under the proxy prefix" "HEADLAMP_URL=http://127.0.0.1:4466/k8s-access/headlamp" "$portal_env"
+  assert_contains "portal writes the shared kubeconfig" "HEADLAMP_KUBECONFIG_PATH=/var/run/k8s-access-headlamp/kubeconfig" "$portal_env"
+  assert_contains "portal mints manage tokens through the gateway Service" "MANAGE_GATEWAY_URL=http://k8s-access-gateway:8080/k8s-access/c" "$portal_env"
+
+  volumes=$(yq "$dep | .spec.template.spec.volumes[] | .name" "$manifest" | tr '\n' ' ')
+  assert_contains "the headlamp-config volume exists" "headlamp-config" "$volumes"
+  assert_eq "headlamp-config is an emptyDir" "true" \
+    "$(yq "$dep | .spec.template.spec.volumes[] | select(.name==\"headlamp-config\") | has(\"emptyDir\")" "$manifest")"
+  assert_eq "manage-tmp is a dedicated emptyDir" "true" \
+    "$(yq "$dep | .spec.template.spec.volumes[] | select(.name==\"manage-tmp\") | has(\"emptyDir\")" "$manifest")"
+  portal_mounts=$(yq "$dep | .spec.template.spec.containers[] | select(.name==\"portal\") | .volumeMounts[] | .name + \"=\" + .mountPath" "$manifest" | tr '\n' ' ')
+  assert_contains "portal mounts the shared kubeconfig dir" "headlamp-config=/var/run/k8s-access-headlamp" "$portal_mounts"
+  assert_not_contains "portal does not mount the sidecar's private tmp" "manage-tmp" "$portal_mounts"
+  # The executor writes user token-bearing kubeconfigs under the shared tmp emptyDir;
+  # the manage sidecar must never see them, so it gets its own /tmp.
+  manage_mounts=$(yq "$dep | .spec.template.spec.containers[] | select(.name==\"manage\") | .volumeMounts[] | .name + \"=\" + .mountPath" "$manifest" | sort | tr '\n' ' ')
+  assert_eq "manage mounts exactly its kubeconfig and a private tmp" \
+    "headlamp-config=/var/run/k8s-access-headlamp manage-tmp=/tmp " "$manage_mounts"
+
+  # Headlamp binds loopback only, and kubelet network probes run in the node's
+  # network namespace, so every probe must exec the supervisor's healthcheck.
+  for probe_name in readinessProbe livenessProbe startupProbe; do
+    assert_eq "manage $probe_name runs the exec healthcheck" "/usr/local/bin/k8s-headlamp -healthcheck" \
+      "$(yq "$dep | .spec.template.spec.containers[] | select(.name==\"manage\") | .${probe_name}.exec.command | join(\" \")" "$manifest")"
+    assert_eq "manage $probe_name is an exec probe" "true" \
+      "$(yq "$dep | .spec.template.spec.containers[] | select(.name==\"manage\") | .${probe_name} | has(\"exec\")" "$manifest")"
+  done
+  assert_eq "readiness periodSeconds is 5" "5" \
+    "$(yq "$dep | .spec.template.spec.containers[] | select(.name==\"manage\") | .readinessProbe.periodSeconds" "$manifest")"
+  assert_eq "liveness periodSeconds is 10" "10" \
+    "$(yq "$dep | .spec.template.spec.containers[] | select(.name==\"manage\") | .livenessProbe.periodSeconds" "$manifest")"
+  assert_eq "liveness failureThreshold is 3" "3" \
+    "$(yq "$dep | .spec.template.spec.containers[] | select(.name==\"manage\") | .livenessProbe.failureThreshold" "$manifest")"
+  assert_eq "startup periodSeconds is 2" "2" \
+    "$(yq "$dep | .spec.template.spec.containers[] | select(.name==\"manage\") | .startupProbe.periodSeconds" "$manifest")"
+  assert_eq "startup failureThreshold is 30" "30" \
+    "$(yq "$dep | .spec.template.spec.containers[] | select(.name==\"manage\") | .startupProbe.failureThreshold" "$manifest")"
+
+  assert_eq "the pod runs as non-root 65532" "65532" \
+    "$(yq "$dep | .spec.template.spec.securityContext.runAsUser" "$manifest")"
+  assert_eq "manage has a read-only root filesystem" "true" \
+    "$(yq "$dep | .spec.template.spec.containers[] | select(.name==\"manage\") | .securityContext.readOnlyRootFilesystem" "$manifest")"
+  assert_eq "manage cannot escalate privileges" "false" \
+    "$(yq "$dep | .spec.template.spec.containers[] | select(.name==\"manage\") | .securityContext.allowPrivilegeEscalation" "$manifest")"
+  assert_eq "manage drops all capabilities" "ALL" \
+    "$(yq "$dep | .spec.template.spec.containers[] | select(.name==\"manage\") | .securityContext.capabilities.drop[0]" "$manifest")"
+
+  # The kubeconfig dir is a value, not a hard-coded path.
+  d=$(new_tmp)
+  render --set manage.enabled=true --set manage.kubeconfigDir=/var/run/custom-headlamp >"$d/manifest.yaml"
+  manifest="$d/manifest.yaml"
+  manage_env=$(yq "$dep | .spec.template.spec.containers[] | select(.name==\"manage\") | .env[] | .name + \"=\" + (.value // \"\")" "$manifest" | tr '\n' ' ')
+  assert_contains "a custom kubeconfigDir reaches the sidecar" "HEADLAMP_KUBECONFIG=/var/run/custom-headlamp/kubeconfig" "$manage_env"
+  for role in portal manage; do
+    assert_contains "a custom kubeconfigDir is mounted in $role" "headlamp-config=/var/run/custom-headlamp" \
+      "$(yq "$dep | .spec.template.spec.containers[] | select(.name==\"$role\") | .volumeMounts[] | .name + \"=\" + .mountPath" "$manifest" | tr '\n' ' ')"
+  done
 }
 
 scenario_portal_single_replica_guard() {
@@ -200,5 +317,6 @@ scenario_custom_base_path
 scenario_oidc
 scenario_guards
 scenario_assistant_sidecar
+scenario_manage_sidecar
 scenario_portal_single_replica_guard
 summary "platform-chart"

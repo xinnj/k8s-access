@@ -22,6 +22,18 @@ const (
 	ProfileClusterAdmin Profile = "cluster-admin"
 )
 
+// IncludesRead reports whether the profile's ClusterRole contains the read rules.
+// Log search is the only profile that does not, so it cannot back the Manage or
+// Access tab.
+func (p Profile) IncludesRead() bool {
+	switch p {
+	case ProfileRead, ProfileWrite, ProfileExecute, ProfileClusterAdmin:
+		return true
+	default:
+		return false
+	}
+}
+
 // Policy grants one profile on a cluster to a local group. Namespaces contains the
 // namespace names, or the single element "*" for a cluster-wide grant.
 type Policy struct {

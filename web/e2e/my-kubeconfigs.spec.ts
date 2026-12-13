@@ -40,7 +40,7 @@ const accessible = {
   disabled: false,
   has_access: true,
   can_create: true,
-  grants: [],
+  grants: [{ group: 'platform', profile: 'read', namespaces: ['*'] }],
   kubeconfigs: [],
 };
 
@@ -171,6 +171,16 @@ test('shows the ask-an-administrator alert when the user has no clusters', async
 
   await expect(page.getByRole('heading', { name: 'My kubeconfigs' })).toBeVisible();
   await expect(page.getByText('No cluster access yet')).toBeVisible();
+});
+
+test('shows a nothing-to-clean alert when every cluster is active', async ({ page }) => {
+  await signedIn(page, { clusters: [accessible], orphaned: [] });
+  await page.goto('/#/access');
+
+  await expect(page.getByText('Nothing to clean up')).toBeVisible();
+  await expect(
+    page.getByText(/manage active kubeconfigs from each cluster's Access tab/i),
+  ).toBeVisible();
 });
 
 test('the cleanup page stops at a readable width', async ({ page }) => {

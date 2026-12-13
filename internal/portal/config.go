@@ -39,6 +39,13 @@ type Config struct {
 	OIDCEnabled   bool
 	ManageEnabled bool
 
+	// HeadlampURL is the loopback base URL of the Manage (Headlamp) sidecar.
+	HeadlampURL string
+	// HeadlampKubeconfigPath is the kubeconfig file the portal writes for the sidecar.
+	HeadlampKubeconfigPath string
+	// ManageGatewayURL is the gateway base that the sidecar kubeconfig points at.
+	ManageGatewayURL string
+
 	EncryptionKey []byte
 	PublicURL     string
 	KubeconfigCA  []byte
@@ -72,6 +79,7 @@ func DefaultConfig() Config {
 		DefaultAdminEmail: "admin@k8s-access.local",
 		OIDCAdminRole:     "k8s-access_admin",
 		OIDCScopes:        []string{"openid", "email", "profile"},
+		HeadlampURL:       "http://127.0.0.1:4466",
 	}
 }
 
@@ -145,6 +153,11 @@ func LoadConfig(getenv func(string) string) (Config, error) {
 		}
 		cfg.ManageEnabled = enabled
 	}
+	if value := strings.TrimSpace(getenv("HEADLAMP_URL")); value != "" {
+		cfg.HeadlampURL = strings.TrimRight(value, "/")
+	}
+	cfg.HeadlampKubeconfigPath = strings.TrimSpace(getenv("HEADLAMP_KUBECONFIG_PATH"))
+	cfg.ManageGatewayURL = strings.TrimRight(strings.TrimSpace(getenv("MANAGE_GATEWAY_URL")), "/")
 	cfg.OIDCIssuerURL = strings.TrimSpace(getenv("OIDC_ISSUER_URL"))
 	cfg.OIDCClientID = strings.TrimSpace(getenv("OIDC_CLIENT_ID"))
 	cfg.OIDCClientSecret = getenv("OIDC_CLIENT_SECRET")
@@ -204,6 +217,13 @@ func LoadConfig(getenv func(string) string) (Config, error) {
 		}
 		if cfg.OIDCAdminRole == "" {
 			return Config{}, errors.New("OIDC_ADMIN_ROLE must not be empty")
+		}
+	}
+
+	if cfg.ManageEnabled {
+		parsedHeadlamp, err := url.Parse(cfg.HeadlampURL)
+		if err != nil || parsedHeadlamp.Scheme == "" || parsedHeadlamp.Host == "" {
+			return Config{}, fmt.Errorf("HEADLAMP_URL is not a valid URL: %q", cfg.HeadlampURL)
 		}
 	}
 

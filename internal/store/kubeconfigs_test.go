@@ -224,6 +224,52 @@ func TestKubeconfigSourceFiltersAssistantTokens(t *testing.T) {
 	}
 }
 
+func TestManageSourceIsInternal(t *testing.T) {
+	db := testDB(t)
+	ctx := context.Background()
+
+	user, err := db.CreateUser(ctx, store.CreateUserParams{Email: "manage-source@example.com"})
+	if err != nil {
+		t.Fatalf("CreateUser: %v", err)
+	}
+	cluster, err := db.CreateCluster(ctx, store.CreateClusterParams{
+		Name: "manage-source", AccessMode: store.AccessModeDirect,
+	})
+	if err != nil {
+		t.Fatalf("CreateCluster: %v", err)
+	}
+
+	managed, err := db.CreateKubeconfig(ctx, store.CreateKubeconfigParams{
+		UserID: user.ID, ClusterID: cluster.ID, TokenHash: "manage-token-hash",
+		TokenEnc: "v1:dummy", Source: store.SourceManage,
+	})
+	if err != nil {
+		t.Fatalf("create manage kubeconfig: %v", err)
+	}
+	if managed.Source != store.SourceManage {
+		t.Fatalf("created source = %q, want %q", managed.Source, store.SourceManage)
+	}
+
+	list, err := db.ListKubeconfigsForUser(ctx, user.ID)
+	if err != nil {
+		t.Fatalf("list: %v", err)
+	}
+	if len(list) != 0 {
+		t.Fatalf("listed kubeconfigs = %+v, want none for a manage-only user", list)
+	}
+
+	byHash, err := db.GetKubeconfigByHash(ctx, "manage-token-hash")
+	if err != nil {
+		t.Fatalf("manage token must resolve for the gateway: %v", err)
+	}
+	if byHash.ClusterID != cluster.ID || byHash.Source != store.SourceManage {
+		t.Fatalf("by hash = %+v, want cluster %s and source %q", byHash, cluster.ID, store.SourceManage)
+	}
+	if byHash.TokenEnc != "" {
+		t.Fatal("GetKubeconfigByHash returned token ciphertext")
+	}
+}
+
 func createStoreTestUser(t *testing.T, db *store.DB, email string) *store.User {
 	t.Helper()
 	user, err := db.CreateUser(context.Background(), store.CreateUserParams{

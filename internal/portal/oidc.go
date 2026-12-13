@@ -24,7 +24,9 @@ const (
 	oidcStateCookieName    = "k8s_access_oidc_state"
 	oidcNonceCookieName    = "k8s_access_oidc_nonce"
 	oidcVerifierCookieName = "k8s_access_oidc_verifier"
+	oidcRedirectCookieName = "k8s_access_oidc_redirect"
 	oidcCookieTTL          = 10 * time.Minute
+	oidcMaxRedirectLength  = 2048
 )
 
 var (
@@ -68,6 +70,9 @@ func (s *Server) handleOIDCStart(w http.ResponseWriter, r *http.Request) {
 	s.setOIDCCookie(w, oidcStateCookieName, state)
 	s.setOIDCCookie(w, oidcNonceCookieName, nonce)
 	s.setOIDCCookie(w, oidcVerifierCookieName, verifier)
+	// Remember where the browser was before the session expired. The value is
+	// escaped because a portal URL can contain a query or fragment.
+	s.setOIDCCookie(w, oidcRedirectCookieName, url.QueryEscape(s.safeOIDCRedirect(r.URL.Query().Get("redirect"))))
 
 	authURL := s.oauth2Config(provider).AuthCodeURL(
 		state,
@@ -192,7 +197,13 @@ func (s *Server) handleOIDCCallback(w http.ResponseWriter, r *http.Request) {
 	}
 
 	s.setAuthCookies(w, sessionToken, csrfToken, expires)
-	http.Redirect(w, r, s.cfg.BasePath+"/", http.StatusSeeOther)
+	redirect := s.cfg.BasePath + "/"
+	if redirectCookie, err := r.Cookie(oidcRedirectCookieName); err == nil {
+		if value, decodeErr := url.QueryUnescape(redirectCookie.Value); decodeErr == nil {
+			redirect = s.safeOIDCRedirect(value)
+		}
+	}
+	http.Redirect(w, r, redirect, http.StatusSeeOther)
 }
 
 func (s *Server) resolveOIDCUser(ctx context.Context, issuer, subject, email, displayName string) (*store.User, error) {
@@ -376,7 +387,7 @@ func (s *Server) setOIDCCookie(w http.ResponseWriter, name, value string) {
 }
 
 func (s *Server) clearOIDCCookies(w http.ResponseWriter) {
-	for _, name := range []string{oidcStateCookieName, oidcNonceCookieName, oidcVerifierCookieName} {
+	for _, name := range []string{oidcStateCookieName, oidcNonceCookieName, oidcVerifierCookieName, oidcRedirectCookieName} {
 		http.SetCookie(w, &http.Cookie{
 			Name:     name,
 			Value:    "",
@@ -387,6 +398,28 @@ func (s *Server) clearOIDCCookies(w http.ResponseWriter) {
 			SameSite: http.SameSiteLaxMode,
 		})
 	}
+}
+
+// safeOIDCRedirect returns a local portal URL to resume after SSO, or the portal
+// root. It rejects absolute, protocol-relative and out-of-base paths so a crafted
+// login link cannot turn the callback into an open redirect.
+func (s *Server) safeOIDCRedirect(value string) string {
+	fallback := s.cfg.BasePath + "/"
+	value = strings.TrimSpace(value)
+	if value == "" || len(value) > oidcMaxRedirectLength {
+		return fallback
+	}
+	if !strings.HasPrefix(value, "/") || strings.HasPrefix(value, "//") {
+		return fallback
+	}
+	base := strings.TrimRight(s.cfg.BasePath, "/")
+	if base == "" {
+		return value
+	}
+	if value == base || strings.HasPrefix(value, base+"/") || strings.HasPrefix(value, base+"?") || strings.HasPrefix(value, base+"#") {
+		return value
+	}
+	return fallback
 }
 
 func (s *Server) handleBrowserLogout(w http.ResponseWriter, r *http.Request) {

@@ -40,6 +40,19 @@ const pending = {
   kubeconfigs: [],
 };
 
+const logsOnly = {
+  id: 'c3',
+  name: 'logs-only',
+  description: 'Logs for the support team',
+  access_mode: 'direct',
+  validation_state: 'Ready',
+  disabled: false,
+  has_access: true,
+  can_create: true,
+  grants: [{ group: 'support', profile: 'log-search', namespaces: ['*'] }],
+  kubeconfigs: [],
+};
+
 async function signedIn(page: Page) {
   await page.route('**/k8s-access/api/v1/me', (route) =>
     route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(me) }),
@@ -48,7 +61,7 @@ async function signedIn(page: Page) {
     route.fulfill({
       status: 200,
       contentType: 'application/json',
-      body: JSON.stringify({ clusters: [ready, pending], orphaned_clusters: [] }),
+      body: JSON.stringify({ clusters: [ready, pending, logsOnly], orphaned_clusters: [] }),
     }),
   );
   await page.route('**/k8s-access/api/v1/me/assistant/status', (route) =>
@@ -67,7 +80,12 @@ async function signedIn(page: Page) {
     route.fulfill({
       status: 200,
       contentType: 'application/json',
-      body: JSON.stringify({ clusters: [{ id: 'c1', name: 'prod', description: 'Production' }] }),
+      body: JSON.stringify({
+        clusters: [
+          { id: 'c1', name: 'prod', description: 'Production' },
+          { id: 'c3', name: 'logs-only', description: 'Logs for the support team' },
+        ],
+      }),
     }),
   );
   await page.route('**/k8s-access/api/v1/me/assistant/conversations**', (route) =>
@@ -101,6 +119,19 @@ test('a non-ready cluster opens Access and hides Console', async ({ page }) => {
     'true',
   );
   await expect(page.getByRole('tab', { name: 'Console' })).toHaveCount(0);
+});
+
+test('a log-search-only grant hides Manage and Access and opens Console', async ({ page }) => {
+  await signedIn(page);
+  await page.goto('/#/cluster/c3/access');
+
+  await expect(page).toHaveURL(/#\/cluster\/c3\/console/);
+  await expect(page.getByRole('tab', { name: 'Console' })).toHaveAttribute(
+    'aria-selected',
+    'true',
+  );
+  await expect(page.getByRole('tab', { name: 'Manage' })).toHaveCount(0);
+  await expect(page.getByRole('tab', { name: 'Access' })).toHaveCount(0);
 });
 
 test('an unknown cluster shows the unavailable panel', async ({ page }) => {

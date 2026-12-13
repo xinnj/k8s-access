@@ -31,9 +31,12 @@ SELF="tests/references_test.sh"
 # the container image's own /etc/tunnel/scripts/_supervisor.sh -- an absolute path inside the pod,
 # nothing to do with this repo -- matches mid-path and gets reported as a missing file. With it,
 # `scripts/x.sh`, `./scripts/x.sh` and `$(pwd)/scripts/x.sh` are all still found.
+#
+# third_party/ is pruned because vendored trees resolve their own relative paths
+# (for example Headlamp's app/package.json names app/scripts/verify-build-*.sh).
 scan() {
   find "$ROOT" -type d \
-    \( -name .git -o -name .idea -o -name .superpowers -o -name node_modules -o -name test-results -o -name playwright-report -o -name graphify-out \) \
+    \( -name .git -o -name .idea -o -name .superpowers -o -name node_modules -o -name test-results -o -name playwright-report -o -name graphify-out -o -name third_party \) \
     -prune -o -type f -print |
     while IFS= read -r f; do
       [ "$f" = "$ROOT/$SELF" ] && continue

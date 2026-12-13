@@ -205,11 +205,25 @@ export function logout(): void {
 }
 
 export function redirectToSSO(): void {
-  window.location.href = `${BASE_PATH}/auth/oidc/start`;
+  // Keep the current portal route through the IdP round trip. The server stores this
+  // in its state cookie and redirects back here after a successful callback.
+  const returnTo = `${window.location.pathname}${window.location.search}${window.location.hash}`;
+  const query = new URLSearchParams({ redirect: returnTo }).toString();
+  window.location.href = `${BASE_PATH}/auth/oidc/start?${query}`;
 }
 
 export async function fetchAccess(): Promise<AccessResponse> {
   return api<AccessResponse>('/api/v1/me/access');
+}
+
+/** Manage (Headlamp) availability: the runtime flag plus the sidecar health check. */
+export interface ManageStatus {
+  enabled: boolean;
+  available: boolean;
+}
+
+export async function fetchManageStatus(): Promise<ManageStatus> {
+  return api<ManageStatus>('/api/v1/me/manage/status');
 }
 
 export async function createKubeconfig(

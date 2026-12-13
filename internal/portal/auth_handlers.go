@@ -18,20 +18,33 @@ const (
 	sessionContextKey
 )
 
+// requireAuth guards the portal API. Mutations must carry the double-submit
+// X-CSRF-Token header.
 func (s *Server) requireAuth(next http.HandlerFunc) http.Handler {
+	return s.requireSession(next, true)
+}
+
+// requireManage guards the Manage proxy. Headlamp's frontend cannot send the portal
+// CSRF header, so cross-origin mutations are rejected by the Origin / Sec-Fetch-Site
+// checks in handleManageProxy instead (D121).
+func (s *Server) requireManage(next http.HandlerFunc) http.Handler {
+	return s.requireSession(next, false)
+}
+
+func (s *Server) requireSession(next http.HandlerFunc, checkCSRF bool) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		user, session, ok := s.authenticate(r)
 		if !ok {
-			writeError(w, http.StatusUnauthorized, "authentication required")
+			s.writeSessionFailure(w, r, http.StatusUnauthorized, "authentication required")
 			return
 		}
 		// must_change_password is a local-password concern. An OIDC session has no
 		// local password to change, so it must not be blocked by it.
 		if user.MustChangePassword && session.AuthMethod == "local" && !allowedDuringPasswordChange(r) {
-			writeError(w, http.StatusForbidden, "password change required")
+			s.writeSessionFailure(w, r, http.StatusForbidden, "password change required")
 			return
 		}
-		if isStateChanging(r.Method) && !s.validCSRF(r) {
+		if checkCSRF && isStateChanging(r.Method) && !s.validCSRF(r) {
 			writeError(w, http.StatusForbidden, "invalid CSRF token")
 			return
 		}

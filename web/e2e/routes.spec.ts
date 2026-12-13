@@ -46,7 +46,7 @@ const accessCluster = {
   disabled: false,
   has_access: true,
   can_create: true,
-  grants: [],
+  grants: [{ group: 'platform', profile: 'read', namespaces: ['*'] }],
   kubeconfigs: [],
 };
 

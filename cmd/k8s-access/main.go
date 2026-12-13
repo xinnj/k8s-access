@@ -123,6 +123,9 @@ func runServe(ctx context.Context, getenv func(string) string) error {
 		Cleaner:     reconcilerWorker,
 		LogBackends: factory,
 	})
+	if cfg.ManageEnabled {
+		go server.StartHeadlampConfigLoop(ctx)
+	}
 	if err := server.BootstrapDefaultAdmin(ctx); err != nil {
 		return fmt.Errorf("bootstrap default admin: %w", err)
 	}

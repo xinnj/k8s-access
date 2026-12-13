@@ -38,9 +38,10 @@ func (db *DB) GrantRoles(ctx context.Context, schema string, roles RoleNames) er
 		fmt.Sprintf(`GRANT SELECT ON TABLE %s.users, %s.groups, %s.group_members, `+
 			`%s.clusters, %s.impersonator_creds, %s.policies TO %s`,
 			qSchema, qSchema, qSchema, qSchema, qSchema, qSchema, qGateway),
-		// The gateway needs auth metadata, never the encrypted token.
-		fmt.Sprintf(`GRANT SELECT (id, user_id, cluster_id, token_hash, label, created_at, `+
-			`expires_at, last_used_at) ON %s.kubeconfigs TO %s`, qSchema, qGateway),
+		// The gateway needs auth metadata, never the encrypted token. Keep this column
+		// list in sync with the SELECT in GetKubeconfigByHash.
+		fmt.Sprintf(`GRANT SELECT (id, user_id, cluster_id, token_hash, label, source, `+
+			`created_at, expires_at, last_used_at) ON %s.kubeconfigs TO %s`, qSchema, qGateway),
 		fmt.Sprintf(`REVOKE ALL PRIVILEGES ON %s.provisioner_creds FROM %s`, qSchema, qGateway),
 
 		// The gateway's only writes are the last-used timestamp and health state.

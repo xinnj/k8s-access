@@ -74,7 +74,10 @@ func TestRoleGrantsSeparatePortalAndGateway(t *testing.T) {
 	if _, err := conn.Exec(ctx, `UPDATE kubeconfigs SET last_used_at = now() WHERE false`); err != nil {
 		t.Fatalf("gateway cannot update kubeconfigs.last_used_at: %v", err)
 	}
-	if _, err := conn.Exec(ctx, `SELECT id, cluster_id, token_hash, expires_at FROM kubeconfigs`); err != nil {
+	// Must match the exact column set GetKubeconfigByHash selects; a new column there
+	// needs a matching grant here, so keep this list in sync rather than using a subset.
+	if _, err := conn.Exec(ctx, `SELECT id, user_id, cluster_id, token_hash, label, source, `+
+		`created_at, expires_at, last_used_at FROM kubeconfigs`); err != nil {
 		t.Fatalf("gateway cannot read kubeconfig auth columns: %v", err)
 	}
 	if _, err := conn.Exec(ctx, `SELECT token_enc FROM kubeconfigs`); err == nil {

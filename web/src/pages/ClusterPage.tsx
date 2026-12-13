@@ -2,17 +2,23 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Alert, Button, Spin, Tag, message } from 'antd';
 import {
   ApiError,
-  MANAGE_ENABLED,
   fetchAccess,
   fetchConsoleClusters,
   fetchConsoleStatus,
+  fetchManageStatus,
   type AccessResponse,
   type ConsoleCluster,
+  type ManageStatus,
 } from '../api';
-import { availableClusterTabs, defaultAvailableTab } from '../cluster/tabs';
+import {
+  availableClusterTabs,
+  defaultAvailableTab,
+  hasReadPermission,
+} from '../cluster/tabs';
 import { clusterTabHash, type ClusterTab } from '../routes';
 import AccessPanel from '../access/AccessPanel';
 import ConsolePage from './ConsolePage';
+import ManagePage from './ManagePage';
 
 interface ClusterPageProps {
   clusterID: string;
@@ -42,6 +48,8 @@ export default function ClusterPage({
   const [access, setAccess] = useState<AccessResponse | null>(null);
   const [consoleClusters, setConsoleClusters] = useState<ConsoleCluster[]>([]);
   const [consoleAvailable, setConsoleAvailable] = useState(false);
+  const [manageStatus, setManageStatus] = useState<ManageStatus | null>(null);
+  const [manageStatusLoaded, setManageStatusLoaded] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   // Panes are kept mounted per cluster. Keying the state by cluster makes a switch start
@@ -82,22 +90,43 @@ export default function ClusterPage({
     void load(true);
   }, [load]);
 
+  // Manage availability is the server's decision (runtime flag plus sidecar health),
+  // not the Phase 1 window variable. Fetch it once per mount; any failure hides the
+  // tab (fail closed) and the default resolution falls through to Console/Access.
+  useEffect(() => {
+    let cancelled = false;
+    fetchManageStatus()
+      .then((status) => {
+        if (!cancelled) setManageStatus(status);
+      })
+      .catch(() => {
+        // Fail closed: no Manage tab when the status cannot be read.
+      })
+      .finally(() => {
+        if (!cancelled) setManageStatusLoaded(true);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const cluster = access?.clusters.find((item) => item.id === clusterID) ?? null;
   const consoleCluster = consoleClusters.find((item) => item.id === clusterID) ?? null;
+  const manageAvailable = Boolean(manageStatus?.enabled && manageStatus?.available);
   const tabs = useMemo(
     () =>
       cluster
         ? availableClusterTabs({
             hasAccess: cluster.has_access,
+            hasReadAccess: hasReadPermission(cluster.grants),
             disabled: cluster.disabled,
             validationState: cluster.validation_state,
             consoleAvailable,
             consoleCluster: Boolean(consoleCluster),
-            manageEnabled: MANAGE_ENABLED,
+            manageAvailable,
           })
         : [],
-    [cluster, consoleAvailable, consoleCluster],
+    [cluster, consoleAvailable, consoleCluster, manageAvailable],
   );
   const activeTab = tab && tabs.includes(tab) ? tab : defaultAvailableTab(tabs);
   const visited = visitedState.clusterID === clusterID ? visitedState.tabs : [];
@@ -114,25 +143,34 @@ export default function ClusterPage({
   );
 
   useEffect(() => {
-    if (loading || !cluster || !activeTab || tab === activeTab) return;
+    if (loading || !manageStatusLoaded || !cluster || !activeTab || tab === activeTab) return;
     // A direct link to a tab this cluster cannot show is replaced, not pushed, and it says
     // why: silently swapping tabs is an anti-goal.
     if (tab) {
       message.info(`${TAB_LABELS[tab]} is not available; opened ${TAB_LABELS[activeTab]} instead.`);
     }
     onNavigate(clusterTabHash(clusterID, activeTab, conversation), { replace: true });
-  }, [loading, cluster, activeTab, tab, clusterID, conversation, onNavigate]);
+  }, [
+    loading,
+    manageStatusLoaded,
+    cluster,
+    activeTab,
+    tab,
+    clusterID,
+    conversation,
+    onNavigate,
+  ]);
 
   useEffect(() => {
-    if (!activeTab) return;
+    if (loading || !manageStatusLoaded || !activeTab) return;
     setVisitedState((current) => {
       const currentTabs = current.clusterID === clusterID ? current.tabs : [];
       if (currentTabs.includes(activeTab)) return current;
       return { clusterID, tabs: [...currentTabs, activeTab] };
     });
-  }, [activeTab, clusterID]);
+  }, [loading, manageStatusLoaded, activeTab, clusterID]);
 
-  if (loading) {
+  if (loading || !manageStatusLoaded) {
     return (
       <div className="cluster-unavailable">
         <Spin />
@@ -194,6 +232,15 @@ export default function ClusterPage({
       </div>
 
       <div className="cluster-panes">
+        {mountedTabs.includes('manage') ? (
+          <div
+            className="cluster-pane cluster-pane-manage"
+            role="tabpanel"
+            hidden={activeTab !== 'manage'}
+          >
+            <ManagePage key={cluster.id} cluster={cluster} />
+          </div>
+        ) : null}
         {mountedTabs.includes('console') && consoleCluster ? (
           <div
             className="cluster-pane cluster-pane-console"
@@ -218,11 +265,6 @@ export default function ClusterPage({
               onSessionExpired={onSessionExpired}
               onChange={() => void load()}
             />
-          </div>
-        ) : null}
-        {MANAGE_ENABLED && mountedTabs.includes('manage') ? (
-          <div className="cluster-pane" role="tabpanel" hidden={activeTab !== 'manage'}>
-            <div className="cluster-pane-placeholder">Manage</div>
           </div>
         ) : null}
       </div>

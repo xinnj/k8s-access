@@ -79,6 +79,21 @@ assistant:
       cpu: 500m
       memory: 512Mi
 
+# -- The Manage sidecar runs the vendored Headlamp server on loopback inside the portal
+# pod. The portal writes a per-user kubeconfig into the shared emptyDir and proxies
+# /headlamp to it. The sidecar gets no database URL and no encryption key. Enabled by default.
+manage:
+  enabled: true
+  # -- Directory shared by the portal (writer) and the sidecar (reader).
+  kubeconfigDir: /var/run/k8s-access-headlamp
+  resources:
+    requests:
+      cpu: 25m
+      memory: 64Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi
+
 portal:
   # Must stay 1. Assistant run state (the active run registry, the message rate limiter
   # and pending confirmations) lives in the portal process and is not shared between

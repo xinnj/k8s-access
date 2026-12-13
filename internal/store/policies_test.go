@@ -165,3 +165,19 @@ func TestListClusterGrants(t *testing.T) {
 		t.Fatalf("namespaces = %v", grants[0].Namespaces)
 	}
 }
+
+func TestProfileIncludesRead(t *testing.T) {
+	cases := map[store.Profile]bool{
+		store.ProfileRead:         true,
+		store.ProfileWrite:        true,
+		store.ProfileExecute:      true,
+		store.ProfileClusterAdmin: true,
+		store.ProfileLogSearch:    false,
+		store.Profile("unknown"):  false,
+	}
+	for profile, want := range cases {
+		if got := profile.IncludesRead(); got != want {
+			t.Errorf("Profile(%q).IncludesRead() = %v, want %v", profile, got, want)
+		}
+	}
+}

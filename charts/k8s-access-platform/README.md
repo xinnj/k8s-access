@@ -85,6 +85,35 @@ break-glass path. The default admin stays dormant until OIDC is disabled.
 The client Secret must contain `client-secret`. A private IdP CA can be supplied
 with `oidc.ca.existingSecret`; it is mounted read-only and `OIDC_CA_FILE` is set.
 
+## Manage (Headlamp)
+
+The Manage tab is a vendored Headlamp UI served by a sidecar in the portal pod. It is
+enabled by default; disable it with:
+
+```bash
+--set manage.enabled=false
+```
+
+The chart then adds a `manage` container running `/usr/local/bin/k8s-headlamp` on
+`127.0.0.1:4466`. The portal writes a short-lived, per-user kubeconfig into the shared
+`manage.kubeconfigDir` emptyDir (default `/var/run/k8s-access-headlamp`), and the
+sidecar reloads when that file changes. The sidecar has no database URL and no
+encryption key. It runs non-root with a read-only root filesystem and mounts a private
+writable `/tmp`, because Headlamp copies its static bundle there at startup; it never
+mounts the executor's shared tmp, which holds user kubeconfigs.
+
+Headlamp binds the pod's loopback, which kubelet network probes cannot reach, so the
+readiness, liveness and startup probes exec
+`/usr/local/bin/k8s-headlamp -healthcheck`. That mode GETs
+`http://<HEADLAMP_LISTEN><basePath>/headlamp/healthz` with a 2s timeout and exits 0 only
+on HTTP 200, because the sidecar runs Headlamp with `-base-url <basePath>/headlamp` so
+its router, asset URLs and health endpoint live under the public proxy prefix. The
+startup probe allows up to 60s for the portal to write the first kubeconfig before
+liveness can restart the sidecar.
+`manage.resources` sets its requests and limits. Headlamp API calls are proxied by the
+portal and sent to the in-cluster gateway Service (`MANAGE_GATEWAY_URL`), still
+authorized as the signed-in user.
+
 ## Ingress and base path
 
 The Ingress routes:
@@ -110,6 +139,8 @@ The main values are in `values.yaml`:
 - `encryptionKey.existingSecret`, `encryptionKey.key`.
 - `defaultAdmin.existingSecret`, optional to reuse an existing Secret.
 - `oidc.enabled`, audience/client, admin role, scopes and optional CA.
+- `manage.enabled` (default true), `manage.kubeconfigDir` and `manage.resources` for
+  the Headlamp sidecar.
 - `ingress.*`, `podDisruptionBudget.gateway.*`, resources and scheduling values.
 
 ## Operations

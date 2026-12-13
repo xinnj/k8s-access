@@ -131,14 +131,18 @@ export default function MyKubeconfigsPage({
             />
           ) : null}
 
-          {accessibleClusters.length === 0 &&
-          disabledClusters.length === 0 &&
-          orphanedClusters.length === 0 ? (
+          {disabledClusters.length === 0 && orphanedClusters.length === 0 ? (
             <Alert
               type="info"
               showIcon
-              message="No cluster access yet"
-              description="Ask an administrator to add you to a group with a cluster grant."
+              message={
+                accessibleClusters.length === 0 ? 'No cluster access yet' : 'Nothing to clean up'
+              }
+              description={
+                accessibleClusters.length === 0
+                  ? 'Ask an administrator to add you to a group with a cluster grant.'
+                  : "You have no disabled or orphaned kubeconfigs. Manage active kubeconfigs from each cluster's Access tab."
+              }
             />
           ) : null}
 

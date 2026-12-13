@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"net/http/httputil"
 	"net/url"
 	"sync"
 	"time"
@@ -45,6 +46,9 @@ type Server struct {
 	logBackends           LogBackendProvider
 	logSourceFactory      func(ctx context.Context, cluster *store.Cluster, source store.LogSource) (logsearch.Source, error)
 	runs                  *runRegistry
+	manageTokens          *manageTokenCache
+	manageProxy           *httputil.ReverseProxy
+	manageStatus          *manageStatusCache
 }
 
 // New constructs the portal server. The caller is responsible for migrations and for
@@ -72,6 +76,8 @@ func NewWithDependencies(db *store.DB, cfg Config, deps Dependencies) *Server {
 		logSourceFactory: deps.LogSourceFactory,
 		logger:           slog.Default(),
 		runs:             newRunRegistry(),
+		manageTokens:     newManageTokenCache(),
+		manageStatus:     newManageStatusCache(),
 	}
 	if deps.AssistantProvider != nil {
 		s.assistantProviderFunc = func(store.LLMSettings) (assistantprovider.Provider, error) {
@@ -93,6 +99,15 @@ func NewWithDependencies(db *store.DB, cfg Config, deps Dependencies) *Server {
 		parsed.Scheme == "http" && parsed.Hostname() != "" && !isLoopback(parsed.Hostname()) {
 		s.logger.Warn("ASSISTANT_GATEWAY_URL uses plain http; kubectl will not send the chat token, so commands will fail. Point it at the https gateway URL",
 			"url", cfg.AssistantGatewayURL)
+	}
+	if cfg.ManageEnabled {
+		if proxy, err := s.newManageReverseProxy(); err != nil {
+			// LoadConfig rejects a bad HEADLAMP_URL, so this only happens when the
+			// server is constructed directly. Keep the route but fail closed.
+			s.logger.Error("manage proxy is disabled: invalid HEADLAMP_URL", "url", cfg.HeadlampURL, "error", err)
+		} else {
+			s.manageProxy = proxy
+		}
 	}
 	s.routes()
 	return s
@@ -194,6 +209,7 @@ func (s *Server) routes() {
 	s.mux.Handle("DELETE "+base+"/api/v1/admin/policies/{id}", s.requireAdmin(s.handleDeletePolicy))
 
 	s.mux.Handle("GET "+base+"/api/v1/me/access", s.requireAuth(s.handleAccess))
+	s.mux.Handle("GET "+base+"/api/v1/me/manage/status", s.requireAuth(s.handleManageStatus))
 	s.mux.Handle("POST "+base+"/api/v1/me/kubeconfigs", s.requireAuth(s.handleCreateKubeconfig))
 	s.mux.Handle("GET "+base+"/api/v1/me/kubeconfigs/{id}/download", s.requireAuth(s.handleDownloadKubeconfig))
 	s.mux.Handle("DELETE "+base+"/api/v1/me/kubeconfigs/{id}", s.requireAuth(s.handleDeleteKubeconfig))
@@ -229,4 +245,17 @@ func (s *Server) routes() {
 	s.mux.Handle("GET "+base+"/api/v1/admin/groups/{id}/members", s.requireAdmin(s.handleListGroupMembers))
 	s.mux.Handle("POST "+base+"/api/v1/admin/groups/{id}/members", s.requireAdmin(s.handleAddGroupMember))
 	s.mux.Handle("DELETE "+base+"/api/v1/admin/groups/{id}/members/{userID}", s.requireAdmin(s.handleRemoveGroupMember))
+
+	// The Manage proxy only exists on deployments that enable it. The SPA route
+	// ("GET "+base+"/") owns the same prefix, so register each method explicitly
+	// rather than a method-less subtree (which would make the mux patterns conflict).
+	if s.cfg.ManageEnabled {
+		manage := s.requireManage(s.handleManageProxy)
+		for _, method := range []string{
+			http.MethodGet, http.MethodHead, http.MethodPost, http.MethodPut,
+			http.MethodPatch, http.MethodDelete, http.MethodOptions,
+		} {
+			s.mux.Handle(method+" "+base+managePathSuffix+"/", manage)
+		}
+	}
 }
