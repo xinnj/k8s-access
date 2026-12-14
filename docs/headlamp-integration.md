@@ -62,6 +62,8 @@ subtree import):
 | `frontend/src/k8sAccessTheme.css` | Surface, typography, top-bar and status-badge overrides | Match the workspace mockup; win over Headlamp's inline `sx` styles |
 | `frontend/src/k8sAccessPlugin.tsx` | Static chooser, Manage logo, app-bar action filter, plugin sidebar/route filters | One-cluster Manage view, portal branding, no plugin installer |
 | `frontend/src/k8sAccessTheme.test.tsx` | Tests for the theme, chooser, logo, filters and app-bar processor | Guards the extension points |
+| `frontend/src/i18n/config.ts` | Enables `nonExplicitSupportedLngs` | Resolves browser locales such as `zh-CN` and `en-US` to supported `zh` and `en` instead of falling through to another preference |
+| `frontend/src/i18n/config.test.ts` | Tests region-variant locale resolution | Guards the browser-language fallback behavior |
 | `frontend/src/components/common/Label.tsx` | Adds the `status-label` class to `StatusLabel` | Lets the theme set a compact status badge without inline-style conflicts |
 | `frontend/src/components/pod/List.tsx` | Shrinks the per-container status dots to 10 px and adds stable test ids | Compact status cell in the Pods table |
 | `frontend/src/components/common/LogViewer.tsx` | Sets xterm `fontSize` 13 px, line height 1.4, monospace stack, 12 px padding; strengthens light-theme search highlights; adds a floating `N new lines` jump button when scrolled up | More readable Pod logs window and obvious new output |

@@ -29,4 +29,12 @@ describe('i18n configuration', () => {
     // Components localize Material UI, tables and plugins off the resolved variant.
     expect(i18next.resolvedLanguage).toBe(expectedResolved);
   });
+
+  it.each([
+    ['zh-CN', 'zh'],
+    ['en-US', 'en'],
+  ])('resolves the region variant %s to %s', async (locale, expectedResolved) => {
+    await i18next.changeLanguage(locale);
+    expect(i18next.resolvedLanguage).toBe(expectedResolved);
+  });
 });

@@ -163,7 +163,9 @@ i18next
     fallbackLng: { pt: ['pt-PT', 'en'], default: ['en'] },
     contextSeparator: sharedConfig.contextSeparator,
     supportedLngs: Object.keys(supportedLanguages),
-    // nonExplicitSupportedLngs: true,
+    // Allow region variants such as en-US and zh-CN to resolve to the supported
+    // base locales en and zh instead of falling through to a later browser language.
+    nonExplicitSupportedLngs: true,
     interpolation: {
       escapeValue: false, // not needed for react as it escapes by default
       format: function (value, format, lng) {
