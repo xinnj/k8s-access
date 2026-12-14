@@ -53,7 +53,12 @@ import { useLocalStorageState } from '../../globalSearch/useLocalStorageState';
 import ActionButton from '../ActionButton';
 import { clearLogTerminal, LogViewer } from '../LogViewer';
 import { LightTooltip } from '../Tooltip';
-import { ALL_SEVERITIES, filterLogsBySeverity, LogSeverity } from './logSeverityFilter';
+import {
+  ALL_SEVERITIES,
+  colorizeLogLine,
+  filterLogsBySeverity,
+  LogSeverity,
+} from './logSeverityFilter';
 
 export interface WorkloadLogsProps {
   item: KubeObject;
@@ -145,7 +150,7 @@ export function WorkloadLogs({ item }: WorkloadLogsProps) {
   useEffect(() => {
     if (xtermRef.current && logs.logs.length > 0) {
       clearLogTerminal(xtermRef.current);
-      const filtered = filterLogsBySeverity(logs.logs, selectedSeverities);
+      const filtered = filterLogsBySeverity(logs.logs, selectedSeverities).map(colorizeLogLine);
       xtermRef.current.write(filtered.join('').replaceAll('\n', '\r\n'));
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -301,7 +306,7 @@ export function WorkloadLogs({ item }: WorkloadLogsProps) {
       });
 
       // Apply severity filter before rendering
-      const filteredLogs = filterLogsBySeverity(allLogs, selectedSeverities);
+      const filteredLogs = filterLogsBySeverity(allLogs, selectedSeverities).map(colorizeLogLine);
 
       if (xtermRef.current) {
         clearLogTerminal(xtermRef.current);
@@ -392,7 +397,10 @@ export function WorkloadLogs({ item }: WorkloadLogsProps) {
 
                 // Apply severity filter to the new chunk using the ref to avoid effect restart
                 const chunk = newLogs.slice(startIdx, endIdx);
-                const filteredChunk = filterLogsBySeverity(chunk, selectedSeveritiesRef.current);
+                const filteredChunk = filterLogsBySeverity(
+                  chunk,
+                  selectedSeveritiesRef.current
+                ).map(colorizeLogLine);
                 const filteredContent = filteredChunk.join('').replaceAll('\n', '\r\n');
 
                 terminalRef.write(filteredContent);

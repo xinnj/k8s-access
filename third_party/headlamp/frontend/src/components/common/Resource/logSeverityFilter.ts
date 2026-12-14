@@ -119,9 +119,9 @@ export function filterLogsBySeverity(logs: string[], selectedSeverities: LogSeve
 
 
 // ANSI styles used by the log viewer. The theme maps these slots to readable
-// light/dark colors; the timestamp and debug lines share the muted gray.
+// light/dark colors; cyan marks the first token of each line and debug lines.
 const ANSI_RESET = '\x1b[0m';
-const ANSI_MUTED = '\x1b[90m';
+const ANSI_LINE_START = '\x1b[36m';
 const LEVEL_COLORS: Record<LogSeverity, string> = {
   error: '\x1b[31m',
   warn: '\x1b[33m',
@@ -129,20 +129,94 @@ const LEVEL_COLORS: Record<LogSeverity, string> = {
   debug: '\x1b[90m',
 };
 
-// Kubernetes and most loggers prefix lines with an ISO/RFC3339 timestamp.
-const LOG_TIMESTAMP_RE =
-  /^(\[?\d{4}[-/]\d{2}[-/]\d{2}[T ]\d{2}:\d{2}:\d{2}(?:[.,]\d+)?(?:Z|[+-]\d{2}:?\d{2})?\]?)(?=\s|$)/;
-
-const LEVEL_PATTERNS: RegExp[] = [
+const STRUCTURED_LEVEL_PATTERNS: RegExp[] = [
   // JSON: "level":"error", 'severity': "warn"
   /["'](?:level|severity)["']\s*[:=]\s*["']?(error|err|fatal|panic|warn|warning|info|debug|trace)\b/i,
   // Key-value: level=error, severity=WARNING
   /\b(?:level|severity)\s*[:=]\s*["']?(error|err|fatal|panic|warn|warning|info|debug|trace)\b/i,
   // Bracketed: [ERROR], [WARN]
   /\[(error|err|fatal|panic|warn|warning|info|debug|trace)\]/i,
-  // A plain token at the start of the message (after the timestamp).
-  /^(?:[\s|:\-]+)?(error|err|fatal|panic|warn|warning|info|debug|trace)\b/i,
 ];
+
+// A plain token at the start of the message (after the prefix).
+const START_LEVEL_PATTERN =
+  /^(?:[\s|:\-]+)?(error|err|fatal|panic|warn|warning|info|debug|trace)\b/i;
+
+const LEVEL_PATTERNS = [...STRUCTURED_LEVEL_PATTERNS, START_LEVEL_PATTERN];
+
+// Kubernetes and many apps prefix lines with an ISO/RFC3339 timestamp.
+const TIMESTAMP_ANY_RE =
+  /^\[?\d{4}[-/]\d{2}[-/]\d{2}[T ]\d{2}:\d{2}:\d{2}(?:[.,]\d+)?(?:Z|[+-]\d{2}:?\d{2})?\]?/;
+const DATE_OR_TIME_PREFIX_RE =
+  /^(?:\[?\d{4}[-/]\d{2}[-/]\d{2}(?:[T ]\d{2}:\d{2}:\d{2}(?:[.,]\d+)?(?:Z|[+-]\d{2}:?\d{2})?)?\]?|\d{2}:\d{2}(?::\d{2})?(?:[.,]\d+)?)$/;
+
+interface LevelMatch {
+  start: number;
+  end: number;
+  severity: LogSeverity;
+}
+
+function findLevelMatch(text: string, includeStart: boolean): LevelMatch | null {
+  const patterns = includeStart ? LEVEL_PATTERNS : STRUCTURED_LEVEL_PATTERNS;
+  for (const pattern of patterns) {
+    const match = text.match(pattern);
+    if (!match) {
+      continue;
+    }
+    const token = match[1];
+    const start = match.index! + match[0].indexOf(token);
+    return {
+      start,
+      end: start + token.length,
+      severity: normalizeSeverity(token.toLowerCase()),
+    };
+  }
+  return null;
+}
+
+function applyLevelColor(text: string, match: LevelMatch): string {
+  return (
+    text.slice(0, match.start) +
+    LEVEL_COLORS[match.severity] +
+    text.slice(match.start, match.end) +
+    ANSI_RESET +
+    text.slice(match.end)
+  );
+}
+
+function colorizeLevel(text: string, includeStart: boolean): string {
+  const structured = findLevelMatch(text, false);
+  if (structured) {
+    return applyLevelColor(text, structured);
+  }
+  if (!includeStart) {
+    return text;
+  }
+
+  let offset = 0;
+  const timestamp = text.match(TIMESTAMP_ANY_RE);
+  if (timestamp) {
+    offset = timestamp[0].length;
+    const whitespace = text.slice(offset).match(/^\s+/);
+    if (whitespace) {
+      offset += whitespace[0].length;
+    }
+  }
+
+  const match = findLevelMatch(text.slice(offset), true);
+  if (!match) {
+    return text;
+  }
+  return applyLevelColor(text, {
+    ...match,
+    start: match.start + offset,
+    end: match.end + offset,
+  });
+}
+
+function isMetadataPrefix(prefix: string): boolean {
+  return DATE_OR_TIME_PREFIX_RE.test(prefix) || /^\[[^\]]+\]$/.test(prefix);
+}
 
 function colorizeLogSegment(line: string): string {
   // Keep ANSI-colored lines untouched: application colors and prettified JSON
@@ -151,39 +225,33 @@ function colorizeLogSegment(line: string): string {
     return line;
   }
 
-  let start = 0;
-  let prefix = '';
-  const timestamp = line.match(LOG_TIMESTAMP_RE);
-  if (timestamp) {
-    prefix = ANSI_MUTED + timestamp[0] + ANSI_RESET;
-    start = timestamp[0].length;
+  // Structured JSON lines keep coloring only the level value.
+  if (/^\s*\{/.test(line)) {
+    return colorizeLevel(line, true);
   }
 
-  const rest = line.slice(start);
-  for (const pattern of LEVEL_PATTERNS) {
-    const match = rest.match(pattern);
-    if (!match) {
-      continue;
-    }
-    const token = match[1];
-    const tokenIndex = match.index! + match[0].indexOf(token);
-    const severity = normalizeSeverity(token.toLowerCase());
-    return (
-      prefix +
-      rest.slice(0, tokenIndex) +
-      LEVEL_COLORS[severity] +
-      token +
-      ANSI_RESET +
-      rest.slice(tokenIndex + token.length)
-    );
+  const parts = line.match(/^(\S+)(\s+)([\s\S]*)$/);
+  if (!parts) {
+    return colorizeLevel(line, true);
   }
-  return prefix + rest;
+
+  const [, prefix, separator, rest] = parts;
+  const prefixLevel = findLevelMatch(prefix, true);
+  if (prefixLevel) {
+    return applyLevelColor(prefix, prefixLevel) + separator + rest;
+  }
+
+  const prefixColored = ANSI_LINE_START + prefix + ANSI_RESET;
+  return prefixColored + separator + colorizeLevel(rest, isMetadataPrefix(prefix));
 }
 
 /**
- * Adds light ANSI colors to a log line: the timestamp prefix is muted and the
- * first severity token is colored (error red, warn amber, info blue, debug gray).
- * Lines that already contain ANSI escapes are left unchanged. The text stored in
+ * Adds light ANSI colors to a log line: the first token (before the first
+ * whitespace) is colored as a line-start marker, and the first severity token
+ * is colored (error red, warn amber, info blue, debug gray). If the first token
+ * is itself a severity token, it uses the severity color instead of the marker.
+ * Timestamps are no longer muted; they follow the same first-token rule. Lines
+ * that already contain ANSI escapes are left unchanged. The text stored in
  * xterm's buffer (copy/search) remains plain.
  */
 export function colorizeLogLine(line: string): string {

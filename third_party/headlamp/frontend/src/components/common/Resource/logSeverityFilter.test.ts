@@ -103,9 +103,9 @@ describe('logSeverityFilter', () => {
 
 
 describe('colorizeLogLine', () => {
-  it('mutes the timestamp and colors only the level token', () => {
+  it('colors the first token and still colors a level after it', () => {
     expect(colorizeLogLine('2023-01-01T12:00:00Z ERROR failed to start')).toBe(
-      '\x1b[90m2023-01-01T12:00:00Z\x1b[0m \x1b[31mERROR\x1b[0m failed to start'
+      '\x1b[36m2023-01-01T12:00:00Z\x1b[0m \x1b[31mERROR\x1b[0m failed to start'
     );
   });
 
@@ -115,10 +115,30 @@ describe('colorizeLogLine', () => {
     expect(colorizeLogLine('{"level":"debug","msg":"x"}')).toBe(
       '{"level":"\x1b[90mdebug\x1b[0m","msg":"x"}'
     );
+    expect(colorizeLogLine('{"level": "warn", "msg": "x"}')).toBe(
+      '{"level": "\x1b[33mwarn\x1b[0m", "msg": "x"}'
+    );
   });
 
-  it('leaves plain lines and existing ANSI output untouched', () => {
-    expect(colorizeLogLine('plain error message')).toBe('plain error message');
+  it('uses the level color when the first token is itself a level', () => {
+    expect(colorizeLogLine('INFO server started')).toBe('\x1b[34mINFO\x1b[0m server started');
+    expect(colorizeLogLine('ERROR failed')).toBe('\x1b[31mERROR\x1b[0m failed');
+  });
+
+  it('marks the first token on plain and workload-prefixed lines', () => {
+    expect(colorizeLogLine('GET /healthz 200 3ms')).toBe(
+      '\x1b[36mGET\x1b[0m /healthz 200 3ms'
+    );
+    expect(colorizeLogLine('plain error message')).toBe('\x1b[36mplain\x1b[0m error message');
+    expect(colorizeLogLine('[checkout-7bc9d] INFO started worker')).toBe(
+      '\x1b[36m[checkout-7bc9d]\x1b[0m \x1b[34mINFO\x1b[0m started worker'
+    );
+    expect(colorizeLogLine('[checkout-7bc9d] 2023-01-01T12:00:00Z WARN slow')).toBe(
+      '\x1b[36m[checkout-7bc9d]\x1b[0m 2023-01-01T12:00:00Z \x1b[33mWARN\x1b[0m slow'
+    );
+  });
+
+  it('leaves existing ANSI output untouched', () => {
     const colored = '\x1b[34m{"level":"error"}\x1b[0m';
     expect(colorizeLogLine(colored)).toBe(colored);
   });

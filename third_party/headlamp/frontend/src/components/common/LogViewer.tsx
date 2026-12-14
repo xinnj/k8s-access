@@ -184,7 +184,7 @@ export function LogViewer(props: LogViewerProps) {
       cursorStyle: 'bar',
       scrollback: 10000,
       rows: 30, // initial rows before fit
-      fontSize: 13,
+      fontSize: 12,
       lineHeight: 1.4,
       fontFamily: '"SFMono-Regular", ui-monospace, Menlo, Consolas, "Liberation Mono", monospace',
       allowProposedApi: true,
