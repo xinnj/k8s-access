@@ -38,7 +38,12 @@ import { EventStatus, HeadlampEventType, useEventCallback } from '../../redux/he
 import { Activity } from '../activity/Activity';
 import ActionButton from '../common/ActionButton';
 import Link from '../common/Link';
-import { clearLogTerminal, LogViewer, LogViewerProps } from '../common/LogViewer';
+import {
+  clearLogTerminal,
+  LogViewer,
+  LogViewerProps,
+  replaceLogTerminal,
+} from '../common/LogViewer';
 import { NameValueTableRow } from '../common/NameValueTable';
 import {
   ConditionsSection,
@@ -114,7 +119,6 @@ export function PodLogViewer(props: PodLogViewerProps) {
   // Re-render xterm when selectedSeverities changes
   React.useEffect(() => {
     if (xtermRef.current && logs.logs.length > 0) {
-      clearLogTerminal(xtermRef.current);
       const displayLogs = logs.logs.map(logEntry => {
         if (prettifyLogs && hasJsonLogs) {
           return colorizePrettifiedLog(logEntry);
@@ -122,7 +126,7 @@ export function PodLogViewer(props: PodLogViewerProps) {
         return logEntry;
       });
       const filteredLogs = filterLogsBySeverity(displayLogs, selectedSeverities).map(colorizeLogLine);
-      xtermRef.current.write(filteredLogs.join('').replaceAll('\n', '\r\n'));
+      replaceLogTerminal(xtermRef.current, filteredLogs.join('').replaceAll('\n', '\r\n'));
 
       // Update lastLineShown just in case, though it shouldn't be strictly necessary here
       setLogs(current => ({ ...current, lastLineShown: current.logs.length - 1 }));
@@ -151,8 +155,7 @@ export function PodLogViewer(props: PodLogViewerProps) {
           return logEntry;
         });
         const filteredLogs = filterLogsBySeverity(displayLogs, selectedSeveritiesRef.current).map(colorizeLogLine);
-        clearLogTerminal(xtermRef.current);
-        xtermRef.current?.write(filteredLogs.join('').replaceAll('\n', '\r\n'));
+        replaceLogTerminal(xtermRef.current, filteredLogs.join('').replaceAll('\n', '\r\n'));
       } else {
         // Incremental write: slice raw lines first, then format and filter
         const newRawLines = logLines.slice(current.lastLineShown + 1);

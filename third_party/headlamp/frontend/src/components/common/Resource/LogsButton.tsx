@@ -51,7 +51,7 @@ import {
 import { Activity } from '../../activity/Activity';
 import { useLocalStorageState } from '../../globalSearch/useLocalStorageState';
 import ActionButton from '../ActionButton';
-import { clearLogTerminal, LogViewer } from '../LogViewer';
+import { clearLogTerminal, LogViewer, replaceLogTerminal } from '../LogViewer';
 import { LightTooltip } from '../Tooltip';
 import {
   ALL_SEVERITIES,
@@ -149,9 +149,8 @@ export function WorkloadLogs({ item }: WorkloadLogsProps) {
   // Re-render xterm when selectedSeverities changes without restarting the stream
   useEffect(() => {
     if (xtermRef.current && logs.logs.length > 0) {
-      clearLogTerminal(xtermRef.current);
       const filtered = filterLogsBySeverity(logs.logs, selectedSeverities).map(colorizeLogLine);
-      xtermRef.current.write(filtered.join('').replaceAll('\n', '\r\n'));
+      replaceLogTerminal(xtermRef.current, filtered.join('').replaceAll('\n', '\r\n'), follow);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedSeverities]);
@@ -309,8 +308,11 @@ export function WorkloadLogs({ item }: WorkloadLogsProps) {
       const filteredLogs = filterLogsBySeverity(allLogs, selectedSeverities).map(colorizeLogLine);
 
       if (xtermRef.current) {
-        clearLogTerminal(xtermRef.current);
-        xtermRef.current.write(filteredLogs.join('').replaceAll('\n', '\r\n'));
+        replaceLogTerminal(
+          xtermRef.current,
+          filteredLogs.join('').replaceAll('\n', '\r\n'),
+          follow
+        );
       }
 
       // Store RAW logs in state for downloads, not filtered
@@ -319,7 +321,7 @@ export function WorkloadLogs({ item }: WorkloadLogsProps) {
         lastLineShown: allLogs.length - 1,
       });
     },
-    [selectedSeverities]
+    [selectedSeverities, follow]
   ); // Need selectedSeverities to re-filter
 
   // Function to fetch and aggregate logs from all pods

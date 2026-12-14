@@ -245,8 +245,7 @@ export function LogViewer(props: LogViewerProps) {
       return;
     }
 
-    clearLogTerminal(xtermRef.current);
-    xtermRef.current?.write(getJointLogs());
+    replaceLogTerminal(xtermRef.current, getJointLogs());
 
     return function cleanup() {};
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -373,14 +372,41 @@ function clearPodLogs(xtermRef: React.MutableRefObject<XTerminal | null>) {
 }
 
 // xterm keeps its user-scrolling latch after clear(). Reset it on the now-empty
-// buffer so rewritten or restarted log streams follow the bottom again instead
-// of staying pinned to the top.
+// buffer so a restarted log stream follows the bottom again instead of staying
+// pinned to the top.
 export function clearLogTerminal(xterm: XTerminal | null | undefined) {
   if (!xterm) {
     return;
   }
   xterm.clear();
   xterm.scrollToBottom();
+}
+
+// Replace the terminal contents in one step. Writing immediately after clear()
+// makes xterm's asynchronous viewport scroll event latch as user scrolling and
+// pin the rewritten logs to the top; resetting after write parsing avoids it.
+// With forceBottom (live follow mode), always end at the newest line. Otherwise
+// stay at the bottom when already there, or keep the visible line.
+export function replaceLogTerminal(
+  xterm: XTerminal | null | undefined,
+  content: string,
+  forceBottom = false
+) {
+  if (!xterm) {
+    return;
+  }
+  const buffer = xterm.buffer.active;
+  const viewportY = buffer.viewportY;
+  const atBottom = forceBottom || viewportY >= buffer.baseY;
+  xterm.clear();
+  xterm.write(content, () => {
+    if (atBottom) {
+      xterm.scrollToBottom();
+    } else {
+      xterm.scrollToBottom();
+      xterm.scrollToLine(Math.min(viewportY, xterm.buffer.active.baseY));
+    }
+  });
 }
 
 function enableCopyPasteInXterm(xterm: XTerminal) {

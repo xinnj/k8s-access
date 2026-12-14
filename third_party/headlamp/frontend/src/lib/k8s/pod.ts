@@ -201,6 +201,7 @@ class Pod extends KubeObject<KubePod> {
 
     let logs: string[] = [];
     let hasJsonLogs = false;
+    let pendingLogLine = '';
     let url = `/api/v1/namespaces/${this.getNamespace()}/pods/${this.getName()}/log?container=${container}&previous=${showPrevious}&timestamps=${showTimestamps}&follow=${follow}`;
 
     // Negative tailLines parameter fetches all logs. If it's non negative it fetches
@@ -248,17 +249,35 @@ class Pod extends KubeObject<KubePod> {
       }
     }
 
+    function processLogLine(logLine: string) {
+      if (logLine.trim() === '') return;
+      const jsonMatch = logLine.trim().match(/(\{.*\})/);
+      if (jsonMatch) hasJsonLogs = true;
+      const processedLog = hasJsonLogs && prettifyLogs ? prettifyLogLine(logLine) : logLine;
+      logs.push(processedLog);
+    }
+
     function onResults(item: string) {
       if (!item) return;
 
       const decodedLog = Base64.decode(item);
-      if (!decodedLog || decodedLog.trim() === '') return;
-      const trimmedLog = decodedLog.trim();
-      const jsonMatch = trimmedLog.match(/(\{.*\})/);
-      if (jsonMatch) hasJsonLogs = true;
-      const processedLog = hasJsonLogs && prettifyLogs ? prettifyLogLine(decodedLog) : decodedLog;
-      logs.push(processedLog);
-      onLogs({ logs, hasJsonLogs });
+      if (!decodedLog) return;
+
+      // The API WebSocket stream sends arbitrary byte chunks: a frame can hold
+      // several lines or end in the middle of a long line. Assemble complete
+      // lines so callers never split/merge log entries at frame boundaries.
+      pendingLogLine += decodedLog;
+      const lines = pendingLogLine.split('\n');
+      pendingLogLine = lines.pop() ?? '';
+      let added = false;
+      for (const line of lines) {
+        if (line.trim() === '') continue;
+        processLogLine(line + '\n');
+        added = true;
+      }
+      if (added) {
+        onLogs({ logs, hasJsonLogs });
+      }
     }
 
     const { cancel } = stream(url, onResults, {
@@ -267,6 +286,7 @@ class Pod extends KubeObject<KubePod> {
       connectCb: () => {
         logs = [];
         hasJsonLogs = false;
+        pendingLogLine = '';
       },
       /**
        * This callback is called when the connection is closed. It then check
