@@ -100,6 +100,16 @@ const PaddedFormControlLabel = styled(FormControlLabel)(({ theme }) => ({
   paddingRight: theme.spacing(2),
 }));
 
+// ANSI colors for workload pod prefixes; cycles when there are more pods.
+const POD_PREFIX_COLORS = [
+  '\x1b[36m', // cyan
+  '\x1b[35m', // magenta
+  '\x1b[32m', // green
+  '\x1b[96m', // bright cyan
+  '\x1b[95m', // bright magenta
+  '\x1b[92m', // bright green
+];
+
 /**
  * Workload log controls and output for embedding outside the Activity view.
  */
@@ -137,6 +147,26 @@ export function WorkloadLogs({ item }: WorkloadLogsProps) {
     return [...ALL_SEVERITIES];
   }, [storedSeverities]);
 
+  const podPrefixColors = React.useMemo(() => {
+    const colors = new Map<string, string>();
+    const names = Array.from(new Set(pods.map(pod => pod.getName()))).sort();
+    names.forEach((name, index) => {
+      colors.set(name, POD_PREFIX_COLORS[index % POD_PREFIX_COLORS.length]);
+    });
+    return colors;
+  }, [pods]);
+
+  const colorizeWorkloadLine = React.useCallback(
+    (line: string) => {
+      if (selectedPodIndex !== 'all') {
+        return colorizeLogLine(line);
+      }
+      const podName = line.match(/^\[([^\]]+)\]/)?.[1];
+      return colorizeLogLine(line, podName ? podPrefixColors.get(podName) : undefined);
+    },
+    [podPrefixColors, selectedPodIndex]
+  );
+
   const xtermRef = React.useRef<XTerminal | null>(null);
   const processLogsTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const processedLogsRef = useRef<{ [podName: string]: string[] } | null>(null);
@@ -149,7 +179,9 @@ export function WorkloadLogs({ item }: WorkloadLogsProps) {
   // Re-render xterm when selectedSeverities changes without restarting the stream
   useEffect(() => {
     if (xtermRef.current && logs.logs.length > 0) {
-      const filtered = filterLogsBySeverity(logs.logs, selectedSeverities).map(colorizeLogLine);
+      const filtered = filterLogsBySeverity(logs.logs, selectedSeverities).map(
+        colorizeWorkloadLine
+      );
       replaceLogTerminal(xtermRef.current, filtered.join('').replaceAll('\n', '\r\n'), follow);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -305,7 +337,9 @@ export function WorkloadLogs({ item }: WorkloadLogsProps) {
       });
 
       // Apply severity filter before rendering
-      const filteredLogs = filterLogsBySeverity(allLogs, selectedSeverities).map(colorizeLogLine);
+      const filteredLogs = filterLogsBySeverity(allLogs, selectedSeverities).map(
+        colorizeWorkloadLine
+      );
 
       if (xtermRef.current) {
         replaceLogTerminal(
@@ -321,7 +355,7 @@ export function WorkloadLogs({ item }: WorkloadLogsProps) {
         lastLineShown: allLogs.length - 1,
       });
     },
-    [selectedSeverities, follow]
+    [selectedSeverities, follow, colorizeWorkloadLine]
   ); // Need selectedSeverities to re-filter
 
   // Function to fetch and aggregate logs from all pods

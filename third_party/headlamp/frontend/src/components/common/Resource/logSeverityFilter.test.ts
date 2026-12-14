@@ -138,6 +138,15 @@ describe('colorizeLogLine', () => {
     );
   });
 
+  it('accepts a custom first-token color for workload pod prefixes', () => {
+    expect(colorizeLogLine('[pod-a] INFO started', '\x1b[35m')).toBe(
+      '\x1b[35m[pod-a]\x1b[0m \x1b[34mINFO\x1b[0m started'
+    );
+    expect(colorizeLogLine('[pod-a] 2023-01-01T12:00:00Z WARN slow', '\x1b[32m')).toBe(
+      '\x1b[32m[pod-a]\x1b[0m 2023-01-01T12:00:00Z \x1b[33mWARN\x1b[0m slow'
+    );
+  });
+
   it('leaves existing ANSI output untouched', () => {
     const colored = '\x1b[34m{"level":"error"}\x1b[0m';
     expect(colorizeLogLine(colored)).toBe(colored);

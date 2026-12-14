@@ -218,7 +218,7 @@ function isMetadataPrefix(prefix: string): boolean {
   return DATE_OR_TIME_PREFIX_RE.test(prefix) || /^\[[^\]]+\]$/.test(prefix);
 }
 
-function colorizeLogSegment(line: string): string {
+function colorizeLogSegment(line: string, lineStartColor: string): string {
   // Keep ANSI-colored lines untouched: application colors and prettified JSON
   // already carry their own styling.
   if (line.includes('\x1b')) {
@@ -241,7 +241,7 @@ function colorizeLogSegment(line: string): string {
     return applyLevelColor(prefix, prefixLevel) + separator + rest;
   }
 
-  const prefixColored = ANSI_LINE_START + prefix + ANSI_RESET;
+  const prefixColored = lineStartColor + prefix + ANSI_RESET;
   return prefixColored + separator + colorizeLevel(rest, isMetadataPrefix(prefix));
 }
 
@@ -252,11 +252,15 @@ function colorizeLogSegment(line: string): string {
  * is itself a severity token, it uses the severity color instead of the marker.
  * Timestamps are no longer muted; they follow the same first-token rule. Lines
  * that already contain ANSI escapes are left unchanged. The text stored in
- * xterm's buffer (copy/search) remains plain.
+ * xterm's buffer (copy/search) remains plain. `lineStartColor` overrides the
+ * default marker color (used for per-pod prefixes in workload logs).
  */
-export function colorizeLogLine(line: string): string {
+export function colorizeLogLine(line: string, lineStartColor: string = ANSI_LINE_START): string {
   if (!line.includes('\n')) {
-    return colorizeLogSegment(line);
+    return colorizeLogSegment(line, lineStartColor);
   }
-  return line.split('\n').map(colorizeLogSegment).join('\n');
+  return line
+    .split('\n')
+    .map(segment => colorizeLogSegment(segment, lineStartColor))
+    .join('\n');
 }
