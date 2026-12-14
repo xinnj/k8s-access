@@ -12,6 +12,7 @@ import (
 	"net/http/httputil"
 	"net/url"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -40,6 +41,19 @@ type manageConfigKey struct{}
 // manageWSCookieKey carries the Cookie header the multiplexer hop must send. The
 // token is in the context, never in a browser-visible header or log line.
 type manageWSCookieKey struct{}
+
+// managePageScopeKey carries the namespace restriction to inject into a Headlamp page.
+type managePageScopeKey struct{}
+
+// managePageScope is the per-user namespace scope written into Headlamp's cluster
+// settings before the app boots. Restricted is false when the user has a wildcard or
+// cluster-admin grant and no restriction should apply.
+type managePageScope struct {
+	Cluster    string   `json:"cluster"`
+	Restricted bool     `json:"restricted"`
+	Allowed    []string `json:"allowed"`
+	Scope      string   `json:"scope"`
+}
 
 var (
 	// errManageConfigInvalidJSON marks a body that is not JSON at all; the brief
@@ -126,6 +140,14 @@ func (s *Server) handleManageProxy(w http.ResponseWriter, r *http.Request) {
 	default:
 		if clusterName, ok := managePageCluster(path); ok {
 			http.SetCookie(w, s.manageClusterCookie(clusterName))
+			if r.Method == http.MethodGet {
+				scope, found, err := s.managePageNamespaceScope(r.Context(), user.ID, clusterName)
+				if err != nil {
+					s.logger.Error("manage page scope lookup failed", "error", err)
+				} else if found {
+					r = r.WithContext(context.WithValue(r.Context(), managePageScopeKey{}, scope))
+				}
+			}
 		}
 		if clusterName, ok := manageAPICluster(path); ok {
 			if _, ok := s.injectManageToken(w, r, user.ID, clusterName); !ok {
@@ -330,6 +352,121 @@ func (s *Server) manageAccessibleClusters(ctx context.Context, userID uuid.UUID)
 	return allowed, nil
 }
 
+// managePageNamespaceScope computes the namespace restriction for a Manage page. Only
+// read-capable grants on an enabled Ready cluster count; log-search grants do not open
+// Manage. A cluster-admin profile or a wildcard namespace removes the restriction.
+func (s *Server) managePageNamespaceScope(ctx context.Context, userID uuid.UUID, clusterName string) (managePageScope, bool, error) {
+	grants, err := s.db.ListUserClusterGrants(ctx, userID)
+	if err != nil {
+		return managePageScope{}, false, err
+	}
+	found := false
+	unrestricted := false
+	allowed := make(map[string]struct{})
+	for _, grant := range grants {
+		if grant.ClusterName != clusterName || grant.ClusterDisabled || grant.ValidationState != store.ValidationReady {
+			continue
+		}
+		if !grant.Profile.IncludesRead() {
+			continue
+		}
+		found = true
+		if grant.Profile == store.ProfileClusterAdmin {
+			unrestricted = true
+			continue
+		}
+		for _, namespace := range grant.Namespaces {
+			if namespace == "*" {
+				unrestricted = true
+				continue
+			}
+			if namespace != "" {
+				allowed[namespace] = struct{}{}
+			}
+		}
+	}
+	if !found {
+		return managePageScope{}, false, nil
+	}
+	if unrestricted {
+		return managePageScope{Cluster: clusterName, Restricted: false, Scope: "*"}, true, nil
+	}
+	names := make([]string, 0, len(allowed))
+	for namespace := range allowed {
+		names = append(names, namespace)
+	}
+	sort.Strings(names)
+	scopeJSON, err := json.Marshal(names)
+	if err != nil {
+		return managePageScope{}, false, err
+	}
+	return managePageScope{
+		Cluster: clusterName, Restricted: true, Allowed: names, Scope: string(scopeJSON),
+	}, true, nil
+}
+
+// injectManagePageScope writes Headlamp's cluster settings before the app boots so a
+// namespace-scoped user sees only the namespaces their grants allow. The response is
+// per-user, so it is never cached.
+func injectManagePageScope(resp *http.Response, scope managePageScope) error {
+	if resp.StatusCode != http.StatusOK {
+		return nil
+	}
+	contentType := strings.ToLower(resp.Header.Get("Content-Type"))
+	if !strings.HasPrefix(contentType, "text/html") {
+		return nil
+	}
+	if encoding := strings.TrimSpace(resp.Header.Get("Content-Encoding")); encoding != "" && !strings.EqualFold(encoding, "identity") {
+		return nil
+	}
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return fmt.Errorf("read manage page: %w", err)
+	}
+	_ = resp.Body.Close()
+	html := string(body)
+	lower := strings.ToLower(html)
+	pos := strings.Index(lower, "</head>")
+	if pos < 0 {
+		// No safe pre-boot insertion point; restore the body unchanged.
+		resp.Body = io.NopCloser(bytes.NewReader(body))
+		return nil
+	}
+	script, err := managePageScopeScript(scope)
+	if err != nil {
+		return err
+	}
+	html = html[:pos] + script + html[pos:]
+	resp.Body = io.NopCloser(strings.NewReader(html))
+	resp.ContentLength = int64(len(html))
+	resp.Header.Set("Content-Length", strconv.Itoa(len(html)))
+	resp.Header.Set("Cache-Control", "no-store")
+	resp.Header.Del("ETag")
+	resp.Header.Del("Last-Modified")
+	return nil
+}
+
+// managePageScopeScript merges the allowed namespaces into Headlamp's per-cluster
+// localStorage settings and clears any stale namespace selection. The embedded JSON
+// is escaped by encoding/json, so values cannot break out of the script element.
+func managePageScopeScript(scope managePageScope) (string, error) {
+	data, err := json.Marshal(scope)
+	if err != nil {
+		return "", err
+	}
+	return `<script>(function(){try{var p=` + string(data) +
+		`;var k="cluster_settings."+p.cluster;var s={};try{var raw=localStorage.getItem(k);if(raw)s=JSON.parse(raw)||{};}catch(e){s={}}` +
+		`;if(typeof s!=="object"||s===null||Array.isArray(s)){s={}}` +
+		`;if(p.restricted){s.allowedNamespaces=p.allowed.slice();}else{delete s.allowedNamespaces;}` +
+		`;delete s.allowedNamespacesSelector` +
+		`;localStorage.setItem(k,JSON.stringify(s))` +
+		`;localStorage.removeItem("cluster_allowed_namespaces_selector_cache."+p.cluster)` +
+		`;var q="k8s_access_manage_scope."+p.cluster` +
+		`;if(localStorage.getItem(q)!==p.scope){localStorage.removeItem("headlamp-selected-namespace_"+p.cluster);localStorage.setItem(q,p.scope);}` +
+		`;if(p.restricted){try{var n="headlamp-selected-namespace_"+p.cluster;var a=JSON.parse(localStorage.getItem(n)||"[]");if(Array.isArray(a)){var f=a.filter(function(v){return p.allowed.indexOf(v)>=0;});if(f.length){localStorage.setItem(n,JSON.stringify(f));}else{localStorage.removeItem(n);}}}catch(e){}}` +
+		`}catch(e){}})();</script>`, nil
+}
+
 // manageClusterCookie binds the multiplexer to one cluster for this browser session.
 func (s *Server) manageClusterCookie(clusterName string) *http.Cookie {
 	return &http.Cookie{
@@ -387,10 +524,18 @@ func (s *Server) newManageReverseProxy() (*httputil.ReverseProxy, error) {
 			if authCookie, ok := pr.In.Context().Value(manageWSCookieKey{}).(string); ok && authCookie != "" {
 				pr.Out.Header.Set("Cookie", authCookie)
 			}
-			// The config filter re-encodes JSON, so ask for an identity body the
-			// transport can decode even though browsers advertise gzip.
+			// The config filter and the page script injector rewrite the response,
+			// so ask for an identity body the transport can decode even though
+			// browsers advertise gzip.
 			if _, isConfig := pr.In.Context().Value(manageConfigKey{}).(map[string]struct{}); isConfig {
 				pr.Out.Header.Del("Accept-Encoding")
+			}
+			if _, isPage := pr.In.Context().Value(managePageScopeKey{}).(managePageScope); isPage {
+				pr.Out.Header.Del("Accept-Encoding")
+				// A per-user document must not be answered with a 304 from a shared
+				// cache or a previous user's copy.
+				pr.Out.Header.Del("If-None-Match")
+				pr.Out.Header.Del("If-Modified-Since")
 			}
 
 			path := strings.TrimPrefix(pr.In.URL.Path, prefix)
@@ -419,6 +564,11 @@ func (s *Server) newManageReverseProxy() (*httputil.ReverseProxy, error) {
 			// Setting it on every proxied response is simpler than classifying documents
 			// and costs nothing for XHR and assets.
 			resp.Header.Set("Content-Security-Policy", "frame-ancestors 'self'")
+			if scope, ok := resp.Request.Context().Value(managePageScopeKey{}).(managePageScope); ok {
+				if err := injectManagePageScope(resp, scope); err != nil {
+					return err
+				}
+			}
 			allowed, ok := resp.Request.Context().Value(manageConfigKey{}).(map[string]struct{})
 			if !ok {
 				return nil

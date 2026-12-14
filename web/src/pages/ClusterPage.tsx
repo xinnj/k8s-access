@@ -27,7 +27,6 @@ interface ClusterPageProps {
   isAdmin?: boolean;
   onNavigate: (hash: string, options?: { replace?: boolean }) => void;
   onSessionExpired: () => void;
-  onConversationsChanged?: () => void;
 }
 
 const TAB_LABELS: Record<ClusterTab, string> = {
@@ -43,7 +42,6 @@ export default function ClusterPage({
   isAdmin = false,
   onNavigate,
   onSessionExpired,
-  onConversationsChanged,
 }: ClusterPageProps) {
   const [access, setAccess] = useState<AccessResponse | null>(null);
   const [consoleClusters, setConsoleClusters] = useState<ConsoleCluster[]>([]);
@@ -254,7 +252,6 @@ export default function ClusterPage({
               cluster={consoleCluster}
               conversationID={conversation}
               onConversationChange={handleConversationChange}
-              onConversationsChanged={onConversationsChanged}
             />
           </div>
         ) : null}

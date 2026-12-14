@@ -39,6 +39,16 @@ type manageUpstream struct {
 
 func newManageUpstream(t *testing.T, status int, body string) *manageUpstream {
 	t.Helper()
+	return newManageUpstreamWithContentType(t, status, "application/javascript", body)
+}
+
+func newManageHTMLUpstream(t *testing.T, body string) *manageUpstream {
+	t.Helper()
+	return newManageUpstreamWithContentType(t, http.StatusOK, "text/html; charset=utf-8", body)
+}
+
+func newManageUpstreamWithContentType(t *testing.T, status int, contentType, body string) *manageUpstream {
+	t.Helper()
 	upstream := &manageUpstream{}
 	upstream.server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		upstream.mu.Lock()
@@ -53,7 +63,7 @@ func newManageUpstream(t *testing.T, status int, body string) *manageUpstream {
 			XForwardedHost:  r.Header.Get("X-Forwarded-Host"),
 		})
 		upstream.mu.Unlock()
-		w.Header().Set("Content-Type", "application/javascript")
+		w.Header().Set("Content-Type", contentType)
 		w.WriteHeader(status)
 		_, _ = io.WriteString(w, body)
 	}))
@@ -551,6 +561,153 @@ func TestManageProxySetsFrameAncestors(t *testing.T) {
 		if got, want := resp.Header.Get("Content-Security-Policy"), "frame-ancestors 'self'"; got != want {
 			t.Fatalf("%s: Content-Security-Policy = %q, want %q", path, got, want)
 		}
+	}
+}
+
+const manageTestPage = `<!doctype html><html><head><title>Headlamp</title></head><body><div id="root">app</div></body></html>`
+
+func putManagePolicy(t *testing.T, ts *testServer, groupID, clusterID uuid.UUID, profile store.Profile, namespaces ...string) {
+	t.Helper()
+	if _, err := ts.db.PutPolicy(context.Background(), store.PutPolicyParams{
+		GroupID: groupID, ClusterID: clusterID, Profile: profile, Namespaces: namespaces,
+	}); err != nil {
+		t.Fatalf("PutPolicy(%s): %v", profile, err)
+	}
+}
+
+func TestManageProxyInjectsAllowedNamespacesIntoPage(t *testing.T) {
+	upstream := newManageHTMLUpstream(t, manageTestPage)
+	ts := newManageTestServer(t, upstream)
+	loginManageTestUser(t, ts)
+	_, group := manageAdminAndGroup(t, ts)
+	cluster := grantManageCluster(t, ts, group.ID, "c1", store.ValidationReady, false)
+	// Replace the wildcard read grant from the helper with namespace-scoped grants.
+	putManagePolicy(t, ts, group.ID, cluster.ID, store.ProfileRead, "payment")
+	putManagePolicy(t, ts, group.ID, cluster.ID, store.ProfileWrite, "checkout")
+	// A log-search grant does not contribute namespaces to Manage.
+	putManagePolicy(t, ts, group.ID, cluster.ID, store.ProfileLogSearch, "logs-only")
+
+	resp, body := doManageRequest(t, ts.client, ts.baseURL+"/headlamp/c/c1/", http.MethodGet, map[string]string{
+		"Accept": "text/html,application/xhtml+xml",
+	})
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d, want 200", resp.StatusCode)
+	}
+	if cache := resp.Header.Get("Cache-Control"); !strings.Contains(cache, "no-store") {
+		t.Fatalf("Cache-Control = %q, want no-store", cache)
+	}
+	scriptAt := strings.Index(body, `<script>(function(){try{var p=`)
+	headEnd := strings.Index(body, "</head>")
+	if scriptAt < 0 || headEnd < 0 || scriptAt > headEnd {
+		t.Fatalf("namespace script is not before </head>: %s", body)
+	}
+	for _, want := range []string{
+		`"cluster":"c1"`,
+		`"restricted":true`,
+		`"allowed":["checkout","payment"]`,
+		`delete s.allowedNamespacesSelector`,
+		`cluster_allowed_namespaces_selector_cache.`,
+		`headlamp-selected-namespace_`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("page body missing %q:\n%s", want, body)
+		}
+	}
+	if strings.Contains(body, "logs-only") {
+		t.Fatalf("log-search namespace leaked into allowed namespaces:\n%s", body)
+	}
+	if !strings.Contains(body, `<div id="root">app</div>`) {
+		t.Fatalf("page body was not preserved:\n%s", body)
+	}
+}
+
+func TestManageProxyClearsNamespaceRestrictionForFullAccess(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		profile    store.Profile
+		namespaces []string
+	}{
+		{name: "wildcard read", profile: store.ProfileRead, namespaces: []string{"*"}},
+		{name: "cluster-admin", profile: store.ProfileClusterAdmin, namespaces: []string{}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			upstream := newManageHTMLUpstream(t, manageTestPage)
+			ts := newManageTestServer(t, upstream)
+			loginManageTestUser(t, ts)
+			_, group := manageAdminAndGroup(t, ts)
+			cluster, err := ts.db.CreateCluster(context.Background(), store.CreateClusterParams{
+				Name: "c1", AccessMode: store.AccessModeDirect,
+			})
+			if err != nil {
+				t.Fatalf("CreateCluster: %v", err)
+			}
+			if err := ts.db.SetClusterValidationState(context.Background(), cluster.ID, store.ValidationReady); err != nil {
+				t.Fatalf("SetClusterValidationState: %v", err)
+			}
+			putManagePolicy(t, ts, group.ID, cluster.ID, tc.profile, tc.namespaces...)
+
+			resp, body := doManageRequest(t, ts.client, ts.baseURL+"/headlamp/c/c1/", http.MethodGet, map[string]string{
+				"Accept": "text/html,application/xhtml+xml",
+			})
+			if resp.StatusCode != http.StatusOK {
+				t.Fatalf("status = %d, want 200", resp.StatusCode)
+			}
+			for _, want := range []string{
+				`"restricted":false`,
+				`"allowed":null`,
+				`"scope":"*"`,
+				`delete s.allowedNamespaces;`,
+				`delete s.allowedNamespacesSelector`,
+			} {
+				if !strings.Contains(body, want) {
+					t.Fatalf("page body missing %q:\n%s", want, body)
+				}
+			}
+		})
+	}
+}
+
+func TestManageProxyDoesNotInjectWithoutReadGrant(t *testing.T) {
+	upstream := newManageHTMLUpstream(t, manageTestPage)
+	ts := newManageTestServer(t, upstream)
+	loginManageTestUser(t, ts)
+	_, group := manageAdminAndGroup(t, ts)
+	cluster, err := ts.db.CreateCluster(context.Background(), store.CreateClusterParams{
+		Name: "c1", AccessMode: store.AccessModeDirect,
+	})
+	if err != nil {
+		t.Fatalf("CreateCluster: %v", err)
+	}
+	if err := ts.db.SetClusterValidationState(context.Background(), cluster.ID, store.ValidationReady); err != nil {
+		t.Fatalf("SetClusterValidationState: %v", err)
+	}
+	putManagePolicy(t, ts, group.ID, cluster.ID, store.ProfileLogSearch, "payment")
+
+	resp, body := doManageRequest(t, ts.client, ts.baseURL+"/headlamp/c/c1/", http.MethodGet, map[string]string{
+		"Accept": "text/html,application/xhtml+xml",
+	})
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d, want 200", resp.StatusCode)
+	}
+	if body != manageTestPage {
+		t.Fatalf("a user without a read grant got an injected page:\n%s", body)
+	}
+}
+
+func TestManageProxyLeavesNonHTMLPageUntouched(t *testing.T) {
+	const asset = "document.body.dataset.ready='1'"
+	upstream := newManageUpstream(t, http.StatusOK, asset)
+	ts := newManageTestServer(t, upstream)
+	loginManageTestUser(t, ts)
+	_, group := manageAdminAndGroup(t, ts)
+	grantManageCluster(t, ts, group.ID, "c1", store.ValidationReady, false)
+
+	resp, body := doManageRequest(t, ts.client, ts.baseURL+"/headlamp/c/c1/", http.MethodGet, nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d, want 200", resp.StatusCode)
+	}
+	if body != asset {
+		t.Fatalf("non-HTML page was modified: %q", body)
 	}
 }
 

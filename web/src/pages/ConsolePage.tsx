@@ -65,8 +65,6 @@ interface ConsolePageProps {
   conversationID: string;
   /** Called when the open conversation changes, so the route can preserve it. */
   onConversationChange: (id: string) => void;
-  /** Called after a conversation is created or removed, so the sidebar counts catch up. */
-  onConversationsChanged?: () => void;
 }
 
 export default function ConsolePage({
@@ -75,7 +73,6 @@ export default function ConsolePage({
   cluster,
   conversationID,
   onConversationChange,
-  onConversationsChanged,
 }: ConsolePageProps) {
   const [status, setStatus] = useState<ConsoleStatus | null>(null);
   const [conversations, setConversations] = useState<ConsoleConversation[]>([]);
@@ -427,8 +424,6 @@ export default function ConsolePage({
       setMessages(response.messages ?? []);
       setToolRuns(response.tool_runs ?? []);
       setLogSearches(response.log_searches ?? []);
-      // The run auto-created a conversation (D32), so the sidebar count moved.
-      onConversationsChanged?.();
     } catch (err) {
       if (err instanceof ApiError && err.status === 404) {
         void dropMissingConversation();
@@ -436,7 +431,7 @@ export default function ConsolePage({
       }
       handleError(err);
     }
-  }, [activeId, dropMissingConversation, handleError, onConversationsChanged, activateConversation, onConversationChange]);
+  }, [activeId, dropMissingConversation, handleError, activateConversation, onConversationChange]);
 
   // The stream has closed and the server has stored the turn: reload the transcript, then
   // drop the live log cards. The reload's stored rows replace them where they sit, so
@@ -572,9 +567,8 @@ export default function ConsolePage({
     });
     activateConversation(conversation.id);
     onConversationChange(conversation.id);
-    onConversationsChanged?.();
     return conversation.id;
-  }, [activeId, activateConversation, onConversationChange, onConversationsChanged, status?.conversation_limit]);
+  }, [activeId, activateConversation, onConversationChange, status?.conversation_limit]);
 
   const startConversation = useCallback(async () => {
     try {
@@ -600,9 +594,8 @@ export default function ConsolePage({
         activateConversation('');
         onConversationChange('');
       }
-      onConversationsChanged?.();
     },
-    [activeConversation, activeId, reloadConversations, onConversationsChanged, onConversationChange],
+    [activeConversation, activeId, reloadConversations, onConversationChange],
   );
 
   const toggleList = () => {

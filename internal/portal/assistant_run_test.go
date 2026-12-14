@@ -419,7 +419,7 @@ func readBody(t *testing.T, resp *http.Response) string {
 
 func TestApprovedMutationReusesTheConfirmationRow(t *testing.T) {
 	previous := confirmationTimeout
-	confirmationTimeout = 2 * time.Second
+	confirmationTimeout = 30 * time.Second
 	t.Cleanup(func() { confirmationTimeout = previous })
 
 	ts, login, _, executorFake, conversationID := setupAssistantRun(t,
@@ -429,16 +429,16 @@ func TestApprovedMutationReusesTheConfirmationRow(t *testing.T) {
 	go func() {
 		requestDone <- startAssistantRun(t, ts, login, conversationID, "delete it")
 	}()
-	deadline := time.Now().Add(2 * time.Second)
-	for !hasAwaitingConfirmation(t, ts, conversationID) && time.Now().Before(deadline) {
-		time.Sleep(20 * time.Millisecond)
+	runID := waitForAwaitingConfirmation(t, ts, conversationID, 30*time.Second)
+	if runID == "" {
+		t.Fatal("no pending confirmation")
 	}
 	runs, err := ts.db.ListToolRuns(context.Background(), mustUUID(t, conversationID))
 	if err != nil || len(runs) != 1 {
 		t.Fatalf("runs before approve = %+v, err = %v", runs, err)
 	}
 	decision := ts.doJSON(t, http.MethodPost,
-		"/api/v1/me/assistant/conversations/"+conversationID+"/tool-runs/"+runs[0].ID.String()+"/decision",
+		"/api/v1/me/assistant/conversations/"+conversationID+"/tool-runs/"+runID+"/decision",
 		map[string]any{"decision": "approve"}, login.CSRFToken)
 	if decision.StatusCode != http.StatusNoContent {
 		t.Fatalf("decision status = %d", decision.StatusCode)

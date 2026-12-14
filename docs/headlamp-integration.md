@@ -35,6 +35,14 @@ Headlamp **backend is unmodified**.
 - The proxy answers Headlamp's `/clusters/<name>/me` itself with the portal identity.
   Headlamp parses that endpoint's bearer token as a JWT, but the Manage token is
   deliberately opaque; forwarding `/me` produced a 401 on every Manage page load.
+- For a Headlamp page request, the proxy computes the user's namespace scope from
+  their read-capable grants (union of grant namespaces; `cluster-admin` or `*` means
+  unrestricted) and injects a small pre-boot script before `</head>`. The script merges
+  `allowedNamespaces` into Headlamp's localStorage key `cluster_settings.<cluster>`,
+  clears `allowedNamespacesSelector`, and drops a saved namespace filter that is no
+  longer in scope. The HTML response is `Cache-Control: no-store`. This is a UI
+  convenience only: the gateway's impersonation and backend RBAC remain the
+  authorization boundary.
 - The sidecar runs with an empty plugins directory. The plugin catalog, installer and
   login/OIDC screens are not part of this integration.
 

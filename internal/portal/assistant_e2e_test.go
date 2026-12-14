@@ -315,7 +315,7 @@ func TestRunSendsEachUserMessageOnce(t *testing.T) {
 
 func TestConfirmationCannotStartWhenAnotherRunIsActive(t *testing.T) {
 	previous := confirmationTimeout
-	confirmationTimeout = 2 * time.Second
+	confirmationTimeout = 30 * time.Second
 	t.Cleanup(func() { confirmationTimeout = previous })
 
 	ts, login, _, executorFake, conversationID := setupAssistantRun(t,
@@ -325,11 +325,8 @@ func TestConfirmationCannotStartWhenAnotherRunIsActive(t *testing.T) {
 	go func() {
 		requestDone <- startAssistantRun(t, ts, login, conversationID, "delete it")
 	}()
-	deadline := time.Now().Add(2 * time.Second)
-	for !hasAwaitingConfirmation(t, ts, conversationID) && time.Now().Before(deadline) {
-		time.Sleep(20 * time.Millisecond)
-	}
-	if !hasAwaitingConfirmation(t, ts, conversationID) {
+	runID := waitForAwaitingConfirmation(t, ts, conversationID, 30*time.Second)
+	if runID == "" {
 		t.Fatal("no pending confirmation")
 	}
 	second := startAssistantRun(t, ts, login, conversationID, "another message")
@@ -337,6 +334,14 @@ func TestConfirmationCannotStartWhenAnotherRunIsActive(t *testing.T) {
 		t.Fatalf("second message status = %d, want 409", second.StatusCode)
 	}
 	_ = readBody(t, second)
+	// Release the first run so the request can finish without waiting for the timeout.
+	deny := ts.doJSON(t, http.MethodPost,
+		"/api/v1/me/assistant/conversations/"+conversationID+"/tool-runs/"+runID+"/decision",
+		map[string]any{"decision": "deny"}, login.CSRFToken)
+	if deny.StatusCode != http.StatusNoContent {
+		t.Fatalf("deny status = %d, want 204", deny.StatusCode)
+	}
+	_ = readBody(t, deny)
 	resp := <-requestDone
 	_ = readBody(t, resp)
 	if executorFake.count() != 0 {
@@ -344,16 +349,29 @@ func TestConfirmationCannotStartWhenAnotherRunIsActive(t *testing.T) {
 	}
 }
 
-func hasAwaitingConfirmation(t *testing.T, ts *apiTestServer, conversationID string) bool {
+// waitForAwaitingConfirmation waits for the run to reach the confirmation state. The
+// portal creates the tool run after the provider turn, so a fixed short sleep is flaky
+// when the database is slow.
+func waitForAwaitingConfirmation(
+	t *testing.T,
+	ts *apiTestServer,
+	conversationID string,
+	timeout time.Duration,
+) string {
 	t.Helper()
-	runs, err := ts.db.ListToolRuns(context.Background(), mustUUID(t, conversationID))
-	if err != nil {
-		return false
-	}
-	for _, run := range runs {
-		if run.Status == "awaiting_confirmation" {
-			return true
+	deadline := time.Now().Add(timeout)
+	for {
+		runs, err := ts.db.ListToolRuns(context.Background(), mustUUID(t, conversationID))
+		if err == nil {
+			for _, run := range runs {
+				if run.Status == "awaiting_confirmation" {
+					return run.ID.String()
+				}
+			}
 		}
+		if time.Now().After(deadline) {
+			return ""
+		}
+		time.Sleep(20 * time.Millisecond)
 	}
-	return false
 }

@@ -20,4 +20,10 @@ elif [ -f env.local ]; then
   set +a
 fi
 
-exec go test "$@" ./...
+# Go's default package timeout is 10 minutes. The portal integration suite creates
+# and migrates a Postgres schema for many tests, so a slow database can exceed it and
+# report a timeout even though every test passed. Raise the default; callers can still
+# override it with -timeout or GO_TEST_TIMEOUT.
+GO_TEST_TIMEOUT="${GO_TEST_TIMEOUT:-45m}"
+
+exec go test -timeout="$GO_TEST_TIMEOUT" "$@" ./...

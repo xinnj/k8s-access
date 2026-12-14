@@ -154,7 +154,7 @@ test('an unavailable tab redirects with a notice and without a history entry', a
   await expect(page).toHaveURL(/#\/cluster\/c1\/access/);
 });
 
-test('a conversation-count failure does not hide the clusters', async ({ page }) => {
+test('a conversation-list failure does not hide the clusters', async ({ page }) => {
   await signedIn(page);
   await page.route('**/k8s-access/api/v1/me/assistant/conversations**', (route) =>
     route.fulfill({ status: 500, contentType: 'application/json', body: '{}' }),

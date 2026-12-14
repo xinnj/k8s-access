@@ -182,7 +182,7 @@ test('a narrow window does not leave the cluster list floating as a popup', asyn
   await expect(page.getByRole('menuitem', { name: /prod/i })).toBeVisible();
 });
 
-test('the sidebar counts the active conversations of each cluster', async ({ page }) => {
+test('the sidebar lists clusters without conversation counts', async ({ page }) => {
   const conv = {
     cluster_name: 'prod',
     title: 'chat',
@@ -199,8 +199,13 @@ test('the sidebar counts the active conversations of each cluster', async ({ pag
     },
   });
   await page.goto('/#/console?cluster=c1');
-  await expect(page.getByRole('menuitem', { name: /prod/i })).toContainText('2');
-  await expect(page.getByRole('menuitem', { name: /staging/i })).toContainText('1');
+  const prod = page.getByRole('menuitem', { name: /prod/i });
+  const staging = page.getByRole('menuitem', { name: /staging/i });
+  await expect(prod).toBeVisible();
+  await expect(staging).toBeVisible();
+  await expect(page.locator('.console-nav-count')).toHaveCount(0);
+  await expect(prod).not.toContainText('2');
+  await expect(staging).not.toContainText('1');
 });
 
 test('hides the Console tab when the console is not configured', async ({ page }) => {

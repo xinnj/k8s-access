@@ -27,7 +27,6 @@ import {
 import {
   OIDC_ENABLED,
   fetchAccess,
-  fetchConversations,
   fetchMe,
   logout,
   redirectToSSO,
@@ -88,7 +87,6 @@ export default function App() {
   const [profileOpen, setProfileOpen] = useState(false);
   const [navLoaded, setNavLoaded] = useState(false);
   const [accessClusters, setAccessClusters] = useState<ClusterAccess[]>([]);
-  const [clusterCounts, setClusterCounts] = useState<Record<string, number>>({});
 
   const siderCollapsed = isMobile ? collapsed : siderRail;
   // The 64 px icon rail still has visible submenu triggers. The mobile overlay collapses
@@ -158,22 +156,12 @@ export default function App() {
     }
   }, [me, isAdmin, route]);
 
-  // The sidebar needs the clusters for the indented list (D36) and their active
-  // conversation counts. The console page refreshes this after it creates or removes a
-  // conversation, so the numbers do not go stale.
+  // The sidebar needs the clusters for the indented list (D36). It does not show
+  // conversation counts.
   const loadConsoleNav = useCallback(async () => {
     try {
-      const [accessResponse, conversationResponse] = await Promise.all([
-        fetchAccess(),
-        // Counts are decoration: a failure here must not hide the clusters or the landing.
-        fetchConversations().catch(() => ({ conversations: [] })),
-      ]);
+      const accessResponse = await fetchAccess();
       setAccessClusters(accessResponse.clusters);
-      const counts: Record<string, number> = {};
-      for (const conversation of conversationResponse.conversations) {
-        counts[conversation.cluster_id] = (counts[conversation.cluster_id] ?? 0) + 1;
-      }
-      setClusterCounts(counts);
     } catch {
       // The pages report their own errors; the nav keeps the data it already has.
     } finally {
@@ -246,14 +234,11 @@ export default function App() {
                   {cluster.validation_state}
                 </Tag>
               ) : null}
-              {clusterCounts[cluster.id] ? (
-                <span className="console-nav-count">{clusterCounts[cluster.id]}</span>
-              ) : null}
             </span>
           ),
         };
       }),
-    [accessNavClusters, clusterCounts],
+    [accessNavClusters],
   );
 
   const navigate = useCallback((hash: string, options?: { replace?: boolean }) => {
@@ -329,7 +314,6 @@ export default function App() {
         isAdmin={isAdmin}
         onNavigate={navigate}
         onSessionExpired={sessionExpired}
-        onConversationsChanged={() => void loadConsoleNav()}
       />
     );
   } else if (parsed.name === 'admin' || parsed.name === 'settings') {

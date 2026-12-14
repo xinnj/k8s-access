@@ -54,6 +54,9 @@ cannot use is hidden rather than shown empty.
 | **Console** | A chat-like shell for `kubectl`, `helm` and the AI assistant. |
 | **Access** | Your grants, cluster status and kubeconfigs for this cluster. |
 
+For a namespace-scoped user, **Manage** automatically limits Headlamp's namespace
+selector to the namespaces their grants cover.
+
 ### Run commands and ask questions in the Console
 
 Open **Console** and type:
