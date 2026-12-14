@@ -66,7 +66,7 @@ subtree import):
 | `frontend/src/i18n/config.test.ts` | Tests region-variant locale resolution | Guards the browser-language fallback behavior |
 | `frontend/src/components/common/Label.tsx` | Adds the `status-label` class to `StatusLabel` | Lets the theme set a compact status badge without inline-style conflicts |
 | `frontend/src/components/pod/List.tsx` | Shrinks the per-container status dots to 10 px and adds stable test ids | Compact status cell in the Pods table |
-| `frontend/src/components/common/LogViewer.tsx` | Sets xterm `fontSize` 13 px, line height 1.4, monospace stack, 12 px padding; strengthens light-theme search highlights; adds a floating `N new lines` jump button when scrolled up | More readable Pod logs window and obvious new output |
+| `frontend/src/components/common/LogViewer.tsx` | Sets xterm `fontSize` 13 px, line height 1.4, monospace stack, 12 px padding; strengthens light-theme search highlights; refits the terminal with a `ResizeObserver` while preserving the viewport position | More readable Pod logs window and fitting when the Headlamp sidebar resizes |
 | `frontend/src/components/common/Resource/logSeverityFilter.ts` | Adds `colorizeLogLine` for muted timestamps and level colors | Level tokens are easy to scan without changing app ANSI output |
 | `frontend/src/components/common/Resource/logSeverityFilter.test.ts` | Tests the timestamp and level coloring | Guards the log formatting rules |
 | `frontend/src/components/pod/Details.tsx` | Applies `colorizeLogLine` before writing logs to xterm; defaults pod log timestamps off | Colors the Pod logs stream; avoids duplicate timestamps in app logs |

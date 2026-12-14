@@ -76,8 +76,6 @@ export function LogViewer(props: LogViewerProps) {
   const searchAddonRef = React.useRef<any>(null);
   const [terminalContainerRef, setTerminalContainerRef] = React.useState<HTMLElement | null>(null);
   const [showSearch, setShowSearch] = React.useState(false);
-  const [newLineCount, setNewLineCount] = React.useState(0);
-  const seenBaseYRef = React.useRef(0);
 
   useShortcut('LOG_VIEWER_SEARCH', () => {
     setShowSearch(true);
@@ -156,6 +154,24 @@ export function LogViewer(props: LogViewerProps) {
     }
   }
 
+  function fitTerminal() {
+    const xterm = xtermRef.current;
+    const fitAddon = fitAddonRef.current;
+    if (!xterm || !fitAddon) {
+      return;
+    }
+    const buffer = xterm.buffer.active;
+    const viewportY = buffer.viewportY;
+    const atBottom = viewportY >= buffer.baseY;
+    fitAddon.fit();
+    const next = xterm.buffer.active;
+    if (atBottom) {
+      xterm.scrollToBottom();
+    } else {
+      xterm.scrollToLine(Math.min(viewportY, next.baseY));
+    }
+  }
+
   React.useEffect(() => {
     if (!terminalContainerRef || !!xtermRef.current) {
       return;
@@ -185,53 +201,27 @@ export function LogViewer(props: LogViewerProps) {
 
     xtermRef.current.open(terminalContainerRef!);
 
-    fitAddonRef.current!.fit();
-
-    seenBaseYRef.current = xtermRef.current.buffer.active.baseY;
-    const scrollDisposable = xtermRef.current.onScroll(() => {
-      const buffer = xtermRef.current?.buffer.active;
-      if (!buffer) {
-        return;
-      }
-      if (buffer.viewportY >= buffer.baseY) {
-        seenBaseYRef.current = buffer.baseY;
-        setNewLineCount(0);
-      }
-    });
-    const writeDisposable = xtermRef.current.onWriteParsed(() => {
-      const buffer = xtermRef.current?.buffer.active;
-      if (!buffer) {
-        return;
-      }
-      const baseY = buffer.baseY;
-      if (buffer.viewportY >= baseY) {
-        seenBaseYRef.current = baseY;
-        setNewLineCount(0);
-        return;
-      }
-      const delta = baseY - seenBaseYRef.current;
-      if (delta > 0) {
-        seenBaseYRef.current = baseY;
-        setNewLineCount(current => current + delta);
-      } else if (delta < 0) {
-        // The buffer was cleared or reset.
-        seenBaseYRef.current = baseY;
-        setNewLineCount(0);
-      }
-    });
-
+    fitTerminal();
     xtermRef.current?.write(getJointLogs());
 
-    const pageResizeHandler = () => {
-      fitAddonRef.current!.fit();
-      console.debug('resize');
+    // The Headlamp sidebar collapses without firing a window resize, so watch the
+    // terminal container itself and refit when the available width changes.
+    let fitFrame = 0;
+    const scheduleFit = () => {
+      window.cancelAnimationFrame(fitFrame);
+      fitFrame = window.requestAnimationFrame(() => fitTerminal());
     };
-    window.addEventListener('resize', pageResizeHandler);
+    let containerObserver: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined') {
+      containerObserver = new ResizeObserver(scheduleFit);
+      containerObserver.observe(terminalContainerRef);
+    }
+    window.addEventListener('resize', scheduleFit);
 
     return function cleanup() {
-      window.removeEventListener('resize', pageResizeHandler);
-      scrollDisposable.dispose();
-      writeDisposable.dispose();
+      window.removeEventListener('resize', scheduleFit);
+      window.cancelAnimationFrame(fitFrame);
+      containerObserver?.disconnect();
       xtermRef.current?.dispose();
       searchAddonRef.current?.dispose();
       xtermRef.current = null;
@@ -264,16 +254,6 @@ export function LogViewer(props: LogViewerProps) {
 
   function getJointLogs() {
     return logs?.map(colorizeLogLine).join('').replaceAll('\n', '\r\n');
-  }
-
-  function jumpToLatest() {
-    const xterm = xtermRef.current;
-    if (!xterm) {
-      return;
-    }
-    xterm.scrollToBottom();
-    seenBaseYRef.current = xterm.buffer.active.baseY;
-    setNewLineCount(0);
   }
 
   const content = (
@@ -317,11 +297,7 @@ export function LogViewer(props: LogViewerProps) {
         <Grid item xs>
           <ActionButton
             description={t('translation|Clear')}
-            onClick={() => {
-              clearPodLogs(xtermRef);
-              seenBaseYRef.current = 0;
-              setNewLineCount(0);
-            }}
+            onClick={() => clearPodLogs(xtermRef)}
             icon="mdi:broom"
           />
         </Grid>
@@ -366,25 +342,6 @@ export function LogViewer(props: LogViewerProps) {
           onClose={() => setShowSearch(false)}
           searchAddonRef={searchAddonRef}
         />
-        {newLineCount > 0 && (
-          <Button
-            size="small"
-            variant="contained"
-            onClick={jumpToLatest}
-            sx={{
-              position: 'absolute',
-              left: '50%',
-              bottom: 12,
-              transform: 'translateX(-50%)',
-              zIndex: 2,
-              borderRadius: 999,
-              boxShadow: 3,
-              whiteSpace: 'nowrap',
-            }}
-          >
-            ↓ {newLineCount} new {newLineCount === 1 ? 'line' : 'lines'}
-          </Button>
-        )}
       </Box>
     </DialogContent>
   );
@@ -397,9 +354,7 @@ export function LogViewer(props: LogViewerProps) {
     <Dialog
       title={title}
       onFullScreenToggled={() => {
-        setTimeout(() => {
-          fitAddonRef.current!.fit();
-        }, 1);
+        setTimeout(() => fitTerminal(), 1);
       }}
       withFullScreen
       onClose={onClose}
