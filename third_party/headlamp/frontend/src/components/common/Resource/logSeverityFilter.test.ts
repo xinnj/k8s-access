@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import { detectSeverity, filterLogsBySeverity } from './logSeverityFilter';
+import { colorizeLogLine, detectSeverity, filterLogsBySeverity } from './logSeverityFilter';
 
 describe('logSeverityFilter', () => {
   describe('detectSeverity', () => {
@@ -98,5 +98,28 @@ describe('logSeverityFilter', () => {
       const result = filterLogsBySeverity(logs, []);
       expect(result).toEqual(['Plain text log without severity']);
     });
+  });
+});
+
+
+describe('colorizeLogLine', () => {
+  it('mutes the timestamp and colors only the level token', () => {
+    expect(colorizeLogLine('2023-01-01T12:00:00Z ERROR failed to start')).toBe(
+      '\x1b[90m2023-01-01T12:00:00Z\x1b[0m \x1b[31mERROR\x1b[0m failed to start'
+    );
+  });
+
+  it('colors bracketed, key-value and JSON levels', () => {
+    expect(colorizeLogLine('[WARN] slow response')).toBe('[\x1b[33mWARN\x1b[0m] slow response');
+    expect(colorizeLogLine('level=info started')).toBe('level=\x1b[34minfo\x1b[0m started');
+    expect(colorizeLogLine('{"level":"debug","msg":"x"}')).toBe(
+      '{"level":"\x1b[90mdebug\x1b[0m","msg":"x"}'
+    );
+  });
+
+  it('leaves plain lines and existing ANSI output untouched', () => {
+    expect(colorizeLogLine('plain error message')).toBe('plain error message');
+    const colored = '\x1b[34m{"level":"error"}\x1b[0m';
+    expect(colorizeLogLine(colored)).toBe(colored);
   });
 });

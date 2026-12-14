@@ -58,13 +58,19 @@ subtree import):
 | File | Change | Why |
 |---|---|---|
 | `frontend/src/index.tsx` | Calls `registerK8sAccessTheme()` and `registerK8sAccessPlugin()` before `createRoot` | First render already uses the forced theme and branding |
-| `frontend/src/k8sAccessTheme.ts` | Registers the `k8s-access` app theme | Portal colors, surfaces, radius, font, forced light theme |
+| `frontend/src/k8sAccessTheme.ts` | Registers the `k8s-access` app theme | Portal colors, surfaces, radius, font, forced light theme, terminal surface and readable amber |
 | `frontend/src/k8sAccessTheme.css` | Surface, typography, top-bar and status-badge overrides | Match the workspace mockup; win over Headlamp's inline `sx` styles |
 | `frontend/src/k8sAccessPlugin.tsx` | Static chooser, Manage logo, app-bar action filter, plugin sidebar/route filters | One-cluster Manage view, portal branding, no plugin installer |
 | `frontend/src/k8sAccessTheme.test.tsx` | Tests for the theme, chooser, logo, filters and app-bar processor | Guards the extension points |
 | `frontend/src/components/common/Label.tsx` | Adds the `status-label` class to `StatusLabel` | Lets the theme set a compact status badge without inline-style conflicts |
 | `frontend/src/components/pod/List.tsx` | Shrinks the per-container status dots to 10 px and adds stable test ids | Compact status cell in the Pods table |
-| `frontend/src/components/common/Resource/LogsButton.tsx` | Exports `isLoggableWorkload` | Reused by the row action |
+| `frontend/src/components/common/LogViewer.tsx` | Sets xterm `fontSize` 13 px, line height 1.4, monospace stack, 12 px padding; strengthens light-theme search highlights; adds a floating `N new lines` jump button when scrolled up | More readable Pod logs window and obvious new output |
+| `frontend/src/components/common/Resource/logSeverityFilter.ts` | Adds `colorizeLogLine` for muted timestamps and level colors | Level tokens are easy to scan without changing app ANSI output |
+| `frontend/src/components/common/Resource/logSeverityFilter.test.ts` | Tests the timestamp and level coloring | Guards the log formatting rules |
+| `frontend/src/components/pod/Details.tsx` | Applies `colorizeLogLine` before writing logs to xterm; defaults pod log timestamps off | Colors the Pod logs stream; avoids duplicate timestamps in app logs |
+| `frontend/src/components/common/Resource/LogsButton.tsx` | Exports `isLoggableWorkload`; defaults workload log timestamps off | Reused by the row action; consistent timestamp default |
+| `frontend/src/components/activity/Activity.tsx` | Raises floating activity windows above the sticky details header (z-index 20+ instead of 4+) | `?view=logs` from the Pod menu opens with the log toolbar visible |
+| `frontend/src/components/common/Resource/LogsButton.test.tsx` | Updates the timestamp toggle expectation for the new default | Guards the timestamp control |
 | `frontend/src/components/common/Resource/ShowLogsMenuItem.tsx` | **New** row-menu item for Pods and pod-owning workloads | Show logs in the three-dot menu |
 | `frontend/src/components/common/Resource/PodExecMenuItem.tsx` | **New** row-menu item for Pods | Terminal / Exec in the three-dot menu |
 | `frontend/src/components/common/Resource/ResourceTable.tsx` | Adds the Show logs, Terminal / Exec and Node shell default row actions, with Show logs first | Makes the actions available in every resource table |
@@ -79,6 +85,7 @@ subtree import):
 - `K8S_ACCESS_THEME_NAME = 'k8s-access'`;
 - primary `#1677ff`, link `#1677ff`, text `#1f2329`;
 - background `#f5f5f5`, surface `#ffffff`, muted `#fafafa`;
+- terminal background `#fbfcfd`, foreground `#1f2329`, cursor `#1677ff`, amber `#b45309`, muted timestamp/debug gray `#64748b`;
 - white sidebar with `#e8f1ff` selected background and `#0958d9` selected text;
 - white navbar, radius 8, sentence-case buttons, the portal's system font stack.
 

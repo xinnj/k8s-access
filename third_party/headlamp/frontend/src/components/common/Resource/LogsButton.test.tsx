@@ -656,7 +656,7 @@ describe('LogsButton', () => {
         expect.objectContaining({
           tailLines: 1000,
           showPrevious: true,
-          showTimestamps: false,
+          showTimestamps: true,
           follow: false,
         })
       );

@@ -32,6 +32,7 @@ import { useShortcut } from '../../lib/useShortcut';
 import ActionButton from './ActionButton';
 import { Dialog, DialogProps } from './Dialog';
 import { getXtermTheme } from './xtermTheme';
+import { colorizeLogLine } from './Resource/logSeverityFilter';
 
 export interface LogViewerProps extends DialogProps {
   logs: string[];
@@ -75,6 +76,8 @@ export function LogViewer(props: LogViewerProps) {
   const searchAddonRef = React.useRef<any>(null);
   const [terminalContainerRef, setTerminalContainerRef] = React.useState<HTMLElement | null>(null);
   const [showSearch, setShowSearch] = React.useState(false);
+  const [newLineCount, setNewLineCount] = React.useState(0);
+  const seenBaseYRef = React.useRef(0);
 
   useShortcut('LOG_VIEWER_SEARCH', () => {
     setShowSearch(true);
@@ -165,7 +168,9 @@ export function LogViewer(props: LogViewerProps) {
       cursorStyle: 'bar',
       scrollback: 10000,
       rows: 30, // initial rows before fit
-      lineHeight: 1.21,
+      fontSize: 13,
+      lineHeight: 1.4,
+      fontFamily: '"SFMono-Regular", ui-monospace, Menlo, Consolas, "Liberation Mono", monospace',
       allowProposedApi: true,
       theme: xtermTheme,
     });
@@ -182,6 +187,39 @@ export function LogViewer(props: LogViewerProps) {
 
     fitAddonRef.current!.fit();
 
+    seenBaseYRef.current = xtermRef.current.buffer.active.baseY;
+    const scrollDisposable = xtermRef.current.onScroll(() => {
+      const buffer = xtermRef.current?.buffer.active;
+      if (!buffer) {
+        return;
+      }
+      if (buffer.viewportY >= buffer.baseY) {
+        seenBaseYRef.current = buffer.baseY;
+        setNewLineCount(0);
+      }
+    });
+    const writeDisposable = xtermRef.current.onWriteParsed(() => {
+      const buffer = xtermRef.current?.buffer.active;
+      if (!buffer) {
+        return;
+      }
+      const baseY = buffer.baseY;
+      if (buffer.viewportY >= baseY) {
+        seenBaseYRef.current = baseY;
+        setNewLineCount(0);
+        return;
+      }
+      const delta = baseY - seenBaseYRef.current;
+      if (delta > 0) {
+        seenBaseYRef.current = baseY;
+        setNewLineCount(current => current + delta);
+      } else if (delta < 0) {
+        // The buffer was cleared or reset.
+        seenBaseYRef.current = baseY;
+        setNewLineCount(0);
+      }
+    });
+
     xtermRef.current?.write(getJointLogs());
 
     const pageResizeHandler = () => {
@@ -192,6 +230,8 @@ export function LogViewer(props: LogViewerProps) {
 
     return function cleanup() {
       window.removeEventListener('resize', pageResizeHandler);
+      scrollDisposable.dispose();
+      writeDisposable.dispose();
       xtermRef.current?.dispose();
       searchAddonRef.current?.dispose();
       xtermRef.current = null;
@@ -223,7 +263,17 @@ export function LogViewer(props: LogViewerProps) {
   }, [logs, xtermRef]);
 
   function getJointLogs() {
-    return logs?.join('').replaceAll('\n', '\r\n');
+    return logs?.map(colorizeLogLine).join('').replaceAll('\n', '\r\n');
+  }
+
+  function jumpToLatest() {
+    const xterm = xtermRef.current;
+    if (!xterm) {
+      return;
+    }
+    xterm.scrollToBottom();
+    seenBaseYRef.current = xterm.buffer.active.baseY;
+    setNewLineCount(0);
   }
 
   const content = (
@@ -244,7 +294,7 @@ export function LogViewer(props: LogViewerProps) {
           width: '100%',
           height: '100%',
           '& .terminal.xterm': {
-            padding: theme.spacing(1),
+            padding: theme.spacing(1.5),
           },
         },
       })}
@@ -267,7 +317,11 @@ export function LogViewer(props: LogViewerProps) {
         <Grid item xs>
           <ActionButton
             description={t('translation|Clear')}
-            onClick={() => clearPodLogs(xtermRef)}
+            onClick={() => {
+              clearPodLogs(xtermRef);
+              seenBaseYRef.current = 0;
+              setNewLineCount(0);
+            }}
             icon="mdi:broom"
           />
         </Grid>
@@ -312,6 +366,25 @@ export function LogViewer(props: LogViewerProps) {
           onClose={() => setShowSearch(false)}
           searchAddonRef={searchAddonRef}
         />
+        {newLineCount > 0 && (
+          <Button
+            size="small"
+            variant="contained"
+            onClick={jumpToLatest}
+            sx={{
+              position: 'absolute',
+              left: '50%',
+              bottom: 12,
+              transform: 'translateX(-50%)',
+              zIndex: 2,
+              borderRadius: 999,
+              boxShadow: 3,
+              whiteSpace: 'nowrap',
+            }}
+          >
+            ↓ {newLineCount} new {newLineCount === 1 ? 'line' : 'lines'}
+          </Button>
+        )}
       </Box>
     </DialogContent>
   );
@@ -390,8 +463,10 @@ export function SearchPopover(props: SearchPopoverProps) {
   const randomId = _.uniqueId('search-input-');
 
   const searchAddonTextDecorationOptions: ISearchOptions['decorations'] = {
-    matchBackground: alpha(muiTheme.palette.warning.main, 0.5),
-    activeMatchBackground: alpha(muiTheme.palette.primary.main, 0.6),
+    // Use solid, high-contrast highlight colors in the forced light theme; dark
+    // themes keep the translucent accent colors.
+    matchBackground: isDark ? alpha(muiTheme.palette.warning.main, 0.55) : '#ffe58f',
+    activeMatchBackground: isDark ? alpha(muiTheme.palette.primary.main, 0.7) : '#91caff',
     matchOverviewRuler: muiTheme.palette.warning.main,
     activeMatchColorOverviewRuler: muiTheme.palette.primary.main,
   };

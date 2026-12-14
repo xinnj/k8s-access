@@ -111,7 +111,7 @@ export function WorkloadLogs({ item }: WorkloadLogsProps) {
 
   const [showTimestamps, setShowTimestamps] = useLocalStorageState<boolean>(
     'headlamp.logs.showTimestamps',
-    true
+    false
   );
   const [follow, setFollow] = useLocalStorageState<boolean>('headlamp.logs.follow', true);
   const [lines, setLines] = useState<number>(100);

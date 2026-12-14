@@ -50,6 +50,7 @@ import {
 import AuthVisible from '../common/Resource/AuthVisible';
 import {
   ALL_SEVERITIES,
+  colorizeLogLine,
   filterLogsBySeverity,
   LogSeverity,
 } from '../common/Resource/logSeverityFilter';
@@ -82,7 +83,7 @@ export function PodLogViewer(props: PodLogViewerProps) {
   const [showPrevious, setShowPrevious] = React.useState<boolean>(false);
   const [showTimestamps, setShowTimestamps] = useLocalStorageState<boolean>(
     'headlamp.logs.showTimestamps',
-    true
+    false
   );
   const [follow, setFollow] = useLocalStorageState<boolean>('headlamp.logs.follow', true);
   const [prettifyLogs, setPrettifyLogs] = useLocalStorageState<boolean>(
@@ -120,7 +121,7 @@ export function PodLogViewer(props: PodLogViewerProps) {
         }
         return logEntry;
       });
-      const filteredLogs = filterLogsBySeverity(displayLogs, selectedSeverities);
+      const filteredLogs = filterLogsBySeverity(displayLogs, selectedSeverities).map(colorizeLogLine);
       xtermRef.current.write(filteredLogs.join('').replaceAll('\n', '\r\n'));
 
       // Update lastLineShown just in case, though it shouldn't be strictly necessary here
@@ -149,7 +150,7 @@ export function PodLogViewer(props: PodLogViewerProps) {
           }
           return logEntry;
         });
-        const filteredLogs = filterLogsBySeverity(displayLogs, selectedSeveritiesRef.current);
+        const filteredLogs = filterLogsBySeverity(displayLogs, selectedSeveritiesRef.current).map(colorizeLogLine);
         xtermRef.current?.clear();
         xtermRef.current?.write(filteredLogs.join('').replaceAll('\n', '\r\n'));
       } else {
@@ -161,7 +162,7 @@ export function PodLogViewer(props: PodLogViewerProps) {
           }
           return logEntry;
         });
-        const filteredLogs = filterLogsBySeverity(displayLogs, selectedSeveritiesRef.current);
+        const filteredLogs = filterLogsBySeverity(displayLogs, selectedSeveritiesRef.current).map(colorizeLogLine);
 
         if (filteredLogs.length > 0) {
           xtermRef.current?.write(filteredLogs.join('').replaceAll('\n', '\r\n'));

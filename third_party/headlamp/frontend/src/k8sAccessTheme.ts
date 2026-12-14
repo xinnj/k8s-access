@@ -48,6 +48,19 @@ export const k8sAccessTheme: AppTheme = {
     actionBackground: '#f2f4f7',
   },
   navbar: { background: '#ffffff', color: '#1f2329' },
+  terminal: {
+    background: '#fbfcfd',
+    foreground: '#1f2329',
+    cursor: '#1677ff',
+    ansi: {
+      // The upstream light palette's yellow (#c4a000) has only ~2.4:1 contrast on
+      // this surface; use a darker amber so WARN tokens stay readable.
+      yellow: '#b45309',
+      brightYellow: '#b45309',
+      // Timestamp/debug gray: slightly muted from body text but still ~4.6:1.
+      brightBlack: '#64748b',
+    },
+  },
   radius: 8,
   buttonTextTransform: 'none',
   fontFamily: [

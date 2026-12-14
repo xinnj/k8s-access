@@ -1165,7 +1165,10 @@ export const ActivitiesRenderer = React.memo(function ActivitiesRenderer() {
         <SingleActivityRenderer
           key={it.id}
           activity={it}
-          zIndex={4 + history.indexOf(it.id)}
+          // Floating activity windows must sit above page content, including the
+          // sticky details header (z-index 10); otherwise that header covers the
+          // log viewer toolbar when a Pod detail page opens logs via ?view=logs.
+          zIndex={20 + history.indexOf(it.id)}
           index={i}
           isOverview={isOverview}
           onClick={() => {
