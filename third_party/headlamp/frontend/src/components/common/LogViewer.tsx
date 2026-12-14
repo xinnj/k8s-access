@@ -245,7 +245,7 @@ export function LogViewer(props: LogViewerProps) {
       return;
     }
 
-    xtermRef.current?.clear();
+    clearLogTerminal(xtermRef.current);
     xtermRef.current?.write(getJointLogs());
 
     return function cleanup() {};
@@ -367,9 +367,20 @@ export function LogViewer(props: LogViewerProps) {
 
 // clears logs for pod
 function clearPodLogs(xtermRef: React.MutableRefObject<XTerminal | null>) {
-  xtermRef.current?.clear();
+  clearLogTerminal(xtermRef.current);
   // keeping this comment if logs dont print after clear
   // xtermRef.current?.write(getJointLogs());
+}
+
+// xterm keeps its user-scrolling latch after clear(). Reset it on the now-empty
+// buffer so rewritten or restarted log streams follow the bottom again instead
+// of staying pinned to the top.
+export function clearLogTerminal(xterm: XTerminal | null | undefined) {
+  if (!xterm) {
+    return;
+  }
+  xterm.clear();
+  xterm.scrollToBottom();
 }
 
 function enableCopyPasteInXterm(xterm: XTerminal) {

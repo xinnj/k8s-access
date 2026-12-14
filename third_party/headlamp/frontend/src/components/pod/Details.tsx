@@ -38,7 +38,7 @@ import { EventStatus, HeadlampEventType, useEventCallback } from '../../redux/he
 import { Activity } from '../activity/Activity';
 import ActionButton from '../common/ActionButton';
 import Link from '../common/Link';
-import { LogViewer, LogViewerProps } from '../common/LogViewer';
+import { clearLogTerminal, LogViewer, LogViewerProps } from '../common/LogViewer';
 import { NameValueTableRow } from '../common/NameValueTable';
 import {
   ConditionsSection,
@@ -114,7 +114,7 @@ export function PodLogViewer(props: PodLogViewerProps) {
   // Re-render xterm when selectedSeverities changes
   React.useEffect(() => {
     if (xtermRef.current && logs.logs.length > 0) {
-      xtermRef.current.clear();
+      clearLogTerminal(xtermRef.current);
       const displayLogs = logs.logs.map(logEntry => {
         if (prettifyLogs && hasJsonLogs) {
           return colorizePrettifiedLog(logEntry);
@@ -151,7 +151,7 @@ export function PodLogViewer(props: PodLogViewerProps) {
           return logEntry;
         });
         const filteredLogs = filterLogsBySeverity(displayLogs, selectedSeveritiesRef.current).map(colorizeLogLine);
-        xtermRef.current?.clear();
+        clearLogTerminal(xtermRef.current);
         xtermRef.current?.write(filteredLogs.join('').replaceAll('\n', '\r\n'));
       } else {
         // Incremental write: slice raw lines first, then format and filter
@@ -201,7 +201,7 @@ export function PodLogViewer(props: PodLogViewerProps) {
       let callback: any = null;
 
       if (props.open) {
-        xtermRef.current?.clear();
+        clearLogTerminal(xtermRef.current);
         setLogs({ logs: [], lastLineShown: -1 });
         setHasJsonLogs(false);
 

@@ -51,7 +51,7 @@ import {
 import { Activity } from '../../activity/Activity';
 import { useLocalStorageState } from '../../globalSearch/useLocalStorageState';
 import ActionButton from '../ActionButton';
-import { LogViewer } from '../LogViewer';
+import { clearLogTerminal, LogViewer } from '../LogViewer';
 import { LightTooltip } from '../Tooltip';
 import { ALL_SEVERITIES, filterLogsBySeverity, LogSeverity } from './logSeverityFilter';
 
@@ -144,7 +144,7 @@ export function WorkloadLogs({ item }: WorkloadLogsProps) {
   // Re-render xterm when selectedSeverities changes without restarting the stream
   useEffect(() => {
     if (xtermRef.current && logs.logs.length > 0) {
-      xtermRef.current.clear();
+      clearLogTerminal(xtermRef.current);
       const filtered = filterLogsBySeverity(logs.logs, selectedSeverities);
       xtermRef.current.write(filtered.join('').replaceAll('\n', '\r\n'));
     }
@@ -156,7 +156,7 @@ export function WorkloadLogs({ item }: WorkloadLogsProps) {
 
   const clearLogs = React.useCallback(() => {
     if (xtermRef.current) {
-      xtermRef.current.clear();
+      clearLogTerminal(xtermRef.current);
     }
     setLogs({ logs: [], lastLineShown: -1 });
   }, []);
@@ -304,7 +304,7 @@ export function WorkloadLogs({ item }: WorkloadLogsProps) {
       const filteredLogs = filterLogsBySeverity(allLogs, selectedSeverities);
 
       if (xtermRef.current) {
-        xtermRef.current.clear();
+        clearLogTerminal(xtermRef.current);
         xtermRef.current.write(filteredLogs.join('').replaceAll('\n', '\r\n'));
       }
 
