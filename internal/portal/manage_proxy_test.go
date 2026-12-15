@@ -1190,6 +1190,54 @@ func TestManageConfigFiltersToUserClusters(t *testing.T) {
 	}
 }
 
+func TestManageConfigFiltersToCurrentPageCluster(t *testing.T) {
+	upstream := newManageUpstream(t, http.StatusOK, `{
+		"clusters": [
+			{"name": "c1"},
+			{"name": "c2"},
+			{"name": "c3"}
+		],
+		"forceTheme": "stock"
+	}`)
+	ts := newManageTestServer(t, upstream)
+	loginManageTestUser(t, ts)
+	_, group := manageAdminAndGroup(t, ts)
+	grantManageCluster(t, ts, group.ID, "c1", store.ValidationReady, false)
+	grantManageCluster(t, ts, group.ID, "c2", store.ValidationReady, false)
+
+	setManageClusterCookie(t, ts, ts.client, "c2")
+	resp, body := doManageRequest(t, ts.client, ts.baseURL+"/headlamp/config", http.MethodGet, map[string]string{
+		"Accept": "application/json",
+	})
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d, want 200", resp.StatusCode)
+	}
+	var config manageConfigResponse
+	if err := json.Unmarshal([]byte(body), &config); err != nil {
+		t.Fatalf("decode config %q: %v", body, err)
+	}
+	if len(config.Clusters) != 1 || config.Clusters[0].Name != "c2" {
+		t.Fatalf("clusters = %+v, want only the page cluster c2", config.Clusters)
+	}
+
+	// A cookie for a cluster the user cannot open must not widen the config back
+	// to every accessible cluster.
+	setManageClusterCookie(t, ts, ts.client, "c3")
+	resp, body = doManageRequest(t, ts.client, ts.baseURL+"/headlamp/config", http.MethodGet, map[string]string{
+		"Accept": "application/json",
+	})
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("unauthorized cookie status = %d, want 200", resp.StatusCode)
+	}
+	config = manageConfigResponse{}
+	if err := json.Unmarshal([]byte(body), &config); err != nil {
+		t.Fatalf("decode config %q: %v", body, err)
+	}
+	if len(config.Clusters) != 0 {
+		t.Fatalf("clusters = %+v, want none for an inaccessible page cluster", config.Clusters)
+	}
+}
+
 func TestManageConfigPassesInvalidJSONThrough(t *testing.T) {
 	const invalid = "this is not json"
 	upstream := newManageUpstream(t, http.StatusOK, invalid)

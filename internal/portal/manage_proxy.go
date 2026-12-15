@@ -75,7 +75,8 @@ var manageClusterNameSanitizer = regexp.MustCompile(`[^a-zA-Z0-9_-]`)
 // The proxy also mints the per-user, per-cluster token: Headlamp itself never holds
 // user credentials. Cluster-scoped API calls take the cluster from the path, the
 // WebSocket multiplexer takes it from a page cookie, and /config is filtered to the
-// clusters the session user can actually open.
+// page's cluster (falling back to the clusters the session user can open when there
+// is no page cluster yet) so Headlamp never shows its multi-cluster home page.
 func (s *Server) handleManageProxy(w http.ResponseWriter, r *http.Request) {
 	// Headlamp's backend registers port-forward and service-proxy routes even though
 	// the UI hides them. They are not part of the Manage view (spec §7.8), so answer
@@ -117,6 +118,7 @@ func (s *Server) handleManageProxy(w http.ResponseWriter, r *http.Request) {
 			s.writeManageError(w, r, http.StatusInternalServerError, "could not load cluster access")
 			return
 		}
+		allowed = scopeManageConfigToPageCluster(r, allowed)
 		r = r.WithContext(context.WithValue(r.Context(), manageConfigKey{}, allowed))
 	case path == manageMultiplexerPath:
 		cookie, err := r.Cookie(manageClusterCookieName)
@@ -350,6 +352,25 @@ func (s *Server) manageAccessibleClusters(ctx context.Context, userID uuid.UUID)
 		allowed[grant.ClusterName] = struct{}{}
 	}
 	return allowed, nil
+}
+
+// scopeManageConfigToPageCluster narrows /config to the cluster of the Manage page
+// that requested it. With exactly one cluster in the config Headlamp hides its Home
+// item and renders the cluster overview; with more than one it shows an All Clusters
+// chooser even though the portal has already scoped the iframe to one cluster.
+func scopeManageConfigToPageCluster(r *http.Request, accessible map[string]struct{}) map[string]struct{} {
+	cookie, err := r.Cookie(manageClusterCookieName)
+	if err != nil {
+		return accessible
+	}
+	clusterName := strings.TrimSpace(cookie.Value)
+	if clusterName == "" {
+		return accessible
+	}
+	if _, ok := accessible[clusterName]; !ok {
+		return map[string]struct{}{}
+	}
+	return map[string]struct{}{clusterName: {}}
 }
 
 // managePageNamespaceScope computes the namespace restriction for a Manage page. Only

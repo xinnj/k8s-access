@@ -29,9 +29,12 @@ Headlamp **backend is unmodified**.
   shared kubeconfig hash, and restarts the server when the portal rewrites it. It also
   implements the `-healthcheck` mode used by the chart's exec probes.
 - The portal's `/headlamp/*` reverse proxy is the authentication boundary. It mints a
-  per-user, per-cluster token, filters `/config` to the user's read-capable clusters,
+  per-user, per-cluster token, filters `/config` to the page's read-capable cluster
+  (falling back to all read-capable clusters when no page cluster cookie exists),
   sets the multiplexer cookie, and blocks Headlamp's port-forward and service-proxy
-  backend routes. Headlamp never sees the portal session cookie or a user credential.
+  backend routes. Keeping `/config` to one cluster hides Headlamp's multi-cluster
+  Home/All Clusters chooser. Headlamp never sees the portal session cookie or a user
+  credential.
 - The proxy answers Headlamp's `/clusters/<name>/me` itself with the portal identity.
   Headlamp parses that endpoint's bearer token as a JWT, but the Manage token is
   deliberately opaque; forwarding `/me` produced a 401 on every Manage page load.
