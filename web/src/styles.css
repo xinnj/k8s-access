@@ -1991,11 +1991,6 @@ mark.search-hit.search-current {
   font-size: 14px;
 }
 
-.cluster-crumb a {
-  color: #1677ff;
-  text-decoration: none;
-}
-
 .cluster-crumb strong {
   color: #1f2329;
 }

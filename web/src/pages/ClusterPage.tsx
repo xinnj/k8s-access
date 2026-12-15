@@ -203,7 +203,7 @@ export default function ClusterPage({
     <div className="cluster-workspace">
       <div className="cluster-strip">
         <div className="cluster-crumb">
-          <a href="#/">Clusters</a>
+          <span>Clusters</span>
           <span aria-hidden="true"> / </span>
           <strong>{cluster.name}</strong>
           <Tag color={cluster.validation_state === 'Ready' ? 'green' : 'gold'}>
