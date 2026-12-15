@@ -485,6 +485,11 @@ func managePageScopeScript(scope managePageScope) (string, error) {
 		`;var q="k8s_access_manage_scope."+p.cluster` +
 		`;if(localStorage.getItem(q)!==p.scope){localStorage.removeItem("headlamp-selected-namespace_"+p.cluster);localStorage.setItem(q,p.scope);}` +
 		`;if(p.restricted){try{var n="headlamp-selected-namespace_"+p.cluster;var a=JSON.parse(localStorage.getItem(n)||"[]");if(Array.isArray(a)){var f=a.filter(function(v){return p.allowed.indexOf(v)>=0;});if(f.length){localStorage.setItem(n,JSON.stringify(f));}else{localStorage.removeItem(n);}}}catch(e){}}` +
+		// Headlamp reads i18nextLng at startup. Mirror the portal language so the Manage
+		// tab follows the portal switch; an unset portal language falls back to the browser.
+		`;var l="";try{l=localStorage.getItem("k8s_access_language")||"";}catch(e){}` +
+		`;if(l===""){l=(navigator.language||"");}` +
+		`;localStorage.setItem("i18nextLng",l.toLowerCase().indexOf("zh")===0?"zh":"en");` +
 		`}catch(e){}})();</script>`, nil
 }
 

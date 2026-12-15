@@ -1,12 +1,15 @@
 import { useState } from 'react';
 import { Alert, Button, Card, Form, Input, Typography } from 'antd';
 import { api } from '../api';
+import LanguageSwitcher from '../components/LanguageSwitcher';
+import { useT } from '../i18n';
 
 interface ChangePasswordPageProps {
   onDone: () => void;
 }
 
 export default function ChangePasswordPage({ onDone }: ChangePasswordPageProps) {
+  const t = useT();
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
@@ -23,7 +26,7 @@ export default function ChangePasswordPage({ onDone }: ChangePasswordPageProps) 
       });
       onDone();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'could not change password');
+      setError(err instanceof Error ? err.message : t.changePassword.failed);
     } finally {
       setSubmitting(false);
     }
@@ -31,29 +34,30 @@ export default function ChangePasswordPage({ onDone }: ChangePasswordPageProps) 
 
   return (
     <div className="centered-page">
+      <div className="login-language"><LanguageSwitcher /></div>
       <Card className="password-card" bordered={false}>
-        <Typography.Title level={3}>Change your password</Typography.Title>
+        <Typography.Title level={3}>{t.changePassword.title}</Typography.Title>
         <Typography.Paragraph type="secondary">
-          The initial password must be changed before using the portal.
+          {t.changePassword.intro}
         </Typography.Paragraph>
         {error ? <Alert type="error" showIcon message={error} /> : null}
         <Form layout="vertical" onFinish={submit} requiredMark={false}>
           <Form.Item
-            label="Current password"
+            label={t.changePassword.current}
             name="current"
-            rules={[{ required: true, message: 'Enter the current password' }]}
+            rules={[{ required: true, message: t.changePassword.currentRequired }]}
           >
             <Input.Password autoComplete="current-password" />
           </Form.Item>
           <Form.Item
-            label="New password"
+            label={t.changePassword.next}
             name="next"
-            rules={[{ required: true, min: 8, message: 'Use at least 8 characters' }]}
+            rules={[{ required: true, min: 8, message: t.changePassword.nextRule }]}
           >
             <Input.Password autoComplete="new-password" />
           </Form.Item>
           <Button type="primary" htmlType="submit" block loading={submitting}>
-            Change password
+            {t.changePassword.submit}
           </Button>
         </Form>
       </Card>

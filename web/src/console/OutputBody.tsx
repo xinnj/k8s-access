@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { Button, message } from 'antd';
 import { copyText } from '../api';
+import { useT } from '../i18n';
 import { isAtBottom } from './followScroll';
 import MarkedText from './MarkedText';
 
@@ -49,7 +50,7 @@ export default function OutputBody({
   highlight = '',
   firstOccurrence = 0,
   activeOccurrence = null,
-  emptyLabel = 'No output.',
+  emptyLabel,
   defaultOpen = false,
   follow = false,
   copyable,
@@ -58,6 +59,7 @@ export default function OutputBody({
   actions,
   onWideChange,
 }: OutputBodyProps) {
+  const t = useT();
   // null means "follow the default": the reader has not pinned a choice, so a running
   // log search opens and folds when it finishes without overriding a manual toggle.
   const [userOpen, setUserOpen] = useState<boolean | null>(null);
@@ -124,7 +126,7 @@ export default function OutputBody({
               active={activeOccurrence}
             />
           ) : (
-            emptyLabel
+            emptyLabel ?? t.output.noOutput
           )}
         </pre>
       </div>
@@ -139,11 +141,11 @@ export default function OutputBody({
               onClick={() => {
                 // The output is the artifact people take out of a card.
                 void copyText(copyValue ?? text)
-                  .then(() => message.success('Copied.'))
-                  .catch(() => message.error('Copy failed.'));
+                  .then(() => message.success(t.output.copied))
+                  .catch(() => message.error(t.output.copyFailed));
               }}
             >
-              Copy output
+              {t.output.copyOutput}
             </Button>
           ) : null}
           {hidden ? (
@@ -153,7 +155,7 @@ export default function OutputBody({
               aria-expanded={expanded}
               onClick={() => setUserOpen(!expanded)}
             >
-              {expanded ? 'Collapse' : 'Expand'}
+              {expanded ? t.output.collapse : t.output.expand}
             </Button>
           ) : null}
         </span>

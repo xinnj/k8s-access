@@ -121,3 +121,28 @@ func TestAssistantPredictionRequiresAuth(t *testing.T) {
 	}
 	_ = readBody(t, resp)
 }
+
+func TestAssistantPredictionLanguage(t *testing.T) {
+	ts, login, fake, _, conversationID := setupAssistantRun(t, []provider.Response{
+		textTurn("There are pods."),
+		textTurn("kubectl get pods"),
+	}, nil)
+	run := startAssistantRun(t, ts, login, conversationID, "what pods exist?")
+	if run.StatusCode != http.StatusOK {
+		t.Fatalf("chat status = %d", run.StatusCode)
+	}
+	_ = readBody(t, run)
+
+	resp := ts.doJSON(t, http.MethodPost,
+		"/api/v1/me/assistant/conversations/"+conversationID+"/predict?language=zh-CN", nil, login.CSRFToken)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("predict status = %d, body = %s", resp.StatusCode, readBody(t, resp))
+	}
+	_ = readBody(t, resp)
+	if len(fake.requests) < 2 {
+		t.Fatalf("provider calls = %d, want chat + prediction", len(fake.requests))
+	}
+	if !strings.Contains(fake.requests[1].System, "Simplified Chinese") {
+		t.Fatalf("prediction request system prompt = %q", fake.requests[1].System)
+	}
+}

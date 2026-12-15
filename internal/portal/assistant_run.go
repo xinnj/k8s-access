@@ -55,6 +55,7 @@ func (s *Server) handleAssistantSendMessage(w http.ResponseWriter, r *http.Reque
 	var request struct {
 		Content  string `json:"content"`
 		TimeZone string `json:"timezone"`
+		Language string `json:"language"`
 	}
 	if !readJSON(w, r, &request) {
 		return
@@ -71,6 +72,11 @@ func (s *Server) handleAssistantSendMessage(w http.ResponseWriter, r *http.Reque
 			writeError(w, http.StatusBadRequest, "invalid timezone")
 			return
 		}
+	}
+	language, err := assistantLanguage(request.Language)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid language")
+		return
 	}
 	user := userFrom(r.Context())
 	if !s.messageLimiter.Allow(user.ID.String()) {
@@ -92,14 +98,14 @@ func (s *Server) handleAssistantSendMessage(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
-	s.startChatRun(w, r, conversation, user, content, "", timeZone, providerImpl)
+	s.startChatRun(w, r, conversation, user, content, "", timeZone, language, providerImpl)
 }
 
 // startChatRun claims the run slot, opens the SSE stream, stores the user turn and runs the
 // agent. The caller has already checked ownership and provider availability. It is shared by
 // the chat handler and the analyze handler so both obey the same slot and streaming rules.
 func (s *Server) startChatRun(w http.ResponseWriter, r *http.Request,
-	conversation *store.Conversation, user *store.User, content, displayText, timeZone string,
+	conversation *store.Conversation, user *store.User, content, displayText, timeZone, language string,
 	providerImpl provider.Provider) {
 	conversationID := conversation.ID
 
@@ -154,7 +160,7 @@ func (s *Server) startChatRun(w http.ResponseWriter, r *http.Request,
 		s.logger.Warn("log search unavailable", "cluster", conversation.ClusterName, "error", err)
 		logTool = nil
 	}
-	systemPrompt := assistant.SystemPrompt(s.promptContext(ctx, user, conversation, logTool))
+	systemPrompt := assistant.SystemPrompt(s.promptContext(ctx, user, conversation, logTool, language))
 	messages, err := s.conversationMessages(ctx, conversation.ID)
 	if err != nil {
 		emit(assistant.Event{Type: "error", Reason: "could not load the conversation"})
@@ -436,11 +442,12 @@ func (s *Server) providerFromSettings(settings store.LLMSettings, apiKey string)
 
 // promptContext rebuilds the live grant data for the system prompt. logTool is nil
 // when the run has no log search, and the prompt's Logs section stays absent.
-func (s *Server) promptContext(ctx context.Context, user *store.User, conversation *store.Conversation, logTool *assistant.LogTool) assistant.PromptContext {
+func (s *Server) promptContext(ctx context.Context, user *store.User, conversation *store.Conversation, logTool *assistant.LogTool, language string) assistant.PromptContext {
 	prompt := assistant.PromptContext{
 		UserEmail:       user.Email,
 		UserDisplayName: user.DisplayName,
 		ClusterName:     conversation.ClusterName,
+		Language:        language,
 	}
 	if logTool != nil {
 		prompt.Logs = &assistant.LogContext{
@@ -468,6 +475,18 @@ func (s *Server) promptContext(ctx context.Context, user *store.User, conversati
 		}
 	}
 	return prompt
+}
+
+// assistantLanguage validates the UI language sent with a chat request. Empty means
+// English, so older clients keep working.
+func assistantLanguage(value string) (string, error) {
+	switch value = strings.TrimSpace(value); value {
+	case "":
+		return "en", nil
+	case "en", "zh-CN":
+		return value, nil
+	}
+	return "", errors.New("invalid language")
 }
 
 // maxReplayedToolOutputs bounds how many successful tool results — commands and log

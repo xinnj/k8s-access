@@ -16,12 +16,14 @@ import { PlusOutlined } from '@ant-design/icons';
 import type { ColumnsType } from 'antd/es/table';
 import PageHeader from '../components/PageHeader';
 import { ApiError, api, type Group, type User } from '../api';
+import { useT } from '../i18n';
 
 interface GroupsPageProps {
   onSessionExpired: () => void;
 }
 
 export default function GroupsPage({ onSessionExpired }: GroupsPageProps) {
+  const t = useT();
   const [groups, setGroups] = useState<Group[]>([]);
   const [users, setUsers] = useState<User[]>([]);
   const [loading, setLoading] = useState(true);
@@ -38,7 +40,7 @@ export default function GroupsPage({ onSessionExpired }: GroupsPageProps) {
       onSessionExpired();
       return;
     }
-    message.error(err instanceof Error ? err.message : 'request failed');
+    message.error(err instanceof Error ? err.message : t.common.requestFailed);
   };
 
   const load = async () => {
@@ -88,7 +90,7 @@ export default function GroupsPage({ onSessionExpired }: GroupsPageProps) {
         method: 'POST',
         body: JSON.stringify({ name: values.name }),
       });
-      message.success('Group created.');
+      message.success(t.groups.created);
       setCreating(false);
       createForm.resetFields();
       await load();
@@ -119,10 +121,10 @@ export default function GroupsPage({ onSessionExpired }: GroupsPageProps) {
       }
     }
     if (added > 0) {
-      message.success(`${added} ${added === 1 ? 'member' : 'members'} added.`);
+      message.success(t.groups.membersAdded(added));
     }
     if (failed > 0) {
-      message.error(`${failed} ${failed === 1 ? 'member' : 'members'} could not be added.`);
+      message.error(t.groups.membersFailed(failed));
     }
     memberForm.resetFields();
     await openMembers(membersFor);
@@ -134,7 +136,7 @@ export default function GroupsPage({ onSessionExpired }: GroupsPageProps) {
       await api<void>(`/api/v1/admin/groups/${membersFor.id}/members/${user.id}`, {
         method: 'DELETE',
       });
-      message.success('Member removed.');
+      message.success(t.groups.memberRemoved);
       await openMembers(membersFor);
     } catch (err) {
       handleError(err);
@@ -158,16 +160,16 @@ export default function GroupsPage({ onSessionExpired }: GroupsPageProps) {
 
   const columns: ColumnsType<Group> = [
     {
-      title: 'Group',
+      title: t.groups.group,
       dataIndex: 'name',
       render: (value: string) => <span className="strong">{value}</span>,
     },
     {
-      title: 'AI assistant',
+      title: t.groups.aiAssistant,
       key: 'ai_access',
       render: (_: unknown, group) => (
         <Switch
-          aria-label={`AI access for ${group.name}`}
+          aria-label={t.groups.aiAccessAria(group.name)}
           checked={Boolean(group.ai_access)}
           loading={savingGroup === group.id}
           onChange={(checked) => void toggleAI(group, checked)}
@@ -181,17 +183,17 @@ export default function GroupsPage({ onSessionExpired }: GroupsPageProps) {
       render: (_: unknown, group) => (
         <Space size={4}>
           <Button size="small" onClick={() => void openMembers(group)}>
-            Members
+            {t.groups.members}
           </Button>
           <Popconfirm
-            title="Delete group"
-            description="Memberships and grants that use this group are removed."
-            okText="Delete"
+            title={t.groups.deleteTitle}
+            description={t.groups.deleteDescription}
+            okText={t.common.delete}
             okButtonProps={{ danger: true }}
             onConfirm={async () => {
               try {
                 await api<void>(`/api/v1/admin/groups/${group.id}`, { method: 'DELETE' });
-                message.success('Group deleted.');
+                message.success(t.groups.deleted);
                 await load();
               } catch (err) {
                 handleError(err);
@@ -199,7 +201,7 @@ export default function GroupsPage({ onSessionExpired }: GroupsPageProps) {
             }}
           >
             <Button size="small" danger>
-              Delete
+              {t.common.delete}
             </Button>
           </Popconfirm>
         </Space>
@@ -214,12 +216,12 @@ export default function GroupsPage({ onSessionExpired }: GroupsPageProps) {
   return (
     <>
       <PageHeader
-        kicker="Administration"
-        title="Groups"
-        subtitle="Flat local groups. Policies bind a group to a cluster, profile and namespace set."
+        kicker={t.nav.administration}
+        title={t.nav.groups}
+        subtitle={t.groups.subtitle}
         extra={
           <Button type="primary" icon={<PlusOutlined />} onClick={() => setCreating(true)}>
-            New group
+            {t.groups.newGroup}
           </Button>
         }
       />
@@ -235,18 +237,18 @@ export default function GroupsPage({ onSessionExpired }: GroupsPageProps) {
       </Card>
 
       <Modal
-        title="New group"
+        title={t.groups.newGroup}
         open={creating}
         onCancel={() => setCreating(false)}
         onOk={() => void submitCreate()}
-        okText="Create group"
+        okText={t.groups.newGroup}
         destroyOnClose
       >
         <Form form={createForm} layout="vertical" requiredMark={false}>
           <Form.Item
-            label="Group name"
+            label={t.groups.groupName}
             name="name"
-            rules={[{ required: true, message: 'Enter a group name' }]}
+            rules={[{ required: true, message: t.groups.groupNameRequired }]}
           >
             <Input placeholder="payment-team" />
           </Form.Item>
@@ -254,10 +256,10 @@ export default function GroupsPage({ onSessionExpired }: GroupsPageProps) {
       </Modal>
 
       <Modal
-        title={membersFor ? `Group: ${membersFor.name}` : 'Group members'}
+        title={membersFor ? t.groups.groupTitle(membersFor.name) : t.groups.groupMembers}
         open={Boolean(membersFor)}
         onCancel={closeMembers}
-        footer={<Button onClick={closeMembers}>Close</Button>}
+        footer={<Button onClick={closeMembers}>{t.common.close}</Button>}
         destroyOnClose
       >
         <Table
@@ -266,7 +268,7 @@ export default function GroupsPage({ onSessionExpired }: GroupsPageProps) {
           loading={memberLoading}
           columns={[
             {
-              title: 'Member',
+              title: t.groups.member,
               render: (_: unknown, user: User) => (
                 <div className="cell-stack">
                   <span className="strong">{user.display_name || user.email}</span>
@@ -279,29 +281,29 @@ export default function GroupsPage({ onSessionExpired }: GroupsPageProps) {
               align: 'right',
               render: (_: unknown, user: User) => (
                 <Button size="small" danger onClick={() => void removeMember(user)}>
-                  Remove
+                  {t.groups.remove}
                 </Button>
               ),
             },
           ]}
           dataSource={members}
           pagination={false}
-          locale={{ emptyText: 'No members yet.' }}
+          locale={{ emptyText: t.groups.noMembers }}
         />
         <Form form={memberForm} layout="inline" className="member-add" requiredMark={false}>
           <Form.Item
             name="user_ids"
             className="member-select"
-            rules={[{ required: true, message: 'Select at least one user' }]}
+            rules={[{ required: true, message: t.groups.selectUser }]}
           >
             <Select
               mode="multiple"
               showSearch
               allowClear
               optionFilterProp="label"
-              placeholder="Search by name or email"
+              placeholder={t.groups.searchUsers}
               maxTagCount="responsive"
-              notFoundContent="No matching users"
+              notFoundContent={t.groups.noMatchingUsers}
               // The Modal zoom-in scales the trigger; matching its width latches
               // a tiny popup when the select opens during that animation.
               popupMatchSelectWidth={false}
@@ -312,7 +314,7 @@ export default function GroupsPage({ onSessionExpired }: GroupsPageProps) {
             />
           </Form.Item>
           <Button type="primary" onClick={() => void addMembers()}>
-            Add selected
+            {t.groups.addSelected}
           </Button>
         </Form>
       </Modal>

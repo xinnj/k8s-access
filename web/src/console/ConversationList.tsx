@@ -4,6 +4,7 @@ import { DeleteOutlined, EditOutlined, MoreOutlined, PlusOutlined } from '@ant-d
 import type { ConsoleConversation, ConsoleStatus } from '../api';
 import AIFlag from './AIFlag';
 import { formatDateTime } from './formatTime';
+import { useLanguage, useT } from '../i18n';
 
 interface ConversationListProps {
   conversations: ConsoleConversation[];
@@ -38,6 +39,8 @@ export default function ConversationList({
   onRename,
   onDelete,
 }: ConversationListProps) {
+  const t = useT();
+  const { language } = useLanguage();
   const [renameTarget, setRenameTarget] = useState<ConsoleConversation | null>(null);
   const [title, setTitle] = useState('');
   const [saving, setSaving] = useState(false);
@@ -47,9 +50,9 @@ export default function ConversationList({
   const countLabel = capped ? `${conversations.length} / ${limit}` : `${conversations.length}`;
   const limitNote = !capped
     ? limit === undefined
-      ? 'Your conversations on this cluster.'
-      : 'All your conversations on this cluster are kept; there is no limit.'
-    : `Your newest ${limit} conversations on this cluster are kept. Creating another deletes the oldest one.`;
+      ? t.conversationList.yourConversations
+      : t.conversationList.noLimit
+    : t.conversationList.limitNote(limit ?? 0);
 
   const openRename = (conversation: ConsoleConversation) => {
     setTitle(conversation.title ?? '');
@@ -63,32 +66,32 @@ export default function ConversationList({
     try {
       await onRename(renameTarget.id, trimmed);
       setRenameTarget(null);
-      message.success('Conversation renamed.');
+      message.success(t.conversationList.renamed);
     } finally {
       setSaving(false);
     }
   };
 
   return (
-    <aside className="console-list" aria-label="Conversations">
+    <aside className="console-list" aria-label={t.conversationList.ariaConversations}>
       <div className="console-list-label">
         <span className="console-list-flags">
           <AIFlag status={status} />
           {logsAvailable ? (
-            <Tooltip title="Application logs are searchable with AI">
-              <span className="console-logs-chip">Logs</span>
+            <Tooltip title={t.conversationList.logsTooltip}>
+              <span className="console-logs-chip">{t.conversationList.logs}</span>
             </Tooltip>
           ) : null}
         </span>
         <span className="console-list-title-row">
-          <span className="console-list-title">Conversations</span>
+          <span className="console-list-title">{t.conversationList.title}</span>
           <Tooltip title={limitNote}>
             <span
               className={`console-count${atCap ? ' full' : ''}`}
               aria-label={
                 capped
-                  ? `${conversations.length} of ${limit} conversations kept`
-                  : `${conversations.length} conversations kept`
+                  ? t.conversationList.atCapAria(conversations.length, limit ?? 0)
+                  : t.conversationList.keptAria(conversations.length)
               }
             >
               {countLabel}
@@ -103,17 +106,17 @@ export default function ConversationList({
         className="console-new"
         onClick={onNew}
       >
-        New conversation
+        {t.conversationList.newConversation}
       </Button>
       {atCap ? (
-        <div className="console-list-hint">The next new conversation deletes the oldest one.</div>
+        <div className="console-list-hint">{t.conversationList.capHint}</div>
       ) : null}
       {conversations.length === 0 ? (
-        <div className="console-list-empty">No conversations yet — type below to start one.</div>
+        <div className="console-list-empty">{t.conversationList.empty}</div>
       ) : (
         conversations.map((conversation) => {
-          const name = conversation.title || 'Untitled';
-          const created = formatDateTime(conversation.created_at);
+          const name = conversation.title || t.conversationList.untitled;
+          const created = formatDateTime(conversation.created_at, language);
           return (
             <Popover
               key={conversation.id}
@@ -146,12 +149,12 @@ export default function ConversationList({
                   trigger={['click']}
                   menu={{
                     items: [
-                      { key: 'rename', icon: <EditOutlined />, label: 'Rename' },
+                      { key: 'rename', icon: <EditOutlined />, label: t.conversationList.rename },
                       { type: 'divider' },
                       {
                         key: 'delete',
                         icon: <DeleteOutlined />,
-                        label: 'Delete conversation',
+                        label: t.conversationList.deleteConversation,
                         danger: true,
                       },
                     ],
@@ -160,10 +163,9 @@ export default function ConversationList({
                       if (key === 'delete') {
                         // A hard delete cannot be undone, so it never fires from one click.
                         Modal.confirm({
-                          title: 'Delete this conversation?',
-                          content:
-                            'The conversation, its messages and its command history are permanently removed.',
-                          okText: 'Delete',
+                          title: t.conversationList.deleteTitle,
+                          content: t.conversationList.deleteContent,
+                          okText: t.common.delete,
                           okButtonProps: { danger: true },
                           onOk: () => onDelete(conversation.id),
                         });
@@ -175,7 +177,7 @@ export default function ConversationList({
                     type="text"
                     size="small"
                     className="console-convo-actions"
-                    aria-label="Conversation actions"
+                    aria-label={t.conversationList.actionsAria}
                     icon={<MoreOutlined />}
                   />
                 </Dropdown>
@@ -185,16 +187,16 @@ export default function ConversationList({
         })
       )}
       <Modal
-        title="Rename conversation"
+        title={t.conversationList.renameTitle}
         open={renameTarget !== null}
         confirmLoading={saving}
         onCancel={() => setRenameTarget(null)}
         onOk={() => void submitRename()}
-        okText="Save"
+        okText={t.common.save}
         destroyOnClose
       >
         <Input
-          aria-label="Conversation title"
+          aria-label={t.conversationList.titleAria}
           value={title}
           onChange={(event) => setTitle(event.target.value)}
           onPressEnter={() => void submitRename()}

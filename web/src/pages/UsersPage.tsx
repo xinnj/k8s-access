@@ -20,6 +20,7 @@ import { PlusOutlined } from '@ant-design/icons';
 import type { ColumnsType } from 'antd/es/table';
 import PageHeader from '../components/PageHeader';
 import { ApiError, api, type User, type UserProfile } from '../api';
+import { useT } from '../i18n';
 
 interface UsersPageProps {
   oidcEnabled: boolean;
@@ -27,6 +28,7 @@ interface UsersPageProps {
 }
 
 export default function UsersPage({ oidcEnabled, onSessionExpired }: UsersPageProps) {
+  const t = useT();
   const [users, setUsers] = useState<User[]>([]);
   const [loading, setLoading] = useState(true);
   const [editing, setEditing] = useState<User | null>(null);
@@ -44,7 +46,7 @@ export default function UsersPage({ oidcEnabled, onSessionExpired }: UsersPagePr
       onSessionExpired();
       return;
     }
-    message.error(err instanceof Error ? err.message : 'request failed');
+    message.error(err instanceof Error ? err.message : t.common.requestFailed);
   };
 
   const load = async () => {
@@ -77,7 +79,7 @@ export default function UsersPage({ oidcEnabled, onSessionExpired }: UsersPagePr
             : { password: values.password, is_admin: Boolean(values.is_admin) }),
         }),
       });
-      message.success('User created.');
+      message.success(t.users.created);
       setCreating(false);
       createForm.resetFields();
       await load();
@@ -107,7 +109,7 @@ export default function UsersPage({ oidcEnabled, onSessionExpired }: UsersPagePr
           ...(oidcEnabled ? {} : { is_admin: Boolean(values.is_admin) }),
         }),
       });
-      message.success('User updated.');
+      message.success(t.users.updated);
       setEditing(null);
       await load();
     } catch (err) {
@@ -123,7 +125,7 @@ export default function UsersPage({ oidcEnabled, onSessionExpired }: UsersPagePr
         method: 'POST',
         body: JSON.stringify({ password: values.password }),
       });
-      message.success('Password reset. The user must change it at next login.');
+      message.success(t.users.resetDone);
       setResetting(null);
       resetForm.resetFields();
     } catch (err) {
@@ -148,18 +150,18 @@ export default function UsersPage({ oidcEnabled, onSessionExpired }: UsersPagePr
   const authColumns: ColumnsType<User> = oidcEnabled
     ? [
         {
-          title: 'Authentication',
+          title: t.users.authentication,
           dataIndex: 'sso_linked',
           render: (linked: boolean) => (
             <Tooltip
               title={
                 linked
-                  ? 'This account is linked to the identity provider.'
-                  : 'Local sign-in is disabled while SSO is on. The account is linked to the identity provider by email on first SSO login.'
+                  ? t.users.linkedTip
+                  : t.users.unlinkedTip
               }
             >
               <Tag color={linked ? 'blue' : 'gold'}>
-                {linked ? 'SSO linked' : 'Local only'}
+                {linked ? t.users.ssoLinked : t.users.localOnly}
               </Tag>
             </Tooltip>
           ),
@@ -167,24 +169,24 @@ export default function UsersPage({ oidcEnabled, onSessionExpired }: UsersPagePr
       ]
     : [
         {
-          title: 'Role',
+          title: t.users.role,
           dataIndex: 'is_admin',
           render: (isAdmin: boolean) => (
-            <Tag color={isAdmin ? 'purple' : 'default'}>{isAdmin ? 'Admin' : 'Member'}</Tag>
+            <Tag color={isAdmin ? 'purple' : 'default'}>{isAdmin ? t.app.adminRole : t.app.member}</Tag>
           ),
         },
         {
-          title: 'Password',
+          title: t.users.password,
           dataIndex: 'must_change_password',
           render: (mustChange: boolean) => (
-            <span className="muted">{mustChange ? 'Change required' : 'Set'}</span>
+            <span className="muted">{mustChange ? t.users.changeRequired : t.users.set}</span>
           ),
         },
       ];
 
   const columns: ColumnsType<User> = [
     {
-      title: 'User',
+      title: t.users.user,
       key: 'user',
       render: (_: unknown, user) => (
         <div className="cell-stack">
@@ -195,10 +197,10 @@ export default function UsersPage({ oidcEnabled, onSessionExpired }: UsersPagePr
     },
     ...authColumns,
     {
-      title: 'Status',
+      title: t.common.status,
       dataIndex: 'enabled',
       render: (enabled: boolean) => (
-        <Tag color={enabled ? 'green' : 'default'}>{enabled ? 'Active' : 'Disabled'}</Tag>
+        <Tag color={enabled ? 'green' : 'default'}>{enabled ? t.users.active : t.users.disabled}</Tag>
       ),
     },
     {
@@ -208,22 +210,22 @@ export default function UsersPage({ oidcEnabled, onSessionExpired }: UsersPagePr
       render: (_: unknown, user) => (
         <Space size={4} wrap>
           <Button size="small" onClick={() => void openProfile(user)}>
-            Profile
+            {t.users.profile}
           </Button>
           <Button size="small" onClick={() => openEdit(user)}>
-            Edit
+            {t.common.edit}
           </Button>
           {!oidcEnabled ? (
             <Button size="small" onClick={() => setResetting(user)}>
-              Reset password
+              {t.users.resetPassword}
             </Button>
           ) : null}
           <Popconfirm
-            title={user.enabled ? 'Disable user' : 'Enable user'}
+            title={user.enabled ? t.users.disableUser : t.users.enableUser}
             description={
               user.enabled
-                ? 'The user is signed out and existing kubeconfigs stop working.'
-                : 'The user can sign in again.'
+                ? t.users.disableDescription
+                : t.users.enableDescription
             }
             onConfirm={async () => {
               try {
@@ -231,7 +233,7 @@ export default function UsersPage({ oidcEnabled, onSessionExpired }: UsersPagePr
                   method: 'PATCH',
                   body: JSON.stringify({ enabled: !user.enabled }),
                 });
-                message.success(user.enabled ? 'User disabled.' : 'User enabled.');
+                message.success(user.enabled ? t.users.disabledDone : t.users.enabledDone);
                 await load();
               } catch (err) {
                 handleError(err);
@@ -239,7 +241,7 @@ export default function UsersPage({ oidcEnabled, onSessionExpired }: UsersPagePr
             }}
           >
             <Button size="small" danger={user.enabled}>
-              {user.enabled ? 'Disable' : 'Enable'}
+              {user.enabled ? t.users.disable : t.users.enable}
             </Button>
           </Popconfirm>
         </Space>
@@ -250,12 +252,12 @@ export default function UsersPage({ oidcEnabled, onSessionExpired }: UsersPagePr
   return (
     <>
       <PageHeader
-        kicker="Administration"
-        title="Users"
-        subtitle="Local users are the source of truth. With OIDC on, the identity provider authenticates and the configured role decides admin status."
+        kicker={t.nav.administration}
+        title={t.nav.users}
+        subtitle={t.users.subtitle}
         extra={
           <Button type="primary" icon={<PlusOutlined />} onClick={() => setCreating(true)}>
-            Add user
+            {t.users.addUser}
           </Button>
         }
       />
@@ -264,8 +266,8 @@ export default function UsersPage({ oidcEnabled, onSessionExpired }: UsersPagePr
           className="page-alert"
           type="info"
           showIcon
-          message="SSO is on"
-          description="Admin status comes from the configured SSO role. Local admin flags are hidden and ignored for SSO logins. Local-only accounts cannot sign in while SSO is on; they are linked by email on first SSO login."
+          message={t.users.ssoOn}
+          description={t.users.ssoOnDescription}
         />
       ) : null}
       <Card>
@@ -280,29 +282,29 @@ export default function UsersPage({ oidcEnabled, onSessionExpired }: UsersPagePr
       </Card>
 
       <Modal
-        title="Add user"
+        title={t.users.addUser}
         open={creating}
         onCancel={() => setCreating(false)}
         onOk={() => void submitCreate()}
-        okText="Add user"
+        okText={t.users.addUser}
         destroyOnClose
       >
         <Form form={createForm} layout="vertical" requiredMark={false}>
           <Form.Item
-            label="Email"
+            label={t.login.email}
             name="email"
-            rules={[{ required: true, type: 'email', message: 'Enter a valid email' }]}
+            rules={[{ required: true, type: 'email', message: t.users.invalidEmail }]}
           >
             <Input placeholder="person@example.com" />
           </Form.Item>
-          <Form.Item label="Display name" name="display_name">
-            <Input placeholder="Person Name" />
+          <Form.Item label={t.users.displayName} name="display_name">
+            <Input placeholder={t.users.displayNamePlaceholder} />
           </Form.Item>
           {!oidcEnabled ? (
             <Form.Item
-              label="Temporary password"
+              label={t.users.temporaryPassword}
               name="password"
-              rules={[{ required: true, min: 8, message: 'Use at least 8 characters' }]}
+              rules={[{ required: true, min: 8, message: t.users.min8 }]}
             >
               <Input.Password autoComplete="new-password" />
             </Form.Item>
@@ -310,49 +312,49 @@ export default function UsersPage({ oidcEnabled, onSessionExpired }: UsersPagePr
             <Alert
               type="info"
               showIcon
-              message="Linked by email on first SSO login"
-              description="The account is pre-created locally. The person signs in through the identity provider; this row is linked to that identity by email."
+              message={t.users.linkByEmail}
+              description={t.users.linkByEmailDescription}
             />
           )}
           {!oidcEnabled ? (
             <Form.Item name="is_admin" valuePropName="checked">
-              <Checkbox>Local administrator</Checkbox>
+              <Checkbox>{t.users.localAdmin}</Checkbox>
             </Form.Item>
           ) : null}
         </Form>
       </Modal>
 
       <Modal
-        title="Edit user"
+        title={t.users.editUser}
         open={Boolean(editing)}
         onCancel={() => setEditing(null)}
         onOk={() => void submitEdit()}
-        okText="Save changes"
+        okText={t.users.saveChanges}
         destroyOnClose
       >
         <Form form={editForm} layout="vertical" requiredMark={false}>
-          <Form.Item label="Display name" name="display_name">
+          <Form.Item label={t.users.displayName} name="display_name">
             <Input />
           </Form.Item>
           <Form.Item name="enabled" valuePropName="checked">
-            <Checkbox>Enabled</Checkbox>
+            <Checkbox>{t.users.enabledCheck}</Checkbox>
           </Form.Item>
           {!oidcEnabled ? (
             <Form.Item name="is_admin" valuePropName="checked">
-              <Checkbox>Local administrator</Checkbox>
+              <Checkbox>{t.users.localAdmin}</Checkbox>
             </Form.Item>
           ) : (
             <Alert
               type="info"
               showIcon
-              message="Admin status is managed by the identity provider."
+              message={t.users.adminManaged}
             />
           )}
         </Form>
       </Modal>
 
       <Modal
-        title={profileUser ? `Profile: ${profileUser.display_name || profileUser.email}` : 'Profile'}
+        title={profileUser ? t.users.profileTitle(profileUser.display_name || profileUser.email) : t.users.profile}
         open={Boolean(profileUser)}
         onCancel={() => {
           setProfileUser(null);
@@ -372,20 +374,20 @@ export default function UsersPage({ oidcEnabled, onSessionExpired }: UsersPagePr
             size="small"
             bordered
             items={[
-              { key: 'email', label: 'Email', children: profile.user.email },
+              { key: 'email', label: t.login.email, children: profile.user.email },
               {
                 key: 'name',
-                label: 'Display name',
+                label: t.users.displayName,
                 children: profile.user.display_name || '—',
               },
               ...(oidcEnabled
                 ? [
                     {
                       key: 'auth',
-                      label: 'Authentication',
+                      label: t.users.authentication,
                       children: (
                         <Tag color={profile.user.sso_linked ? 'blue' : 'gold'}>
-                          {profile.user.sso_linked ? 'SSO linked' : 'Local only'}
+                          {profile.user.sso_linked ? t.users.ssoLinked : t.users.localOnly}
                         </Tag>
                       ),
                     },
@@ -393,33 +395,33 @@ export default function UsersPage({ oidcEnabled, onSessionExpired }: UsersPagePr
                 : [
                     {
                       key: 'role',
-                      label: 'Role',
+                      label: t.users.role,
                       children: (
                         <Tag color={profile.user.is_admin ? 'purple' : 'default'}>
-                          {profile.user.is_admin ? 'Admin' : 'Member'}
+                          {profile.user.is_admin ? t.app.adminRole : t.app.member}
                         </Tag>
                       ),
                     },
                     {
                       key: 'password',
-                      label: 'Password',
+                      label: t.users.password,
                       children: profile.user.must_change_password
-                        ? 'Change required'
-                        : 'Set',
+                        ? t.users.changeRequired
+                        : t.users.set,
                     },
                   ]),
               {
                 key: 'status',
-                label: 'Status',
+                label: t.common.status,
                 children: (
                   <Tag color={profile.user.enabled ? 'green' : 'default'}>
-                    {profile.user.enabled ? 'Active' : 'Disabled'}
+                    {profile.user.enabled ? t.users.active : t.users.disabled}
                   </Tag>
                 ),
               },
               {
                 key: 'groups',
-                label: 'Groups',
+                label: t.app.groups,
                 children:
                   (profile.groups ?? []).length > 0 ? (
                     <Space size={4} wrap>
@@ -428,7 +430,7 @@ export default function UsersPage({ oidcEnabled, onSessionExpired }: UsersPagePr
                       ))}
                     </Space>
                   ) : (
-                    <span className="muted">No groups</span>
+                    <span className="muted">{t.app.noGroups}</span>
                   ),
               },
             ]}
@@ -437,18 +439,18 @@ export default function UsersPage({ oidcEnabled, onSessionExpired }: UsersPagePr
       </Modal>
 
       <Modal
-        title={resetting ? `Reset password for ${resetting.email}` : 'Reset password'}
+        title={resetting ? t.users.resetTitle(resetting.email) : t.users.resetPassword}
         open={Boolean(resetting)}
         onCancel={() => setResetting(null)}
         onOk={() => void submitReset()}
-        okText="Reset password"
+        okText={t.users.resetPassword}
         destroyOnClose
       >
         <Form form={resetForm} layout="vertical" requiredMark={false}>
           <Form.Item
-            label="Temporary password"
+            label={t.users.temporaryPassword}
             name="password"
-            rules={[{ required: true, min: 8, message: 'Use at least 8 characters' }]}
+            rules={[{ required: true, min: 8, message: t.users.min8 }]}
           >
             <Input.Password autoComplete="new-password" />
           </Form.Item>

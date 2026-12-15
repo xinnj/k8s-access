@@ -33,6 +33,8 @@ type PromptContext struct {
 	Groups             []string
 	Grants             []GrantContext
 	Logs               *LogContext
+	// Language is the portal UI language ("en" or "zh-CN"). Empty means English.
+	Language string
 }
 
 // PredictionPrompt asks the model for the user's likely next message. The model sees the
@@ -42,11 +44,25 @@ Reply with only that message: one short question or one kubectl/helm command.
 Use only what the conversation already showed. Always propose one plausible message.
 Do not explain, do not use markdown, and do not wrap the message in quotes.`
 
+// PredictionPromptFor adds the UI language to the prediction prompt, so the suggested
+// message is written in the same language as the portal.
+func PredictionPromptFor(language string) string {
+	if language == "zh-CN" {
+		return PredictionPrompt + "\nWrite the message in Simplified Chinese."
+	}
+	return PredictionPrompt + "\nWrite the message in English."
+}
+
 // SystemPrompt builds the assistant's system prompt from live grant data.
 func SystemPrompt(ctx PromptContext) string {
 	var b strings.Builder
 	b.WriteString("You are the k8s-access assistant. You help a signed-in user operate one Kubernetes cluster.\n\n")
 	b.WriteString("You can run kubectl and helm commands with the run_command tool. Commands run as the user through the platform gateway, so the cluster's RBAC decides what is allowed.\n\n")
+	if ctx.Language == "zh-CN" {
+		b.WriteString("Reply in Simplified Chinese. Keep resource names, commands and code unchanged.\n\n")
+	} else {
+		b.WriteString("Reply in English.\n\n")
+	}
 
 	b.WriteString("## User and cluster\n")
 	fmt.Fprintf(&b, "- User: %s (%s)\n", ctx.UserDisplayName, ctx.UserEmail)

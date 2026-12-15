@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Button } from 'antd';
 import type { ToolRunDTO } from '../api';
+import { useT } from '../i18n';
 import { countOccurrences } from './highlight';
 import MarkedText from './MarkedText';
 import OutputBody from './OutputBody';
@@ -35,6 +36,7 @@ export default function CommandCard({
   aiEnabled = false,
   onQuote,
 }: CommandCardProps) {
+  const t = useT();
   const output = liveOutput ?? run.Output;
   // The shared output body reports when the reader's own Expand needs the card's full
   // width; the card owns the class so its border and header widen with the box.
@@ -74,12 +76,13 @@ export default function CommandCard({
         : run.Status === 'finished'
           ? 'done'
           : 'live';
-  const initiatedBy = run.Initiator === 'user' ? 'you' : 'assistant';
+  const initiatedBy =
+    run.Initiator === 'user' ? t.assistantCommon.you : t.assistantCommon.assistantLower;
   const footNote = (
     <>
-      {run.OutputBytes} bytes
-      {idle ? ' · stopped after 5 minutes without output' : ''}
-      {run.Sensitive ? ' · not sent to AI' : ''}
+      {t.commandCard.bytes(String(run.OutputBytes))}
+      {idle ? ` · ${t.commandCard.idleNote}` : ''}
+      {run.Sensitive ? ` · ${t.commandCard.sensitiveNote}` : ''}
     </>
   );
 
@@ -88,16 +91,16 @@ export default function CommandCard({
       <div className="cmd-top">
         {/* A card records the command; the model's thinking is narrated in the conversation. */}
         <span className={`badge ${run.Classification === 'read_only' ? 'ro' : 'mut'}`}>
-          {run.Classification === 'read_only' ? 'read-only' : 'changes the cluster'}
+          {run.Classification === 'read_only' ? t.assistantCommon.readOnly : t.assistantCommon.changesCluster}
         </span>
         <span className="badge init">{initiatedBy}</span>
         {isRunning ? (
-          <span className="badge run">running</span>
+          <span className="badge run">{t.assistantCommon.running}</span>
         ) : stopped || idle ? (
-          <span className="badge stopped">stopped</span>
+          <span className="badge stopped">{t.assistantCommon.stopped}</span>
         ) : run.ExitCode !== undefined && run.ExitCode !== null ? (
           <span className="badge done">
-            {run.ExitCode === 0 ? 'exit 0' : `exit ${run.ExitCode}`}
+            {t.commandCard.exit(run.ExitCode)}
           </span>
         ) : null}
       </div>
@@ -112,7 +115,7 @@ export default function CommandCard({
       </div>
       {run.Sensitive ? (
         <>
-          <div className="cmd-out withheld">Output is not sent to AI because it may contain Secrets.</div>
+          <div className="cmd-out withheld">{t.commandCard.withheld}</div>
           <div className="cmd-foot">
             <span>{footNote}</span>
             <span className="cmd-acts" />
@@ -125,7 +128,7 @@ export default function CommandCard({
           highlight={term}
           firstOccurrence={commandHits}
           activeOccurrence={activeInOutput}
-          emptyLabel={stopped ? 'Stopped before it produced output.' : 'No output yet.'}
+          emptyLabel={stopped ? t.commandCard.stoppedBeforeOutput : t.commandCard.noOutputYet}
           follow={isRunning || stopped}
           copyable={run.Output !== ''}
           copyValue={run.Output}
@@ -133,7 +136,7 @@ export default function CommandCard({
           actions={
             canAnalyze ? (
               <Button size="small" type="link" onClick={() => onQuote?.(run)}>
-                Ask the AI about this
+                {t.commandCard.askAi}
               </Button>
             ) : null
           }

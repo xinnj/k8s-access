@@ -1,4 +1,5 @@
 import { Tag, Tooltip } from 'antd';
+import { useT } from '../i18n';
 
 const colors: Record<string, string> = {
   read: 'blue',
@@ -7,16 +8,16 @@ const colors: Record<string, string> = {
   'cluster-admin': 'red',
 };
 
-const descriptions: Record<string, string> = {
-  read: 'Read: get, list and watch resources. Secrets are denied.',
-  write: 'Write: read access plus create, update and delete resources, including Secrets.',
-  execute: 'Execute: read access plus exec, attach, port-forward, and Secret listing for helm ls. Cluster-wide grants can read all Secrets.',
-  'cluster-admin': 'Cluster admin: full cluster-scoped access. Use with care.',
-};
-
 export default function ProfileTag({ profile }: { profile: string }) {
+  const t = useT();
+  const descriptions: Record<string, string> = {
+    read: t.profile.read,
+    write: t.profile.write,
+    execute: t.profile.execute,
+    'cluster-admin': t.profile['cluster-admin'],
+  };
   return (
-    <Tooltip title={descriptions[profile] ?? `Profile: ${profile}`}>
+    <Tooltip title={descriptions[profile] ?? t.profile.other(profile)}>
       <Tag color={colors[profile] || 'default'}>{profile}</Tag>
     </Tooltip>
   );

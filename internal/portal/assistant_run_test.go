@@ -904,3 +904,42 @@ func TestChatRejectsInvalidTimezone(t *testing.T) {
 		t.Fatalf("provider calls = %d, want none before the rejection", len(fakeProvider.requests))
 	}
 }
+
+func TestChatLanguageReachesPrompt(t *testing.T) {
+	ts, login, fakeProvider, _, conversationID := setupAssistantRun(t,
+		[]provider.Response{textTurn("ok")}, nil)
+
+	resp := ts.doJSON(t, http.MethodPost,
+		"/api/v1/me/assistant/conversations/"+conversationID+"/messages",
+		map[string]any{"content": "hi", "language": "zh-CN"}, login.CSRFToken)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d", resp.StatusCode)
+	}
+	_ = readBody(t, resp)
+	if len(fakeProvider.requests) == 0 {
+		t.Fatal("the provider was never called")
+	}
+	if !strings.Contains(fakeProvider.requests[0].System, "Simplified Chinese") {
+		t.Fatalf("the system prompt does not carry the UI language:\n%s", fakeProvider.requests[0].System)
+	}
+}
+
+func TestChatRejectsInvalidLanguage(t *testing.T) {
+	ts, login, fakeProvider, _, conversationID := setupAssistantRun(t,
+		[]provider.Response{textTurn("ok")}, nil)
+
+	resp := ts.doJSON(t, http.MethodPost,
+		"/api/v1/me/assistant/conversations/"+conversationID+"/messages",
+		map[string]any{"content": "hi", "language": "fr"}, login.CSRFToken)
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("status = %d, want 400", resp.StatusCode)
+	}
+	var body map[string]string
+	decodeJSON(t, resp, &body)
+	if body["error"] != "invalid language" {
+		t.Fatalf("error = %q, want the language rejection", body["error"])
+	}
+	if len(fakeProvider.requests) != 0 {
+		t.Fatalf("provider calls = %d, want none before the rejection", len(fakeProvider.requests))
+	}
+}

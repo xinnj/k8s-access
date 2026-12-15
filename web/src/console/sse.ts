@@ -74,6 +74,10 @@ export async function streamAssistant(
   body: unknown,
   onEvent: (event: ConsoleEvent) => void,
   signal: AbortSignal,
+  errors: { requestFailed: string; noStream: string } = {
+    requestFailed: 'request failed',
+    noStream: 'the server returned no stream',
+  },
 ): Promise<void> {
   const headers: Record<string, string> = { 'Content-Type': 'application/json' };
   const token = csrfToken();
@@ -88,7 +92,7 @@ export async function streamAssistant(
     signal,
   });
   if (!response.ok) {
-    let message = response.statusText || 'request failed';
+    let message = response.statusText || errors.requestFailed;
     try {
       const parsed = (await response.json()) as { error?: string };
       if (parsed?.error) message = parsed.error;
@@ -98,7 +102,7 @@ export async function streamAssistant(
     throw new Error(message);
   }
   if (!response.body) {
-    throw new Error('the server returned no stream');
+    throw new Error(errors.noStream);
   }
   const reader = response.body.getReader();
   const decoder = new TextDecoder();

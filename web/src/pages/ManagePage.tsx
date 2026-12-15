@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Alert, Button } from 'antd';
 import { BASE_PATH } from '../api';
+import { useLanguage, useT } from '../i18n';
 import { clusterTabHash } from '../routes';
 
 /** How long a document that never fires `load` may block the pane, in milliseconds. */
@@ -26,6 +27,9 @@ function savedManagePath(clusterID: string): string {
 }
 
 export default function ManagePage({ cluster }: ManagePageProps) {
+  const t = useT();
+  const { language } = useLanguage();
+  const shownLanguage = useRef(language);
   // The iframe is unmounted while the error pane shows, so retrying mounts a fresh
   // document and restarts the load timer.
   const [failed, setFailed] = useState(false);
@@ -61,6 +65,16 @@ export default function ManagePage({ cluster }: ManagePageProps) {
     return () => window.clearInterval(timer);
   }, [cluster.id, clusterRoot]);
 
+  // The proxy script reads the portal language before Headlamp starts, so a language
+  // switch needs a fresh document. Restore the page Headlamp was showing.
+  useEffect(() => {
+    if (shownLanguage.current === language) return;
+    shownLanguage.current = language;
+    setFailed(false);
+    setLoaded(false);
+    setSrc(`${clusterRoot}${savedManagePath(cluster.id)}`);
+  }, [language, clusterRoot, cluster.id]);
+
   useEffect(() => {
     if (loaded || failed) return;
     const timer = window.setTimeout(() => setFailed(true), MANAGE_LOAD_TIMEOUT_MS);
@@ -73,8 +87,8 @@ export default function ManagePage({ cluster }: ManagePageProps) {
         <Alert
           type="warning"
           showIcon
-          message="Management UI is unavailable"
-          description="The Manage interface did not load. Retry, or use the Console or Access tab."
+          message={t.manage.unavailableTitle}
+          description={t.manage.unavailableDescription}
         />
         <div className="manage-unavailable-actions">
           <Button
@@ -85,10 +99,10 @@ export default function ManagePage({ cluster }: ManagePageProps) {
               setSrc(`${clusterRoot}${savedManagePath(cluster.id)}`);
             }}
           >
-            Retry
+            {t.common.retry}
           </Button>
-          <a href={clusterTabHash(cluster.id, 'console')}>Open Console</a>
-          <a href={clusterTabHash(cluster.id, 'access')}>Open Access</a>
+          <a href={clusterTabHash(cluster.id, 'console')}>{t.manage.openConsole}</a>
+          <a href={clusterTabHash(cluster.id, 'access')}>{t.manage.openAccess}</a>
         </div>
       </div>
     );
@@ -96,9 +110,10 @@ export default function ManagePage({ cluster }: ManagePageProps) {
 
   return (
     <iframe
+      key={language}
       ref={frameRef}
       className="manage-frame"
-      title={`Manage ${cluster.name}`}
+      title={t.manage.frameTitle(cluster.name)}
       src={src}
       onLoad={() => setLoaded(true)}
     />

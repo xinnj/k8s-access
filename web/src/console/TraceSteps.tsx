@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useT } from '../i18n';
 import Markdown from './MarkdownView';
 import type { SearchMatch } from './useTranscriptSearch';
 import type { TraceStep } from './transcriptModel';
@@ -25,14 +26,15 @@ export default function TraceSteps({
 }: TraceStepsProps) {
   // null means "follow the turn state": open while running, folded after. A click pins
   // the user's choice so the trace does not reopen or close behind their back.
+  const t = useT();
   const [userOpen, setUserOpen] = useState<boolean | null>(null);
   const needle = query.trim();
   const hasMatch = needle !== '' && steps.some((step) => step.text.toLowerCase().includes(needle));
   const open = hasMatch || (userOpen ?? running);
-  const label = `${steps.length} ${steps.length === 1 ? 'step' : 'steps'}`;
+  const label = t.trace.steps(steps.length);
   return (
     <div className="console-trace">
-      <span className="console-who sr-only">Assistant</span>
+      <span className="console-who sr-only">{t.assistantCommon.assistant}</span>
       <button
         type="button"
         className="trace-toggle"

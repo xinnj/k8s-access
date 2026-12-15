@@ -1,4 +1,5 @@
 import { LockOutlined, StopOutlined, SwapOutlined } from '@ant-design/icons';
+import { useT } from '../i18n';
 import { statusChips, type StatusChip } from './status';
 
 interface ClusterStatusProps {
@@ -6,16 +7,6 @@ interface ClusterStatusProps {
   accessMode: string;
   disabled: boolean;
 }
-
-const LABELS: Record<StatusChip, string> = {
-  connected: 'Connected',
-  pending: 'Pending',
-  degraded: 'Degraded',
-  direct: 'direct',
-  tunnel: 'tunnel',
-  tls: 'TLS verified',
-  disabled: 'Disabled',
-};
 
 const TONES: Record<StatusChip, string> = {
   connected: 'green',
@@ -39,15 +30,16 @@ export default function ClusterStatus({
   accessMode,
   disabled,
 }: ClusterStatusProps) {
+  const t = useT();
   const chips = statusChips({ validationState, accessMode, disabled });
   return (
     <div className="cluster-status">
-      <span className="cluster-status-label">Cluster status</span>
+      <span className="cluster-status-label">{t.clusterStatus.label}</span>
       <div className="cluster-status-chips">
         {chips.map((chip) => (
           <span key={chip} className={`cluster-status-chip ${TONES[chip]}`}>
             <ChipIcon chip={chip} />
-            {LABELS[chip]}
+            {t.clusterStatus.chips[chip]}
           </span>
         ))}
       </div>

@@ -25,6 +25,11 @@ func (s *Server) handleAssistantPredict(w http.ResponseWriter, r *http.Request) 
 	if !ok {
 		return
 	}
+	language, err := assistantLanguage(r.URL.Query().Get("language"))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid language")
+		return
+	}
 	user := userFrom(r.Context())
 	if _, err := s.db.GetConversationForUser(r.Context(), conversationID, user.ID); err != nil {
 		if errors.Is(err, store.ErrNotFound) {
@@ -71,7 +76,7 @@ func (s *Server) handleAssistantPredict(w http.ResponseWriter, r *http.Request) 
 	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
 	defer cancel()
 	response, err := providerImpl.Stream(ctx, provider.Request{
-		System:    assistant.PredictionPrompt,
+		System:    assistant.PredictionPromptFor(language),
 		Messages:  messages,
 		MaxTokens: maxTokens,
 	}, nil)

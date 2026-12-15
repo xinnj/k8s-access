@@ -34,6 +34,9 @@ import {
   type Me,
 } from './api';
 import BrandMark from './components/BrandMark';
+import LanguageSwitcher from './components/LanguageSwitcher';
+import { useT } from './i18n';
+import { currentMessages } from './i18n/catalog';
 import LoginPage from './pages/LoginPage';
 import ChangePasswordPage from './pages/ChangePasswordPage';
 import MyKubeconfigsPage from './pages/MyKubeconfigsPage';
@@ -50,23 +53,6 @@ import { readSiderRail, writeSiderRail } from './sider';
 
 const { Sider, Content } = Layout;
 
-const adminItems = [
-  { key: '/admin/users', icon: <UserOutlined />, label: 'Users' },
-  { key: '/admin/groups', icon: <TeamOutlined />, label: 'Groups' },
-  { key: '/admin/policies', icon: <SafetyCertificateOutlined />, label: 'Policies' },
-  { key: '/admin/clusters', icon: <CloudServerOutlined />, label: 'Clusters' },
-  { key: '/admin/audit', icon: <AuditOutlined />, label: 'Audit' },
-  {
-    key: '/settings',
-    icon: <SettingOutlined />,
-    label: 'Settings',
-    children: [
-      { key: '/settings/ai-provider', icon: <RobotOutlined />, label: 'AI provider' },
-      { key: '/settings/retention', icon: <HistoryOutlined />, label: 'Retention' },
-    ],
-  },
-];
-
 function currentRoute(): string {
   const hash = window.location.hash.replace(/^#/, '');
   if (!hash.startsWith('/')) return '/access';
@@ -76,6 +62,7 @@ function currentRoute(): string {
 
 
 export default function App() {
+  const t = useT();
   const [me, setMe] = useState<Me | null>(null);
   const [loading, setLoading] = useState(true);
   const [collapsed, setCollapsed] = useState(false);
@@ -87,6 +74,26 @@ export default function App() {
   const [profileOpen, setProfileOpen] = useState(false);
   const [navLoaded, setNavLoaded] = useState(false);
   const [accessClusters, setAccessClusters] = useState<ClusterAccess[]>([]);
+
+  const adminItems = useMemo(
+    () => [
+      { key: '/admin/users', icon: <UserOutlined />, label: t.nav.users },
+      { key: '/admin/groups', icon: <TeamOutlined />, label: t.nav.groups },
+      { key: '/admin/policies', icon: <SafetyCertificateOutlined />, label: t.nav.policies },
+      { key: '/admin/clusters', icon: <CloudServerOutlined />, label: t.nav.clusters },
+      { key: '/admin/audit', icon: <AuditOutlined />, label: t.nav.audit },
+      {
+        key: '/settings',
+        icon: <SettingOutlined />,
+        label: t.nav.settings,
+        children: [
+          { key: '/settings/ai-provider', icon: <RobotOutlined />, label: t.nav.aiProvider },
+          { key: '/settings/retention', icon: <HistoryOutlined />, label: t.nav.retention },
+        ],
+      },
+    ],
+    [t],
+  );
 
   const siderCollapsed = isMobile ? collapsed : siderRail;
   // The 64 px icon rail still has visible submenu triggers. The mobile overlay collapses
@@ -210,8 +217,8 @@ export default function App() {
     window.history.replaceState(null, '', target);
     setParsed(parseHash(target));
     setRoute(currentRoute());
-    if (!first) message.info('No cluster is available for the console.');
-  }, [parsed.name, loading, me, navLoaded, accessNavClusters]);
+    if (!first) message.info(t.app.noClusterForConsole);
+  }, [parsed.name, loading, me, navLoaded, accessNavClusters, t]);
 
   const clusterItems = useMemo(
     () =>
@@ -256,13 +263,13 @@ export default function App() {
   const menuItems = useMemo(() => {
     const items: NonNullable<MenuProps['items']> = [];
     if (clusterItems.length > 0) {
-      items.push({ type: 'group' as const, label: 'Clusters', children: clusterItems });
+      items.push({ type: 'group' as const, label: t.nav.clusters, children: clusterItems });
     }
     if (isAdmin) {
-      items.push({ type: 'group' as const, label: 'Administration', children: adminItems });
+      items.push({ type: 'group' as const, label: t.nav.administration, children: adminItems });
     }
     return items;
-  }, [clusterItems, isAdmin]);
+  }, [clusterItems, isAdmin, adminItems, t]);
 
   const selectedKeys = useMemo(() => {
     if (parsed.name === 'cluster') return [`/cluster/${parsed.clusterID}`];
@@ -276,7 +283,7 @@ export default function App() {
     if (OIDC_ENABLED) {
       redirectToSSO();
     } else {
-      message.warning('Your session has expired. Please sign in again.');
+      message.warning(currentMessages().app.sessionExpired);
     }
   }, []);
 
@@ -297,7 +304,7 @@ export default function App() {
       <ChangePasswordPage
         onDone={() => {
           setMe(null);
-          message.success('Password changed. Sign in again.');
+          message.success(t.app.passwordChanged);
         }}
       />
     );
@@ -373,13 +380,13 @@ export default function App() {
           {!siderCollapsed ? (
             <span>
               k8s-access
-              <span className="brand-sub">Access platform</span>
+              <span className="brand-sub">{t.app.brandSub}</span>
             </span>
           ) : null}
           <button
             type="button"
             className="sider-toggle"
-            aria-label={siderCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+            aria-label={siderCollapsed ? t.app.expandSidebar : t.app.collapseSidebar}
             onClick={toggleSider}
           >
             {siderCollapsed ? <MenuUnfoldOutlined /> : <MenuFoldOutlined />}
@@ -410,7 +417,7 @@ export default function App() {
           <Popover
             trigger="click"
             placement="rightTop"
-            title="Your profile"
+            title={t.app.yourProfile}
             open={profileOpen}
             onOpenChange={(open) => {
               setProfileOpen(open);
@@ -421,19 +428,19 @@ export default function App() {
                 <div className="profile-name">{me.user.display_name || me.user.email}</div>
                 <div className="profile-email">{me.user.email}</div>
                 <div className="profile-meta">
-                  <span>Role</span>
-                  <span>{isAdmin ? 'Administrator' : 'Member'}</span>
+                  <span>{t.app.role}</span>
+                  <span>{isAdmin ? t.app.administrator : t.app.member}</span>
                 </div>
                 <div className="profile-meta">
-                  <span>Sign-in</span>
-                  <span>{me.auth_method === 'oidc' ? 'SSO' : 'Local password'}</span>
+                  <span>{t.app.signIn}</span>
+                  <span>{me.auth_method === 'oidc' ? t.app.sso : t.app.localPassword}</span>
                 </div>
-                <div className="profile-groups-label">Groups</div>
+                <div className="profile-groups-label">{t.app.groups}</div>
                 <div className="profile-groups">
                   {(me.groups ?? []).length > 0 ? (
                     (me.groups ?? []).map((group) => <Tag key={group}>{group}</Tag>)
                   ) : (
-                    <span className="muted small">No groups</span>
+                    <span className="muted small">{t.app.noGroups}</span>
                   )}
                 </div>
                 <a
@@ -441,7 +448,7 @@ export default function App() {
                   href="#/access"
                   onClick={() => setProfileOpen(false)}
                 >
-                  My kubeconfigs
+                  {t.app.myKubeconfigs}
                 </a>
               </div>
             }
@@ -449,29 +456,32 @@ export default function App() {
             <button
               type="button"
               className="sider-user sider-user-button"
-              aria-label="Open profile"
-              title={railCollapsed ? 'Profile' : undefined}
+              aria-label={t.app.openProfile}
+              title={railCollapsed ? t.app.profile : undefined}
             >
               <Avatar size={32} className="user-avatar">
                 {initials}
               </Avatar>
               <div className="sider-user-text">
                 <span className="sider-user-name">{me.user.display_name || me.user.email}</span>
-                <span className="sider-user-role">{isAdmin ? 'Administrator' : 'Member'}</span>
+                <span className="sider-user-role">{isAdmin ? t.app.administrator : t.app.member}</span>
               </div>
             </button>
           </Popover>
-          <Tooltip title={railCollapsed ? 'Sign out' : undefined} placement="right">
-            <Button
-              type="text"
-              icon={<LogoutOutlined />}
-              className="sign-out"
-              aria-label="Sign out"
-              onClick={logout}
-            >
-              Sign out
-            </Button>
-          </Tooltip>
+          <div className="sider-footer-actions">
+            <Tooltip title={railCollapsed ? t.app.signOut : undefined} placement="right">
+              <Button
+                type="text"
+                icon={<LogoutOutlined />}
+                className="sign-out"
+                aria-label={t.app.signOut}
+                onClick={logout}
+              >
+                {t.app.signOut}
+              </Button>
+            </Tooltip>
+            <LanguageSwitcher className="sider-language" />
+          </div>
         </div>
       </Sider>
       <Layout>
@@ -492,7 +502,7 @@ export default function App() {
             />
             <BrandMark size={20} />
             <span className="mobile-brand">k8s-access</span>
-            <Tag color={isAdmin ? 'purple' : 'default'}>{isAdmin ? 'Admin' : 'Member'}</Tag>
+            <Tag color={isAdmin ? 'purple' : 'default'}>{isAdmin ? t.app.adminRole : t.app.member}</Tag>
           </div>
           {page}
         </Content>

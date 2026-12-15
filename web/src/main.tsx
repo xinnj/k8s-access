@@ -1,12 +1,19 @@
 import React from 'react';
 import ReactDOM from 'react-dom/client';
 import { ConfigProvider, theme } from 'antd';
+import enUS from 'antd/locale/en_US';
+import zhCN from 'antd/locale/zh_CN';
 import App from './App';
+import { LanguageProvider, useLanguage } from './i18n';
 import './styles.css';
 
-ReactDOM.createRoot(document.getElementById('root')!).render(
-  <React.StrictMode>
+const antdLocales = { en: enUS, 'zh-CN': zhCN };
+
+function LocalizedApp() {
+  const { language } = useLanguage();
+  return (
     <ConfigProvider
+      locale={antdLocales[language]}
       theme={{
         algorithm: theme.defaultAlgorithm,
         token: {
@@ -24,5 +31,13 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
     >
       <App />
     </ConfigProvider>
+  );
+}
+
+ReactDOM.createRoot(document.getElementById('root')!).render(
+  <React.StrictMode>
+    <LanguageProvider>
+      <LocalizedApp />
+    </LanguageProvider>
   </React.StrictMode>,
 );

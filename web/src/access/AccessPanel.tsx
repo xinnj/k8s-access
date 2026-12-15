@@ -20,6 +20,7 @@ import {
   ReloadOutlined,
 } from '@ant-design/icons';
 import ProfileTag from '../components/ProfileTag';
+import { useLanguage, useT } from '../i18n';
 import {
   ApiError,
   copyText,
@@ -45,11 +46,10 @@ interface ResultState {
   filename: string;
 }
 
-function formatDate(value: string): string {
-  return new Date(value).toLocaleString();
-}
-
 export default function AccessPanel({ cluster, onSessionExpired, onChange }: AccessPanelProps) {
+  const t = useT();
+  const { language } = useLanguage();
+  const formatDate = (value: string) => new Date(value).toLocaleString(language);
   const [createOpen, setCreateOpen] = useState(false);
   const [creating, setCreating] = useState(false);
   const [result, setResult] = useState<ResultState | null>(null);
@@ -60,7 +60,7 @@ export default function AccessPanel({ cluster, onSessionExpired, onChange }: Acc
       onSessionExpired();
       return;
     }
-    message.error(err instanceof Error ? err.message : 'request failed');
+    message.error(err instanceof Error ? err.message : t.common.requestFailed);
   };
 
   const openCreate = () => {
@@ -110,7 +110,7 @@ export default function AccessPanel({ cluster, onSessionExpired, onChange }: Acc
   const remove = async (kubeconfig: KubeconfigMetadata) => {
     try {
       await deleteKubeconfig(kubeconfig.id);
-      message.success(`${kubeconfig.label || 'Kubeconfig'} deleted. It stops working immediately.`);
+      message.success(t.kubeconfig.deleted(kubeconfig.label || t.kubeconfig.title));
       onChange?.();
     } catch (err) {
       handleError(err);
@@ -119,24 +119,24 @@ export default function AccessPanel({ cluster, onSessionExpired, onChange }: Acc
 
   const columns: ColumnsType<KubeconfigMetadata> = [
     {
-      title: 'Kubeconfig',
+      title: t.kubeconfig.title,
       dataIndex: 'label',
       render: (value: string) =>
-        value ? <span className="strong">{value}</span> : <span className="muted">no label</span>,
+        value ? <span className="strong">{value}</span> : <span className="muted">{t.kubeconfig.noLabel}</span>,
     },
-    { title: 'Created', dataIndex: 'created_at', render: formatDate },
+    { title: t.kubeconfig.created, dataIndex: 'created_at', render: formatDate },
     {
-      title: 'Last used',
+      title: t.kubeconfig.lastUsed,
       dataIndex: 'last_used_at',
-      render: (value?: string) => (value ? formatDate(value) : 'Never'),
+      render: (value?: string) => (value ? formatDate(value) : t.kubeconfig.never),
     },
     {
-      title: 'Expires',
+      title: t.kubeconfig.expires,
       dataIndex: 'expires_at',
-      render: (value?: string) => (value ? formatDate(value) : 'Never'),
+      render: (value?: string) => (value ? formatDate(value) : t.kubeconfig.never),
     },
     {
-      title: 'Status',
+      title: t.common.status,
       dataIndex: 'status',
       render: (value: string) => (
         <Tag color={value === 'Active' ? 'green' : 'default'}>{value}</Tag>
@@ -154,17 +154,17 @@ export default function AccessPanel({ cluster, onSessionExpired, onChange }: Acc
             disabled={record.status !== 'Active' || !cluster.has_access}
             onClick={() => void downloadExisting(record)}
           >
-            Download
+            {t.common.download}
           </Button>
           <Popconfirm
-            title="Delete kubeconfig"
-            description="It stops working immediately. This cannot be undone."
-            okText="Delete"
+            title={t.kubeconfig.deleteTitle}
+            description={t.kubeconfig.deleteWarning}
+            okText={t.common.delete}
             okButtonProps={{ danger: true }}
             onConfirm={() => void remove(record)}
           >
             <Button size="small" danger icon={<DeleteOutlined />}>
-              Delete
+              {t.common.delete}
             </Button>
           </Popconfirm>
         </div>
@@ -182,20 +182,20 @@ export default function AccessPanel({ cluster, onSessionExpired, onChange }: Acc
         />
         {onChange ? (
           <Button icon={<ReloadOutlined />} onClick={onChange}>
-            Refresh
+            {t.common.refresh}
           </Button>
         ) : null}
       </div>
 
-      <Card className="access-card" title="Your access" styles={{ body: { padding: 0 } }}>
+      <Card className="access-card" title={t.accessPanel.yourAccess} styles={{ body: { padding: 0 } }}>
         {cluster.grants.length === 0 ? (
-          <span className="muted">No grants on this cluster.</span>
+          <span className="muted">{t.accessPanel.noGrants}</span>
         ) : (
           <div className="cluster-grants">
             <div className="grant-head">
-              <span>Profile</span>
-              <span>Namespaces</span>
-              <span>Group</span>
+              <span>{t.accessPanel.profile}</span>
+              <span>{t.accessPanel.namespaces}</span>
+              <span>{t.accessPanel.group}</span>
             </div>
             {cluster.grants.map((grant, index) => (
               <div className="grant-row" key={`${grant.group}-${grant.profile}-${index}`}>
@@ -203,7 +203,7 @@ export default function AccessPanel({ cluster, onSessionExpired, onChange }: Acc
                 <span className="grant-namespaces">
                   {grant.namespaces.map((namespace) => (
                     <Tag key={namespace} className="namespace-tag">
-                      {namespace === '*' ? 'all namespaces' : namespace}
+                      {namespace === '*' ? t.accessPanel.allNamespaces : namespace}
                     </Tag>
                   ))}
                 </span>
@@ -216,7 +216,7 @@ export default function AccessPanel({ cluster, onSessionExpired, onChange }: Acc
 
       <Card
         className="access-card"
-        title="Kubeconfigs"
+        title={t.kubeconfig.title}
         extra={
           <Button
             type="primary"
@@ -224,7 +224,7 @@ export default function AccessPanel({ cluster, onSessionExpired, onChange }: Acc
             disabled={!cluster.can_create}
             onClick={openCreate}
           >
-            Create kubeconfig
+            {t.accessPanel.createKubeconfig}
           </Button>
         }
       >
@@ -234,34 +234,34 @@ export default function AccessPanel({ cluster, onSessionExpired, onChange }: Acc
           columns={columns}
           dataSource={cluster.kubeconfigs}
           pagination={false}
-          locale={{ emptyText: 'No kubeconfigs yet. Create one for this cluster.' }}
+          locale={{ emptyText: t.accessPanel.emptyKubeconfigs }}
           scroll={{ x: true }}
         />
       </Card>
 
       <Modal
-        title={`Create kubeconfig for ${cluster.name}`}
+        title={t.accessPanel.createTitle(cluster.name)}
         open={createOpen}
         onCancel={() => setCreateOpen(false)}
         onOk={() => void submitCreate()}
         confirmLoading={creating}
-        okText="Create kubeconfig"
+        okText={t.accessPanel.createKubeconfig}
         destroyOnClose
       >
         <Form form={form} layout="vertical" requiredMark={false}>
           <Form.Item
-            label="Label (optional)"
+            label={t.accessPanel.labelOptional}
             name="label"
-            extra="Used in the downloaded file name. Leave blank for <cluster>.yaml."
+            extra={t.accessPanel.labelExtra}
           >
-            <Input placeholder="e.g. laptop" />
+            <Input placeholder={t.accessPanel.labelPlaceholder} />
           </Form.Item>
-          <Form.Item label="Expiry" name="expiry">
+          <Form.Item label={t.accessPanel.expiry} name="expiry">
             <Select
               options={[
-                { value: 'never', label: 'Never' },
-                { value: '30', label: '30 days' },
-                { value: '90', label: '90 days' },
+                { value: 'never', label: t.accessPanel.expiryNever },
+                { value: '30', label: t.accessPanel.days30 },
+                { value: '90', label: t.accessPanel.days90 },
               ]}
             />
           </Form.Item>
@@ -269,7 +269,7 @@ export default function AccessPanel({ cluster, onSessionExpired, onChange }: Acc
       </Modal>
 
       <Modal
-        title={result ? `Kubeconfig: ${result.result.kubeconfig.label || 'no label'}` : 'Kubeconfig'}
+        title={result ? t.accessPanel.resultTitle(result.result.kubeconfig.label || t.kubeconfig.noLabel) : t.kubeconfig.title}
         open={Boolean(result)}
         onCancel={() => setResult(null)}
         width={760}
@@ -281,19 +281,19 @@ export default function AccessPanel({ cluster, onSessionExpired, onChange }: Acc
                 icon={<DownloadOutlined />}
                 onClick={() => downloadText(result.filename, result.result.yaml)}
               >
-                Download
+                {t.common.download}
               </Button>
               <Button
                 icon={<CopyOutlined />}
                 onClick={() => {
                   void copyText(result.result.yaml).then(() =>
-                    message.success('Copied to clipboard.'),
+                    message.success(t.accessPanel.copiedToClipboard),
                   );
                 }}
               >
-                Copy YAML
+                {t.accessPanel.copyYaml}
               </Button>
-              <Button onClick={() => setResult(null)}>Done</Button>
+              <Button onClick={() => setResult(null)}>{t.common.done}</Button>
             </>
           ) : null
         }

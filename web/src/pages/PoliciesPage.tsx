@@ -19,6 +19,7 @@ import type { ColumnsType } from 'antd/es/table';
 import PageHeader from '../components/PageHeader';
 import ProfileTag from '../components/ProfileTag';
 import { ApiError, api, type Cluster, type Group, type Policy } from '../api';
+import { useLanguage, useT } from '../i18n';
 
 interface PoliciesPageProps {
   onSessionExpired: () => void;
@@ -32,6 +33,8 @@ function initialClusterFilter(): string {
 }
 
 export default function PoliciesPage({ onSessionExpired }: PoliciesPageProps) {
+  const t = useT();
+  const { language } = useLanguage();
   const [policies, setPolicies] = useState<Policy[]>([]);
   const [groups, setGroups] = useState<Group[]>([]);
   const [clusters, setClusters] = useState<Cluster[]>([]);
@@ -47,7 +50,7 @@ export default function PoliciesPage({ onSessionExpired }: PoliciesPageProps) {
       onSessionExpired();
       return;
     }
-    message.error(err instanceof Error ? err.message : 'request failed');
+    message.error(err instanceof Error ? err.message : t.common.requestFailed);
   };
 
   const load = async () => {
@@ -100,7 +103,7 @@ export default function PoliciesPage({ onSessionExpired }: PoliciesPageProps) {
             .map((value) => value.trim())
             .filter(Boolean);
     if (values.profile !== 'cluster-admin' && namespaces.length === 0) {
-      message.error('Enter at least one namespace.');
+      message.error(t.policies.namespaceRequired);
       return;
     }
     try {
@@ -113,7 +116,7 @@ export default function PoliciesPage({ onSessionExpired }: PoliciesPageProps) {
           namespaces,
         }),
       });
-      message.success('Grant saved.');
+      message.success(t.policies.saved);
       setTargetClusterId(null);
       setEditing(null);
       form.resetFields();
@@ -124,29 +127,29 @@ export default function PoliciesPage({ onSessionExpired }: PoliciesPageProps) {
   };
 
   const columns: ColumnsType<Policy> = [
-    { title: 'Group', dataIndex: 'group_name', render: (value: string) => <Tag>{value}</Tag> },
+    { title: t.groups.group, dataIndex: 'group_name', render: (value: string) => <Tag>{value}</Tag> },
     {
-      title: 'Profile',
+      title: t.policies.profile,
       dataIndex: 'profile',
       render: (value: string) => <ProfileTag profile={value} />,
     },
     {
-      title: 'Namespaces',
+      title: t.policies.namespaces,
       dataIndex: 'namespaces',
       render: (values: string[]) => (
         <Space size={4} wrap>
           {values.map((value) => (
             <Tag key={value} color={value === '*' ? 'red' : undefined}>
-              {value === '*' ? 'cluster-scoped' : value}
+              {value === '*' ? t.policies.clusterScoped : value}
             </Tag>
           ))}
         </Space>
       ),
     },
     {
-      title: 'Created',
+      title: t.policies.created,
       dataIndex: 'created_at',
-      render: (value: string) => new Date(value).toLocaleDateString(),
+      render: (value: string) => new Date(value).toLocaleDateString(language),
     },
     {
       title: '',
@@ -155,17 +158,17 @@ export default function PoliciesPage({ onSessionExpired }: PoliciesPageProps) {
       render: (_: unknown, policy) => (
         <Space size={4}>
           <Button size="small" onClick={() => openEdit(policy)}>
-            Edit
+            {t.common.edit}
           </Button>
           <Popconfirm
-            title="Delete grant"
-            description="The backend binding is removed on the next reconcile."
-            okText="Delete"
+            title={t.policies.deleteTitle}
+            description={t.policies.deleteDescription}
+            okText={t.common.delete}
             okButtonProps={{ danger: true }}
             onConfirm={async () => {
               try {
                 await api<void>(`/api/v1/admin/policies/${policy.id}`, { method: 'DELETE' });
-                message.success('Grant deleted.');
+                message.success(t.policies.deleted);
                 await load();
               } catch (err) {
                 handleError(err);
@@ -173,7 +176,7 @@ export default function PoliciesPage({ onSessionExpired }: PoliciesPageProps) {
             }}
           >
             <Button size="small" danger>
-              Delete
+              {t.common.delete}
             </Button>
           </Popconfirm>
         </Space>
@@ -209,17 +212,17 @@ export default function PoliciesPage({ onSessionExpired }: PoliciesPageProps) {
   return (
     <>
       <PageHeader
-        kicker="Administration"
-        title="Policies"
-        subtitle="One grant per group, cluster and profile. Namespace-scoped grants use RoleBindings; cluster-admin is cluster-scoped."
+        kicker={t.nav.administration}
+        title={t.nav.policies}
+        subtitle={t.policies.subtitle}
         extra={
           <Select
-            aria-label="Filter by cluster"
+            aria-label={t.policies.filterByCluster}
             value={clusterFilter}
             onChange={setClusterFilter}
             style={{ width: 220 }}
             options={[
-              { value: 'all', label: 'All clusters' },
+              { value: 'all', label: t.policies.allClusters },
               ...clusters.map((cluster) => ({ value: cluster.id, label: cluster.name })),
             ]}
           />
@@ -229,12 +232,12 @@ export default function PoliciesPage({ onSessionExpired }: PoliciesPageProps) {
         className="page-alert"
         type="info"
         showIcon
-        message="Profiles include lower levels"
-        description="write and execute include read. execute can list Secrets for helm ls; execute on * can read Secrets in every namespace, including kube-system. cluster-admin is cluster-scoped, bypasses namespaces and needs extra care."
+        message={t.policies.profilesInfoTitle}
+        description={t.policies.profilesInfo}
       />
       {visibleGroups.length === 0 ? (
         <Card>
-          <Empty description={clusters.length === 0 ? 'No clusters yet' : 'No matching clusters'} />
+          <Empty description={clusters.length === 0 ? t.policies.noClusters : t.policies.noMatchingClusters} />
         </Card>
       ) : (
         <div className="cluster-stack">
@@ -249,7 +252,7 @@ export default function PoliciesPage({ onSessionExpired }: PoliciesPageProps) {
                   icon={<PlusOutlined />}
                   onClick={() => openCreate(cluster.id)}
                 >
-                  New grant
+                  {t.policies.newGrant}
                 </Button>
               }
               title={
@@ -269,10 +272,10 @@ export default function PoliciesPage({ onSessionExpired }: PoliciesPageProps) {
                             : 'gold'
                     }
                   >
-                    {cluster.disabled ? 'Disabled' : cluster.validation_state}
+                    {cluster.disabled ? t.common.disabled : cluster.validation_state}
                   </Tag>
                   <span className="muted small">
-                    {clusterPolicies.length} {clusterPolicies.length === 1 ? 'grant' : 'grants'}
+                    {t.policies.grantsCount(clusterPolicies.length)}
                   </span>
                 </div>
               }
@@ -285,7 +288,7 @@ export default function PoliciesPage({ onSessionExpired }: PoliciesPageProps) {
                 dataSource={clusterPolicies}
                 pagination={false}
                 scroll={{ x: true }}
-                locale={{ emptyText: 'No grants yet' }}
+                locale={{ emptyText: t.policies.noGrants }}
               />
             </Card>
           ))}
@@ -293,14 +296,14 @@ export default function PoliciesPage({ onSessionExpired }: PoliciesPageProps) {
       )}
 
       <Modal
-        title={`${editing ? 'Edit' : 'New'} grant${targetCluster ? ` · ${targetCluster.name}` : ''}`}
+        title={editing ? t.policies.editGrantTitle(targetCluster?.name ?? '') : t.policies.newGrantTitle(targetCluster?.name ?? '')}
         open={targetClusterId !== null}
         onCancel={() => {
           setTargetClusterId(null);
           setEditing(null);
         }}
         onOk={() => void submit()}
-        okText="Save grant"
+        okText={t.policies.saveGrant}
         destroyOnClose
       >
         {profile === 'cluster-admin' ? (
@@ -308,15 +311,15 @@ export default function PoliciesPage({ onSessionExpired }: PoliciesPageProps) {
             className="modal-alert"
             type="warning"
             showIcon
-            message="cluster-admin danger zone"
-            description="This grants Secrets and RBAC changes across the cluster."
+            message={t.policies.clusterAdminTitle}
+            description={t.policies.clusterAdminDescription}
           />
         ) : null}
         <Form form={form} layout="vertical" requiredMark={false}>
           <Form.Item
-            label="Group"
+            label={t.groups.group}
             name="group_id"
-            rules={[{ required: true, message: 'Select a group' }]}
+            rules={[{ required: true, message: t.policies.selectGroup }]}
           >
             <Select
               disabled={Boolean(editing)}
@@ -324,9 +327,9 @@ export default function PoliciesPage({ onSessionExpired }: PoliciesPageProps) {
             />
           </Form.Item>
           <Form.Item
-            label="Profile"
+            label={t.policies.profile}
             name="profile"
-            rules={[{ required: true, message: 'Select a profile' }]}
+            rules={[{ required: true, message: t.policies.selectProfile }]}
           >
             <Select
               disabled={Boolean(editing)}
@@ -334,17 +337,17 @@ export default function PoliciesPage({ onSessionExpired }: PoliciesPageProps) {
                 { value: 'read', label: 'read' },
                 { value: 'write', label: 'write' },
                 { value: 'execute', label: 'execute' },
-                { value: 'log-search', label: 'Log search' },
+                { value: 'log-search', label: t.policies.logSearch },
                 { value: 'cluster-admin', label: 'cluster-admin' },
               ]}
             />
           </Form.Item>
           {profile !== 'cluster-admin' ? (
             <Form.Item
-              label="Namespaces"
+              label={t.policies.namespaces}
               name="namespaces"
-              rules={[{ required: true, message: 'Enter at least one namespace' }]}
-              extra="Comma-separated. Use * for all namespaces."
+              rules={[{ required: true, message: t.policies.enterNamespace }]}
+              extra={t.policies.namespacesExtra}
             >
               <Input placeholder="payment, checkout" />
             </Form.Item>

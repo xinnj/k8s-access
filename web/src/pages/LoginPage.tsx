@@ -2,12 +2,15 @@ import { useEffect, useState } from 'react';
 import { Alert, Button, Card, Form, Input, Spin, Typography } from 'antd';
 import { login, OIDC_ENABLED, redirectToSSO, type Me } from '../api';
 import BrandMark from '../components/BrandMark';
+import LanguageSwitcher from '../components/LanguageSwitcher';
+import { useT } from '../i18n';
 
 interface LoginPageProps {
   onLogin: (me: Me) => void;
 }
 
 export default function LoginPage({ onLogin }: LoginPageProps) {
+  const t = useT();
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
@@ -22,10 +25,9 @@ export default function LoginPage({ onLogin }: LoginPageProps) {
       <div className="sso-page">
         <Card className="sso-card" bordered={false}>
           <Spin size="large" />
-          <Typography.Title level={2}>Redirecting to your identity provider</Typography.Title>
+          <Typography.Title level={2}>{t.login.ssoTitle}</Typography.Title>
           <Typography.Paragraph type="secondary">
-            SSO is enabled. The portal sends you to your organization&apos;s identity provider
-            and returns you here after sign-in.
+            {t.login.ssoBody}
           </Typography.Paragraph>
         </Card>
       </div>
@@ -38,7 +40,7 @@ export default function LoginPage({ onLogin }: LoginPageProps) {
     try {
       onLogin(await login(values.email, values.password));
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'sign in failed');
+      setError(err instanceof Error ? err.message : t.login.signInFailed);
     } finally {
       setSubmitting(false);
     }
@@ -46,49 +48,49 @@ export default function LoginPage({ onLogin }: LoginPageProps) {
 
   return (
     <div className="login-shell">
+      <div className="login-language"><LanguageSwitcher /></div>
       <section className="login-brand">
         <div className="brand">
           <BrandMark size={36} />
           <span>k8s-access</span>
         </div>
         <div>
-          <h1>Cluster access, without the shared kubeconfig.</h1>
+          <h1>{t.login.headline}</h1>
           <p>
-            Sign in once. Download a kubeconfig. kubectl reaches only the clusters and
-            namespaces your groups allow.
+            {t.login.intro}
           </p>
           <ul className="login-points">
-            <li>Local groups drive every grant</li>
-            <li>No long-lived backend credentials on laptops</li>
-            <li>Delete a kubeconfig without touching a cluster</li>
+            <li>{t.login.point1}</li>
+            <li>{t.login.point2}</li>
+            <li>{t.login.point3}</li>
           </ul>
         </div>
-        <div className="login-note">k8s-access · access platform</div>
+        <div className="login-note">{t.login.note}</div>
       </section>
       <section className="login-panel">
         <Card className="login-card" bordered={false}>
-          <Typography.Title level={3}>Sign in</Typography.Title>
+          <Typography.Title level={3}>{t.login.signIn}</Typography.Title>
           <Typography.Paragraph type="secondary">
-            Local authentication is enabled for this installation.
+            {t.login.localAuth}
           </Typography.Paragraph>
           {error ? <Alert type="error" showIcon message={error} className="login-alert" /> : null}
           <Form layout="vertical" onFinish={submit} requiredMark={false}>
             <Form.Item
-              label="Email"
+              label={t.login.email}
               name="email"
-              rules={[{ required: true, message: 'Enter your email' }]}
+              rules={[{ required: true, message: t.login.emailRequired }]}
             >
               <Input autoComplete="username" placeholder="admin@example.com" />
             </Form.Item>
             <Form.Item
-              label="Password"
+              label={t.login.password}
               name="password"
-              rules={[{ required: true, message: 'Enter your password' }]}
+              rules={[{ required: true, message: t.login.passwordRequired }]}
             >
               <Input.Password autoComplete="current-password" />
             </Form.Item>
             <Button type="primary" htmlType="submit" block loading={submitting}>
-              Sign in
+              {t.login.signIn}
             </Button>
           </Form>
         </Card>

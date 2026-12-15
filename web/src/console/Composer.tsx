@@ -11,15 +11,9 @@ import {
   type ChatMessageBody,
   type ToolRunDTO,
 } from '../api';
+import { useLanguage, useT } from '../i18n';
 import { commandPhase } from './composerPhase';
 import { streamAssistant, type ConsoleEvent } from './sse';
-
-/**
- * A fetch the network layer rejected reports only "Failed to fetch"; a stream that ends
- * early says the same thing in words the user can act on. Both mean the console lost
- * the run, which the server marks interrupted.
- */
-const CONNECTION_LOST = 'Connection lost before the command finished. Check the transcript.';
 
 interface ComposerProps {
   clusterId: string;
@@ -82,6 +76,8 @@ export default function Composer({
   onEvent,
   onFinished,
 }: ComposerProps) {
+  const t = useT();
+  const { language } = useLanguage();
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
   const [starting, setStarting] = useState(false);
@@ -127,7 +123,7 @@ export default function Composer({
     if (!aiEnabled || !conversationId || !predictionKey) return;
     const controller = new AbortController();
     let cancelled = false;
-    void fetchPrediction(conversationId, controller.signal)
+    void fetchPrediction(conversationId, language, controller.signal)
       .then((value) => {
         if (!cancelled) setPrediction(value);
       })
@@ -136,7 +132,7 @@ export default function Composer({
       cancelled = true;
       controller.abort();
     };
-  }, [aiEnabled, conversationId, predictionKey]);
+  }, [aiEnabled, conversationId, predictionKey, language]);
 
   useEffect(() => {
     setHistoryIndex(-1);
@@ -155,31 +151,31 @@ export default function Composer({
   const runningPhase = commandPhase(busy, busyKind, commandRunning);
 
   const placeholder = useMemo(() => {
-    if (starting) return 'Starting a conversation…';
+    if (starting) return t.composer.startingConversation;
     // While something is in flight, say what it is. Send is disabled until it ends, so
     // inviting a send would be wrong.
     if (busy) {
       return runningPhase
-        ? 'Command is running — Stop it or wait for it to finish.'
-        : 'Waiting for the assistant…';
+        ? t.composer.commandRunning
+        : t.composer.waitingForAssistant;
     }
-    if (quotedRun) return 'Ask about this output — blank asks the default question.';
+    if (quotedRun) return t.composer.askAboutOutput;
     // The prediction replaces the hint only while the box is empty (placeholders hide
     // as soon as there is text).
     if (prediction) return prediction;
-    if (aiEnabled) return 'Ask, or run a command…';
-    return 'Run a command — kubectl … or helm …';
-  }, [busy, starting, runningPhase, prediction, aiEnabled, quotedRun]);
+    if (aiEnabled) return t.composer.askOrRun;
+    return t.composer.runCommand;
+  }, [busy, starting, runningPhase, prediction, aiEnabled, quotedRun, t]);
 
   // The mode chip: a command runs directly. When AI is off, the chip must not invite a
   // question the Send button cannot send.
   const modeLabel = quotedRun
-    ? 'Ask the AI · output attached'
+    ? t.composer.modeAskAttached
     : commandMode
-      ? 'Command · runs directly, no AI'
+      ? t.composer.modeCommand
       : aiEnabled
-        ? 'Ask the AI'
-        : 'AI off — commands only';
+        ? t.composer.modeAsk
+        : t.composer.modeAiOff;
 
   const send = async () => {
     // Stop is the only action while a run is in flight; Enter must not start a second
@@ -190,12 +186,12 @@ export default function Composer({
     if (quotedRun) {
       if (!aiEnabled) return;
       if (!conversationId) {
-        setNotice('Start a conversation before asking a question.');
+        setNotice(t.composer.noticeStartFirst);
         return;
       }
       await post(
         `/api/v1/me/assistant/conversations/${conversationId}/tool-runs/${quotedRun.ID}/analyze`,
-        { question: trimmed },
+        { question: trimmed, language },
         trimmed,
         'chat',
         quotedRun.ID,
@@ -210,7 +206,7 @@ export default function Composer({
       try {
         target = await onEnsureConversation();
       } catch (err) {
-        setNotice(err instanceof Error ? err.message : 'Could not start a conversation.');
+        setNotice(err instanceof Error ? err.message : t.composer.couldNotStart);
         return;
       } finally {
         setStarting(false);
@@ -232,6 +228,7 @@ export default function Composer({
     const body: ChatMessageBody = {
       content: trimmed,
       timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
+      language,
     };
     await post(`/api/v1/me/assistant/conversations/${target}/messages`, body, trimmed, 'chat');
   };
@@ -251,7 +248,7 @@ export default function Composer({
         // The run already ended; the refresh is what shows its final row.
         window.setTimeout(() => onFinished?.(), 0);
       } else {
-        setNotice(err instanceof Error ? err.message : 'could not stop the run');
+        setNotice(err instanceof Error ? err.message : t.composer.couldNotStop);
       }
     } finally {
       setStopping(false);
@@ -298,12 +295,15 @@ export default function Composer({
       inputRef.current?.focus();
     };
     try {
-      await streamAssistant(BASE_PATH, path, body, trackFinish, controller.signal);
+      await streamAssistant(BASE_PATH, path, body, trackFinish, controller.signal, {
+        requestFailed: t.common.requestFailed,
+        noStream: t.consolePage.noStream,
+      });
       if (!finished) {
         // The stream ended mid-run: the command may still be running or the proxy cut it.
         // Tell the user rather than leaving a spinner that never resolves, and let them
         // retry with the text they sent.
-        setNotice(CONNECTION_LOST);
+        setNotice(t.composer.connectionLost);
         restoreSentText();
       } else if (runId) {
         // Only a send that finished clears its attachment; analysis can take minutes and
@@ -312,7 +312,11 @@ export default function Composer({
       }
     } catch (err) {
       setNotice(
-        err instanceof TypeError ? CONNECTION_LOST : err instanceof Error ? err.message : 'request failed',
+        err instanceof TypeError
+          ? t.composer.connectionLost
+          : err instanceof Error
+            ? err.message
+            : t.common.requestFailed,
       );
       restoreSentText();
     } finally {
@@ -366,12 +370,12 @@ export default function Composer({
       {quotedRun ? (
         <div className="console-quote">
           <span className="console-quote-label">
-            Output of <code>{quotedRun.Command}</code> attached
+            {t.composer.outputAttached(quotedRun.Command)}
           </span>
           <button
             type="button"
             className="console-quote-remove"
-            aria-label="Remove attached output"
+            aria-label={t.composer.removeAttached}
             onClick={() => onClearQuote?.(quotedRun.ID)}
           >
             ×
@@ -380,7 +384,7 @@ export default function Composer({
       ) : null}
       <Input.TextArea
         ref={inputRef}
-        aria-label="Command or question"
+        aria-label={t.composer.inputAria}
         placeholder={placeholder}
         value={text}
         onChange={(event) => setText(event.target.value)}
@@ -413,7 +417,7 @@ export default function Composer({
         <div className="console-actions">
           {(busy || hasRunningRun) && conversationId ? (
             <Button loading={stopping} onClick={() => void stop()}>
-              Stop
+              {t.composer.stop}
             </Button>
           ) : null}
           <Button
@@ -423,14 +427,14 @@ export default function Composer({
             onClick={() => void send()}
           >
             {starting
-              ? 'Starting…'
+              ? t.composer.starting
               : busy
                 ? runningPhase
-                  ? 'Running…'
-                  : 'Waiting…'
+                  ? t.composer.running
+                  : t.composer.waiting
                 : command
-                  ? 'Run'
-                  : 'Send'}
+                  ? t.composer.run
+                  : t.composer.send}
           </Button>
         </div>
       </div>

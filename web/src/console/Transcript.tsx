@@ -7,6 +7,7 @@ import {
   type LogSearchDTO,
   type ToolRunDTO,
 } from '../api';
+import { useLanguage, useT } from '../i18n';
 import CommandCard from './CommandCard';
 import LogSearchCard from './LogSearchCard';
 import MarkedText from './MarkedText';
@@ -18,6 +19,7 @@ import type { SearchMatch } from './useTranscriptSearch';
 
 /** The hover-only copy action under a user bubble. */
 function CopyMessageButton({ text }: { text: string }) {
+  const t = useT();
   const [copied, setCopied] = useState(false);
   const timer = useRef<number | null>(null);
 
@@ -36,16 +38,16 @@ function CopyMessageButton({ text }: { text: string }) {
         timer.current = window.setTimeout(() => setCopied(false), 1600);
       })
       .catch(() => {
-        void message.error('Could not copy the message.');
+        void message.error(t.transcript.copyFailed);
       });
   };
 
   return (
-    <Tooltip title={copied ? 'Copied' : 'Copy'}>
+    <Tooltip title={copied ? t.common.copied : t.common.copy}>
       <button
         type="button"
         className="console-copy"
-        aria-label="Copy message"
+        aria-label={t.transcript.copyMessage}
         onClick={copy}
       >
         {copied ? <CheckOutlined /> : <CopyOutlined />}
@@ -84,6 +86,8 @@ export default function Transcript({
   turnRunning = false,
   onQuote,
 }: TranscriptProps) {
+  const t = useT();
+  const { language } = useLanguage();
   const items = transcriptItems(messages, toolRuns, logSearches);
   const lastTraceId = [...items].reverse().find((item) => item.kind === 'trace')?.id ?? '';
   const needle = query.trim();
@@ -168,7 +172,7 @@ export default function Transcript({
             {isUser ? (
               <>
                 <div className={`console-bubble${hasMatch ? ' search-hit' : ''}`}>
-                  <span className="console-who sr-only">You</span>
+                  <span className="console-who sr-only">{t.transcript.you}</span>
                   <p>
                     <MarkedText
                       text={text}
@@ -178,13 +182,13 @@ export default function Transcript({
                   </p>
                 </div>
                 <div className="console-bubble-meta">
-                  <span className="console-bubble-time">{formatDateTime(message.CreatedAt)}</span>
+                  <span className="console-bubble-time">{formatDateTime(message.CreatedAt, language)}</span>
                   <CopyMessageButton text={text} />
                 </div>
               </>
             ) : (
               <div className="console-answer">
-                <span className="console-who sr-only">Assistant</span>
+                <span className="console-who sr-only">{t.transcript.assistant}</span>
                 <Markdown
                   source={text}
                   highlight={hasMatch ? needle : ''}

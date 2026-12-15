@@ -3,6 +3,7 @@ import { Alert, Card, Spin } from 'antd';
 import { ApiError, api } from '../api';
 import PageHeader from '../components/PageHeader';
 import ProviderForm, { type AdminSettings } from '../console/ProviderForm';
+import { useT } from '../i18n';
 
 interface AssistantSettingsPageProps {
   onSessionExpired: () => void;
@@ -13,6 +14,7 @@ interface AssistantSettingsPageProps {
  * deployment, managed here, so users never supply one.
  */
 export default function AssistantSettingsPage({ onSessionExpired }: AssistantSettingsPageProps) {
+  const t = useT();
   const [settings, setSettings] = useState<AdminSettings | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -43,7 +45,7 @@ export default function AssistantSettingsPage({ onSessionExpired }: AssistantSet
           onSessionExpired();
           return;
         }
-        setError(err instanceof Error ? err.message : 'could not load settings');
+        setError(err instanceof Error ? err.message : t.assistantSettings.loadFailed);
       } finally {
         if (!cancelled) setLoading(false);
       }
@@ -51,14 +53,16 @@ export default function AssistantSettingsPage({ onSessionExpired }: AssistantSet
     return () => {
       cancelled = true;
     };
+    // Load once; a language switch must not discard unsaved edits.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [onSessionExpired]);
 
   return (
     <>
       <PageHeader
-        kicker="Administration"
-        title="AI provider"
-        subtitle="One provider is shared by everyone. The key is stored encrypted; only a masked hint is shown."
+        kicker={t.nav.administration}
+        title={t.nav.aiProvider}
+        subtitle={t.assistantSettings.subtitle}
       />
       {loading ? (
         <div className="centered-loading">

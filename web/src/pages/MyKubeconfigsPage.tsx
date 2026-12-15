@@ -13,6 +13,7 @@ import {
 import { DeleteOutlined, ReloadOutlined } from '@ant-design/icons';
 import type { ColumnsType } from 'antd/es/table';
 import PageHeader from '../components/PageHeader';
+import { useLanguage, useT } from '../i18n';
 import {
   ApiError,
   deleteKubeconfig,
@@ -39,6 +40,7 @@ export default function MyKubeconfigsPage({
   onSessionExpired,
   isAdmin = false,
 }: MyKubeconfigsPageProps) {
+  const t = useT();
   const [data, setData] = useState<AccessResponse | null>(null);
   const [status, setStatus] = useState<ConsoleStatus | null>(null);
   const [loading, setLoading] = useState(true);
@@ -48,7 +50,7 @@ export default function MyKubeconfigsPage({
       onSessionExpired();
       return;
     }
-    message.error(err instanceof Error ? err.message : 'request failed');
+    message.error(err instanceof Error ? err.message : t.common.requestFailed);
   };
 
   const load = async () => {
@@ -75,9 +77,7 @@ export default function MyKubeconfigsPage({
   const remove = async (kubeconfig: KubeconfigMetadata) => {
     try {
       await deleteKubeconfig(kubeconfig.id);
-      message.success(
-        `${kubeconfig.label || 'Kubeconfig'} deleted. It stops working immediately.`,
-      );
+      message.success(t.kubeconfig.deleted(kubeconfig.label || t.kubeconfig.title));
       await load();
     } catch (err) {
       handleError(err);
@@ -96,12 +96,12 @@ export default function MyKubeconfigsPage({
   return (
     <div className="my-kubeconfigs-page">
       <PageHeader
-        kicker="Workspace"
-        title="My kubeconfigs"
-        subtitle="Clean up kubeconfigs for clusters you cannot open. Deleting one makes it stop working immediately."
+        kicker={t.myKubeconfigs.kicker}
+        title={t.myKubeconfigs.title}
+        subtitle={t.myKubeconfigs.subtitle}
         extra={
           <Button icon={<ReloadOutlined />} onClick={() => void load()}>
-            Refresh
+            {t.myKubeconfigs.refresh}
           </Button>
         }
       />
@@ -110,22 +110,22 @@ export default function MyKubeconfigsPage({
           <Spin />
         </div>
       ) : !data ? (
-        <Empty description="Could not load your kubeconfigs." />
+        <Empty description={t.myKubeconfigs.loadFailed} />
       ) : (
         <div className="my-kubeconfigs">
           {consoleMissing ? (
             <Alert
               type="info"
               showIcon
-              message="The cluster console is not configured"
+              message={t.myKubeconfigs.consoleMissingTitle}
               description={
                 isAdmin ? (
                   <>
-                    Configure the executor and gateway before commands can run.{' '}
-                    <a href="#/settings/ai-provider">Configure the AI provider</a>
+                    {t.myKubeconfigs.consoleMissingAdmin}{' '}
+                    <a href="#/settings/ai-provider">{t.myKubeconfigs.configureAiProvider}</a>
                   </>
                 ) : (
-                  'An administrator must configure the executor and gateway before commands can run.'
+                  t.myKubeconfigs.consoleMissingMember
                 )
               }
             />
@@ -136,12 +136,12 @@ export default function MyKubeconfigsPage({
               type="info"
               showIcon
               message={
-                accessibleClusters.length === 0 ? 'No cluster access yet' : 'Nothing to clean up'
+                accessibleClusters.length === 0 ? t.myKubeconfigs.noAccessTitle : t.myKubeconfigs.nothingToCleanUp
               }
               description={
                 accessibleClusters.length === 0
-                  ? 'Ask an administrator to add you to a group with a cluster grant.'
-                  : "You have no disabled or orphaned kubeconfigs. Manage active kubeconfigs from each cluster's Access tab."
+                  ? t.myKubeconfigs.noAccessDescription
+                  : t.myKubeconfigs.nothingToCleanUpDescription
               }
             />
           ) : null}
@@ -149,16 +149,16 @@ export default function MyKubeconfigsPage({
           {disabledClusters.length > 0 ? (
             <section>
               <div className="section-heading">
-                <h2>Disabled clusters</h2>
-                <span>Their kubeconfigs no longer work; delete them when no longer needed</span>
+                <h2>{t.myKubeconfigs.disabledClusters}</h2>
+                <span>{t.myKubeconfigs.disabledClustersHint}</span>
               </div>
               <div className="cluster-stack">
                 {disabledClusters.map((cluster) => (
                   <CleanupCard
                     key={cluster.id}
                     cluster={cluster}
-                    warningMessage="This cluster is disabled"
-                    warningText="Existing kubeconfigs no longer work; delete them when no longer needed."
+                    warningMessage={t.myKubeconfigs.disabledWarningTitle}
+                    warningText={t.myKubeconfigs.disabledWarningText}
                     onDelete={(kubeconfig) => void remove(kubeconfig)}
                   />
                 ))}
@@ -169,16 +169,16 @@ export default function MyKubeconfigsPage({
           {orphanedClusters.length > 0 ? (
             <section>
               <div className="section-heading">
-                <h2>No current access</h2>
-                <span>Existing kubeconfigs are inactive; delete them when no longer needed</span>
+                <h2>{t.myKubeconfigs.noAccessSection}</h2>
+                <span>{t.myKubeconfigs.noAccessHint}</span>
               </div>
               <div className="cluster-stack">
                 {orphanedClusters.map((cluster) => (
                   <CleanupCard
                     key={cluster.id}
                     cluster={cluster}
-                    warningMessage="No current access"
-                    warningText="You no longer have a grant on this cluster. Existing kubeconfigs no longer work; delete them when no longer needed."
+                    warningMessage={t.myKubeconfigs.noAccessWarningTitle}
+                    warningText={t.myKubeconfigs.noAccessWarningText}
                     onDelete={(kubeconfig) => void remove(kubeconfig)}
                   />
                 ))}
@@ -199,30 +199,32 @@ interface CleanupCardProps {
 }
 
 function CleanupCard({ cluster, warningMessage, warningText, onDelete }: CleanupCardProps) {
+  const t = useT();
+  const { language } = useLanguage();
   const columns: ColumnsType<KubeconfigMetadata> = [
     {
-      title: 'Kubeconfig',
+      title: t.kubeconfig.title,
       dataIndex: 'label',
       render: (value: string) =>
-        value ? <span className="strong">{value}</span> : <span className="muted">no label</span>,
+        value ? <span className="strong">{value}</span> : <span className="muted">{t.kubeconfig.noLabel}</span>,
     },
     {
-      title: 'Created',
+      title: t.kubeconfig.created,
       dataIndex: 'created_at',
-      render: (value: string) => formatDate(value),
+      render: (value: string) => formatDate(value, language),
     },
     {
-      title: 'Last used',
+      title: t.kubeconfig.lastUsed,
       dataIndex: 'last_used_at',
-      render: (value?: string) => (value ? formatDate(value) : 'Never'),
+      render: (value?: string) => (value ? formatDate(value, language) : t.kubeconfig.never),
     },
     {
-      title: 'Expires',
+      title: t.kubeconfig.expires,
       dataIndex: 'expires_at',
-      render: (value?: string) => (value ? formatDate(value) : 'Never'),
+      render: (value?: string) => (value ? formatDate(value, language) : t.kubeconfig.never),
     },
     {
-      title: 'Status',
+      title: t.common.status,
       dataIndex: 'status',
       render: (value: string) => (
         <Tag color={value === 'Active' ? 'green' : 'default'}>{value}</Tag>
@@ -235,14 +237,14 @@ function CleanupCard({ cluster, warningMessage, warningText, onDelete }: Cleanup
       render: (_: unknown, record) => (
         <div className="row-actions">
           <Popconfirm
-            title="Delete kubeconfig"
-            description="It stops working immediately. This cannot be undone."
-            okText="Delete"
+            title={t.kubeconfig.deleteTitle}
+            description={t.kubeconfig.deleteWarning}
+            okText={t.common.delete}
             okButtonProps={{ danger: true }}
             onConfirm={() => onDelete(record)}
           >
             <Button size="small" danger icon={<DeleteOutlined />}>
-              Delete
+              {t.common.delete}
             </Button>
           </Popconfirm>
         </div>
@@ -267,7 +269,7 @@ function CleanupCard({ cluster, warningMessage, warningText, onDelete }: Cleanup
           <Tag color={cluster.validation_state === 'Ready' ? 'green' : 'gold'}>
             {cluster.validation_state}
           </Tag>
-          {cluster.disabled ? <Tag>Disabled</Tag> : null}
+          {cluster.disabled ? <Tag>{t.myKubeconfigs.disabledTag}</Tag> : null}
         </div>
       }
     >
@@ -279,14 +281,14 @@ function CleanupCard({ cluster, warningMessage, warningText, onDelete }: Cleanup
         description={warningText}
       />
       <div className="cluster-kubeconfigs">
-        <div className="cluster-label">Kubeconfigs</div>
+        <div className="cluster-label">{t.kubeconfig.title}</div>
         <Table
           size="small"
           rowKey="id"
           columns={columns}
           dataSource={cluster.kubeconfigs}
           pagination={false}
-          locale={{ emptyText: 'No kubeconfigs.' }}
+          locale={{ emptyText: t.kubeconfig.noKubeconfigs }}
           scroll={{ x: true }}
         />
       </div>
@@ -294,6 +296,6 @@ function CleanupCard({ cluster, warningMessage, warningText, onDelete }: Cleanup
   );
 }
 
-function formatDate(value: string): string {
-  return new Date(value).toLocaleString();
+function formatDate(value: string, locale: string): string {
+  return new Date(value).toLocaleString(locale);
 }

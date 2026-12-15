@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Alert, Button, Card, InputNumber, Spin, message } from 'antd';
 import { ApiError, fetchRetentionSettings, updateRetentionSettings } from '../api';
 import PageHeader from '../components/PageHeader';
+import { useT } from '../i18n';
 
 interface RetentionSettingsPageProps {
   onSessionExpired: () => void;
@@ -12,6 +13,7 @@ interface RetentionSettingsPageProps {
  * save never performs the mass delete itself, so the page says when it takes effect.
  */
 export default function RetentionSettingsPage({ onSessionExpired }: RetentionSettingsPageProps) {
+  const t = useT();
   const [auditDays, setAuditDays] = useState<number | null>(null);
   const [conversationLimit, setConversationLimit] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
@@ -32,7 +34,7 @@ export default function RetentionSettingsPage({ onSessionExpired }: RetentionSet
           onSessionExpired();
           return;
         }
-        setError(err instanceof Error ? err.message : 'could not load retention settings');
+        setError(err instanceof Error ? err.message : t.retention.loadFailed);
       } finally {
         if (!cancelled) setLoading(false);
       }
@@ -40,6 +42,8 @@ export default function RetentionSettingsPage({ onSessionExpired }: RetentionSet
     return () => {
       cancelled = true;
     };
+    // Load once; a language switch must not discard unsaved edits.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [onSessionExpired]);
 
   const save = async () => {
@@ -50,22 +54,20 @@ export default function RetentionSettingsPage({ onSessionExpired }: RetentionSet
       conversationLimit < 0 ||
       auditDays > 3650
     ) {
-      message.error(
-        'Enter a whole number greater than or equal to 0; audit days may be at most 3,650.',
-      );
+      message.error(t.retention.invalid);
       return;
     }
     setSaving(true);
     setError('');
     try {
       await updateRetentionSettings(auditDays, conversationLimit);
-      message.success('Retention saved. Changes apply within an hour.');
+      message.success(t.retention.saved);
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) {
         onSessionExpired();
         return;
       }
-      setError(err instanceof Error ? err.message : 'could not save retention settings');
+      setError(err instanceof Error ? err.message : t.retention.saveFailed);
     } finally {
       setSaving(false);
     }
@@ -74,9 +76,9 @@ export default function RetentionSettingsPage({ onSessionExpired }: RetentionSet
   return (
     <>
       <PageHeader
-        kicker="Administration"
-        title="Retention"
-        subtitle="An hourly job deletes old audit events and surplus conversations. Changes apply within an hour."
+        kicker={t.nav.administration}
+        title={t.nav.retention}
+        subtitle={t.retention.subtitle}
       />
       {loading ? (
         <div className="centered-loading">
@@ -88,32 +90,32 @@ export default function RetentionSettingsPage({ onSessionExpired }: RetentionSet
         <Card className="admin-provider-card">
           <div className="retention-form">
             <label className="retention-field">
-              <span className="retention-label">Audit events (days)</span>
+              <span className="retention-label">{t.retention.auditDays}</span>
               <InputNumber
-                aria-label="Audit events (days)"
+                aria-label={t.retention.auditDays}
                 min={0}
                 max={3650}
                 precision={0}
                 value={auditDays}
                 onChange={setAuditDays}
               />
-              <span className="retention-hint">0 keeps audit events forever.</span>
+              <span className="retention-hint">{t.retention.auditHint}</span>
             </label>
             <label className="retention-field">
-              <span className="retention-label">Conversations per user per cluster</span>
+              <span className="retention-label">{t.retention.conversations}</span>
               <InputNumber
-                aria-label="Conversations per user per cluster"
+                aria-label={t.retention.conversations}
                 min={0}
                 precision={0}
                 value={conversationLimit}
                 onChange={setConversationLimit}
               />
               <span className="retention-hint">
-                0 keeps every conversation. Above the limit, the oldest are deleted first.
+                {t.retention.conversationsHint}
               </span>
             </label>
             <Button type="primary" loading={saving} onClick={() => void save()}>
-              Save
+              {t.common.save}
             </Button>
           </div>
         </Card>

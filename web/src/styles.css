@@ -243,6 +243,31 @@ body {
   color: #f8fafc !important;
 }
 
+.sider-footer-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 8px;
+}
+
+.sider-footer-actions .sign-out {
+  flex: 1;
+  margin-top: 0;
+}
+
+.sider-language {
+  flex: none;
+  color: #94a3b8 !important;
+}
+
+.sider-language:hover {
+  color: #f8fafc !important;
+}
+
+.app-sider.ant-layout-sider-collapsed .sider-footer-actions {
+  flex-direction: column;
+}
+
 /* The 64 px icon rail: avatar and sign-out only, both centered in the rail. */
 .app-sider.ant-layout-sider-collapsed .sider-footer {
   display: flex;
@@ -2356,4 +2381,11 @@ mark.search-hit.search-current {
   z-index: 30;
   width: min(360px, 72vw);
   box-shadow: 0 10px 30px rgba(15, 23, 42, 0.18);
+}
+
+.login-language {
+  position: fixed;
+  top: 14px;
+  right: 16px;
+  z-index: 10;
 }

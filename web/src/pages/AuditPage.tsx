@@ -4,12 +4,15 @@ import { DeleteOutlined } from '@ant-design/icons';
 import type { ColumnsType } from 'antd/es/table';
 import PageHeader from '../components/PageHeader';
 import { ApiError, api, type AuditEvent, type User } from '../api';
+import { useLanguage, useT } from '../i18n';
 
 interface AuditPageProps {
   onSessionExpired: () => void;
 }
 
 export default function AuditPage({ onSessionExpired }: AuditPageProps) {
+  const t = useT();
+  const { language } = useLanguage();
   const [events, setEvents] = useState<AuditEvent[]>([]);
   const [users, setUsers] = useState<User[]>([]);
   const [loading, setLoading] = useState(true);
@@ -21,7 +24,7 @@ export default function AuditPage({ onSessionExpired }: AuditPageProps) {
       onSessionExpired();
       return;
     }
-    message.error(err instanceof Error ? err.message : 'request failed');
+    message.error(err instanceof Error ? err.message : t.common.requestFailed);
   };
 
   const load = async () => {
@@ -61,7 +64,7 @@ export default function AuditPage({ onSessionExpired }: AuditPageProps) {
         `/api/v1/admin/audit?before=${encodeURIComponent(before)}`,
         { method: 'DELETE' },
       );
-      message.success(`Pruned ${result.deleted} audit event${result.deleted === 1 ? '' : 's'}.`);
+      message.success(t.audit.pruned(result.deleted));
       setPruning(false);
       form.resetFields();
       await load();
@@ -72,25 +75,25 @@ export default function AuditPage({ onSessionExpired }: AuditPageProps) {
 
   const columns: ColumnsType<AuditEvent> = [
     {
-      title: 'Time',
+      title: t.audit.time,
       dataIndex: 'created_at',
       width: 190,
       render: (value: string) => (
-        <span className="muted">{new Date(value).toLocaleString()}</span>
+        <span className="muted">{new Date(value).toLocaleString(language)}</span>
       ),
     },
     {
-      title: 'Actor',
+      title: t.audit.actor,
       dataIndex: 'actor_user_id',
-      render: (value?: string) => (value ? actorNames.get(value) || value : 'system'),
+      render: (value?: string) => (value ? actorNames.get(value) || value : t.audit.system),
     },
     {
-      title: 'Action',
+      title: t.audit.action,
       dataIndex: 'action',
       render: (value: string) => <Tag className="mono-tag">{value}</Tag>,
     },
     {
-      title: 'Target',
+      title: t.audit.target,
       key: 'target',
       render: (_: unknown, event) => (
         <span>
@@ -100,7 +103,7 @@ export default function AuditPage({ onSessionExpired }: AuditPageProps) {
       ),
     },
     {
-      title: 'Details',
+      title: t.audit.details,
       dataIndex: 'detail',
       render: (value: unknown) => (
         <span className="muted small audit-detail">{JSON.stringify(value)}</span>
@@ -111,12 +114,12 @@ export default function AuditPage({ onSessionExpired }: AuditPageProps) {
   return (
     <>
       <PageHeader
-        kicker="Administration"
-        title="Audit"
-        subtitle="Admin-only history. Details are redacted: passwords, tokens and secret values never appear."
+        kicker={t.nav.administration}
+        title={t.nav.audit}
+        subtitle={t.audit.subtitle}
         extra={
           <Button icon={<DeleteOutlined />} onClick={() => setPruning(true)}>
-            Prune
+            {t.audit.prune}
           </Button>
         }
       />
@@ -133,22 +136,22 @@ export default function AuditPage({ onSessionExpired }: AuditPageProps) {
       </Card>
 
       <Modal
-        title="Prune audit events"
+        title={t.audit.pruneTitle}
         open={pruning}
         onCancel={() => setPruning(false)}
         onOk={() => void submitPrune()}
-        okText="Prune"
+        okText={t.audit.prune}
         okButtonProps={{ danger: true }}
         destroyOnClose
       >
         <p className="muted">
-          Events before the cutoff are permanently deleted. This cannot be undone.
+          {t.audit.pruneWarning}
         </p>
         <Form form={form} layout="vertical" requiredMark={false}>
           <Form.Item
-            label="Delete events before"
+            label={t.audit.deleteBefore}
             name="before"
-            rules={[{ required: true, message: 'Choose a cutoff date' }]}
+            rules={[{ required: true, message: t.audit.cutoffRequired }]}
           >
             <Input type="date" />
           </Form.Item>

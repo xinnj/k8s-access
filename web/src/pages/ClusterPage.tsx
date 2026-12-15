@@ -15,6 +15,7 @@ import {
   defaultAvailableTab,
   hasReadPermission,
 } from '../cluster/tabs';
+import { useT } from '../i18n';
 import { clusterTabHash, type ClusterTab } from '../routes';
 import AccessPanel from '../access/AccessPanel';
 import ConsolePage from './ConsolePage';
@@ -29,12 +30,6 @@ interface ClusterPageProps {
   onSessionExpired: () => void;
 }
 
-const TAB_LABELS: Record<ClusterTab, string> = {
-  manage: 'Manage',
-  console: 'Console',
-  access: 'Access',
-};
-
 export default function ClusterPage({
   clusterID,
   tab,
@@ -43,6 +38,7 @@ export default function ClusterPage({
   onNavigate,
   onSessionExpired,
 }: ClusterPageProps) {
+  const t = useT();
   const [access, setAccess] = useState<AccessResponse | null>(null);
   const [consoleClusters, setConsoleClusters] = useState<ConsoleCluster[]>([]);
   const [consoleAvailable, setConsoleAvailable] = useState(false);
@@ -76,7 +72,7 @@ export default function ClusterPage({
           onSessionExpired();
           return;
         }
-        setError(err instanceof Error ? err.message : 'Could not load this cluster.');
+        setError(err instanceof Error ? err.message : t.clusterPage.loadFailed);
       } finally {
         setLoading(false);
       }
@@ -145,7 +141,7 @@ export default function ClusterPage({
     // A direct link to a tab this cluster cannot show is replaced, not pushed, and it says
     // why: silently swapping tabs is an anti-goal.
     if (tab) {
-      message.info(`${TAB_LABELS[tab]} is not available; opened ${TAB_LABELS[activeTab]} instead.`);
+      message.info(t.clusterPage.tabNotAvailable(t.clusterPage.tabs[tab], t.clusterPage.tabs[activeTab]));
     }
     onNavigate(clusterTabHash(clusterID, activeTab, conversation), { replace: true });
   }, [
@@ -157,6 +153,7 @@ export default function ClusterPage({
     clusterID,
     conversation,
     onNavigate,
+    t,
   ]);
 
   useEffect(() => {
@@ -180,7 +177,7 @@ export default function ClusterPage({
     return (
       <div className="cluster-unavailable">
         <Alert type="error" showIcon message={error} />
-        <Button onClick={() => onNavigate('#/')}>Back to clusters</Button>
+        <Button onClick={() => onNavigate('#/')}>{t.clusterPage.backToClusters}</Button>
       </div>
     );
   }
@@ -191,10 +188,10 @@ export default function ClusterPage({
         <Alert
           type="warning"
           showIcon
-          message="Cluster unavailable"
-          description="You no longer have access to this cluster, or it is disabled."
+          message={t.clusterPage.unavailableTitle}
+          description={t.clusterPage.unavailableDescription}
         />
-        <Button onClick={() => onNavigate('#/')}>Back to clusters</Button>
+        <Button onClick={() => onNavigate('#/')}>{t.clusterPage.backToClusters}</Button>
       </div>
     );
   }
@@ -220,7 +217,7 @@ export default function ClusterPage({
             </Tag>
           </div>
         </div>
-        <div className="cluster-pills" role="tablist" aria-label="Cluster workspace tabs">
+        <div className="cluster-pills" role="tablist" aria-label={t.clusterPage.tabsLabel}>
           {tabs.map((item) => (
             <button
               key={item}
@@ -230,7 +227,7 @@ export default function ClusterPage({
               className={`cluster-pill${activeTab === item ? ' active' : ''}`}
               onClick={() => onNavigate(clusterTabHash(clusterID, item, conversation))}
             >
-              {TAB_LABELS[item]}
+              {t.clusterPage.tabs[item]}
             </button>
           ))}
         </div>

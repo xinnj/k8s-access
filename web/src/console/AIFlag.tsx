@@ -1,5 +1,6 @@
 import { Tooltip } from 'antd';
 import type { ConsoleStatus } from '../api';
+import { useT } from '../i18n';
 
 /**
  * The AI flag. `AI off` has two causes and the wording must fit both: a provider that is
@@ -8,12 +9,13 @@ import type { ConsoleStatus } from '../api';
  * it and no way for the user to know which it is without the tooltip.
  */
 export default function AIFlag({ status }: { status: ConsoleStatus | null }) {
+  const t = useT();
   if (!status) return null;
   if (status.ai_enabled) {
     return (
       <span className="ai-flag on" role="status">
         <span className="ai-flag-dot" aria-hidden="true" />
-        AI on
+        {t.aiFlag.on}
       </span>
     );
   }
@@ -22,16 +24,16 @@ export default function AIFlag({ status }: { status: ConsoleStatus | null }) {
   // situation, and an admin can change it.
   const noAccess = status.ai_allowed === false;
   const reason = noAccess
-    ? 'AI is not enabled for your groups'
+    ? t.aiFlag.noAccess
     : status.configured
-      ? 'The AI provider is switched off'
-      : 'No AI provider is configured';
+      ? t.aiFlag.providerOff
+      : t.aiFlag.notConfigured;
   const reasonKey = noAccess ? 'no-access' : status.configured ? 'disabled' : 'missing';
   return (
     <Tooltip title={reason}>
       <span className="ai-flag off" role="status" data-reason={reasonKey}>
         <span className="ai-flag-dot" aria-hidden="true" />
-        AI off
+        {t.aiFlag.off}
       </span>
     </Tooltip>
   );

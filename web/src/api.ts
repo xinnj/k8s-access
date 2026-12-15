@@ -1,3 +1,5 @@
+import { currentMessages } from './i18n/catalog';
+
 const rawBasePath = window.__K8S_ACCESS_BASE_PATH__;
 export const BASE_PATH =
   rawBasePath && !rawBasePath.includes('__K8S_ACCESS_BASE_PATH_VALUE__') ? rawBasePath : '/k8s-access';
@@ -23,10 +25,11 @@ function csrfToken(): string {
 /** The model's likely next user message for a conversation, or '' when it has none. */
 export async function fetchPrediction(
   conversationId: string,
+  language: string,
   signal?: AbortSignal,
 ): Promise<string> {
   const response = await api<{ prediction?: string }>(
-    `/api/v1/me/assistant/conversations/${conversationId}/predict`,
+    `/api/v1/me/assistant/conversations/${conversationId}/predict?language=${encodeURIComponent(language)}`,
     { method: 'POST', signal },
   );
   return (response.prediction ?? '').trim();
@@ -50,7 +53,7 @@ export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
     credentials: 'same-origin',
   });
   if (!response.ok) {
-    let message = response.statusText || 'request failed';
+    let message = response.statusText || currentMessages().common.requestFailed;
     try {
       const body = await response.json();
       if (body?.error) message = body.error;
@@ -188,7 +191,7 @@ export async function login(email: string, password: string): Promise<Me> {
     body: JSON.stringify({ email, password }),
   });
   if (!response.ok) {
-    let message = 'sign in failed';
+    let message = currentMessages().login.signInFailed;
     try {
       const body = await response.json();
       if (body?.error) message = body.error;
@@ -359,6 +362,7 @@ export interface LogSearchDTO {
 export interface ChatMessageBody {
   content: string;
   timezone?: string;
+  language?: string;
 }
 
 /** Mirrors the server rule: the first whitespace-separated token is kubectl or helm.

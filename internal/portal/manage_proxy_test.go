@@ -1286,3 +1286,20 @@ func TestManageConfigRejectsMalformedClusters(t *testing.T) {
 		})
 	}
 }
+
+func TestManageScopeScriptSyncsHeadlampLanguage(t *testing.T) {
+	script, err := managePageScopeScript(managePageScope{Cluster: "c1", Scope: "hash"})
+	if err != nil {
+		t.Fatalf("managePageScopeScript: %v", err)
+	}
+	for _, want := range []string{
+		`k8s_access_language`,
+		`i18nextLng`,
+		`"zh"`,
+		`navigator.language`,
+	} {
+		if !strings.Contains(script, want) {
+			t.Fatalf("scope script missing %q: %s", want, script)
+		}
+	}
+}

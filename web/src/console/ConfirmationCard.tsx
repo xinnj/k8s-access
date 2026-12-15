@@ -1,4 +1,5 @@
 import { Button } from 'antd';
+import { useT } from '../i18n';
 
 interface ConfirmationCardProps {
   command: string;
@@ -18,17 +19,18 @@ export default function ConfirmationCard({
   busy = false,
   onDecision,
 }: ConfirmationCardProps) {
+  const t = useT();
   return (
-    <div className="console-confirm" role="alertdialog" aria-label="Confirm command">
-      <div className="console-confirm-title">Approve this command?</div>
+    <div className="console-confirm" role="alertdialog" aria-label={t.confirmation.aria}>
+      <div className="console-confirm-title">{t.confirmation.title}</div>
       <pre className="console-confirm-cmd">{command}</pre>
       {reason ? <div className="console-confirm-reason">{reason}</div> : null}
       <div className="console-confirm-actions">
         <Button danger type="primary" loading={busy} onClick={() => onDecision(true)}>
-          Approve
+          {t.confirmation.approve}
         </Button>
         <Button loading={busy} onClick={() => onDecision(false)}>
-          Cancel
+          {t.common.cancel}
         </Button>
       </div>
     </div>

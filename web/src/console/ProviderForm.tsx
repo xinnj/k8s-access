@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Alert, Button, Form, Input, InputNumber, Select, Switch, Typography, message } from 'antd';
 import { api } from '../api';
+import { useLanguage, useT } from '../i18n';
 import { normaliseBaseURL, toSavePayload, type AdminSettingsForm } from './adminSettings';
 
 export interface AdminSettings {
@@ -28,6 +29,8 @@ interface ProviderFormProps {
  * saving other fields keeps the stored key.
  */
 export default function ProviderForm({ initial, onSaved }: ProviderFormProps) {
+  const t = useT();
+  const { language } = useLanguage();
   const [form, setForm] = useState<AdminSettingsForm>({
     provider: 'anthropic',
     baseUrl: '',
@@ -70,9 +73,9 @@ export default function ProviderForm({ initial, onSaved }: ProviderFormProps) {
       // to the mask from the save response.
       setForm((current) => ({ ...current, baseUrl: saved.base_url, apiKey: undefined }));
       onSaved(saved);
-      message.success('AI provider saved.');
+      message.success(t.providerForm.saved);
     } catch (err) {
-      setSaveError(err instanceof Error ? err.message : 'could not save');
+      setSaveError(err instanceof Error ? err.message : t.providerForm.saveFailed);
     } finally {
       setSaving(false);
     }
@@ -91,11 +94,11 @@ export default function ProviderForm({ initial, onSaved }: ProviderFormProps) {
       });
       setTestResult(
         result.ok
-          ? { ok: true, text: 'Connection works.' }
-          : { ok: false, text: result.error ?? 'the provider rejected the request' },
+          ? { ok: true, text: t.logSource.connectionWorks }
+          : { ok: false, text: result.error ?? t.providerForm.rejected },
       );
     } catch (err) {
-      setTestResult({ ok: false, text: err instanceof Error ? err.message : 'could not test' });
+      setTestResult({ ok: false, text: err instanceof Error ? err.message : t.providerForm.testFailedCall });
     } finally {
       setTesting(false);
     }
@@ -108,27 +111,27 @@ export default function ProviderForm({ initial, onSaved }: ProviderFormProps) {
 
   return (
     <Form layout="vertical" requiredMark={false} className="admin-provider-form">
-      <Form.Item label="Provider">
+      <Form.Item label={t.providerForm.provider}>
         <Select
-          aria-label="Provider"
+          aria-label={t.providerForm.provider}
           value={form.provider}
           onChange={(value) => setForm((current) => ({ ...current, provider: value }))}
           options={[
             { value: 'anthropic', label: 'Anthropic' },
-            { value: 'openai', label: 'OpenAI-compatible' },
+            { value: 'openai', label: t.providerForm.openaiCompatible },
           ]}
         />
       </Form.Item>
       <Form.Item
-        label="Base URL"
+        label={t.providerForm.baseUrl}
         extra={
           form.provider === 'anthropic'
-            ? 'For example https://api.anthropic.com'
-            : 'For example https://api.openai.com or your own /v1 root'
+            ? t.providerForm.baseUrlHintAnthropic
+            : t.providerForm.baseUrlHintOpenai
         }
       >
         <Input
-          aria-label="Base URL"
+          aria-label={t.providerForm.baseUrl}
           value={form.baseUrl}
           onChange={(event) =>
             setForm((current) => ({ ...current, baseUrl: event.target.value }))
@@ -136,23 +139,23 @@ export default function ProviderForm({ initial, onSaved }: ProviderFormProps) {
           onBlur={() => setForm((current) => ({ ...current, baseUrl: normaliseBaseURL(current.baseUrl) }))}
         />
       </Form.Item>
-      <Form.Item label="Model">
+      <Form.Item label={t.providerForm.model}>
         <Input
-          aria-label="Model"
+          aria-label={t.providerForm.model}
           value={form.model}
           onChange={(event) => setForm((current) => ({ ...current, model: event.target.value }))}
         />
       </Form.Item>
-      <Form.Item label="API key">
+      <Form.Item label={t.providerForm.apiKey}>
         <Input
-          aria-label="API key"
+          aria-label={t.providerForm.apiKey}
           autoComplete="new-password"
           // No password dots or eye: a typed key is meant to be readable before saving,
           // and a stored key is represented by its mask.
           placeholder={
             storedKey
-              ? 'Enter a new key, or leave blank to keep the stored one.'
-              : 'Required on the first save.'
+              ? t.providerForm.keyStored
+              : t.providerForm.keyRequired
           }
           value={keyValue}
           onFocus={() => {
@@ -171,9 +174,9 @@ export default function ProviderForm({ initial, onSaved }: ProviderFormProps) {
         />
       </Form.Item>
       <div className="admin-provider-row">
-        <Form.Item label="Max output tokens">
+        <Form.Item label={t.providerForm.maxTokens}>
           <InputNumber
-            aria-label="Max output tokens"
+            aria-label={t.providerForm.maxTokens}
             min={1}
             value={form.maxTokens}
             onChange={(value) =>
@@ -181,9 +184,9 @@ export default function ProviderForm({ initial, onSaved }: ProviderFormProps) {
             }
           />
         </Form.Item>
-        <Form.Item label="Request timeout (seconds)">
+        <Form.Item label={t.providerForm.timeout}>
           <InputNumber
-            aria-label="Request timeout (seconds)"
+            aria-label={t.providerForm.timeout}
             min={1}
             value={form.timeout}
             onChange={(value) =>
@@ -193,11 +196,11 @@ export default function ProviderForm({ initial, onSaved }: ProviderFormProps) {
         </Form.Item>
       </div>
       <Form.Item
-        label="AI enabled"
-        extra="Turning this off keeps the cluster console working; only chat questions stop."
+        label={t.providerForm.aiEnabled}
+        extra={t.providerForm.aiEnabledExtra}
       >
         <Switch
-          aria-label="AI enabled"
+          aria-label={t.providerForm.aiEnabled}
           checked={form.enabled}
           onChange={(checked) => setForm((current) => ({ ...current, enabled: checked }))}
         />
@@ -208,21 +211,21 @@ export default function ProviderForm({ initial, onSaved }: ProviderFormProps) {
         <Alert
           type={testResult.ok ? 'success' : 'error'}
           showIcon
-          message={testResult.ok ? testResult.text : `Test failed: ${testResult.text}`}
+          message={testResult.ok ? testResult.text : t.providerForm.testFailed(testResult.text)}
         />
       ) : null}
 
       <div className="admin-provider-actions">
         <Button type="primary" loading={saving} onClick={() => void save()}>
-          Save
+          {t.common.save}
         </Button>
         <Button loading={testing} onClick={() => void testConnection()}>
-          Test connection
+          {t.logSource.testConnection}
         </Button>
       </div>
       {initial?.updated_at ? (
         <Typography.Text type="secondary" className="admin-provider-updated">
-          Last saved {new Date(initial.updated_at).toLocaleString()}
+          {t.providerForm.lastSaved(new Date(initial.updated_at).toLocaleString(language))}
         </Typography.Text>
       ) : null}
     </Form>

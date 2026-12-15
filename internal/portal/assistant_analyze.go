@@ -80,6 +80,7 @@ func (s *Server) handleAssistantAnalyze(w http.ResponseWriter, r *http.Request) 
 	// The body is optional: older clients post nothing and get the default question.
 	var request struct {
 		Question string `json:"question"`
+		Language string `json:"language"`
 	}
 	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBodyBytes))
 	decoder.DisallowUnknownFields()
@@ -90,6 +91,11 @@ func (s *Server) handleAssistantAnalyze(w http.ResponseWriter, r *http.Request) 
 	question, err := analyzeQuestion(request.Question)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	language, err := assistantLanguage(request.Language)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid language")
 		return
 	}
 	user := userFrom(r.Context())
@@ -152,5 +158,5 @@ func (s *Server) handleAssistantAnalyze(w http.ResponseWriter, r *http.Request) 
 	}
 
 	// Analyze has no browser timezone to pass; the log prompt then defaults to UTC.
-	s.startChatRun(w, r, conversation, user, analyzePrompt(run, question), question, "", providerImpl)
+	s.startChatRun(w, r, conversation, user, analyzePrompt(run, question), question, "", language, providerImpl)
 }

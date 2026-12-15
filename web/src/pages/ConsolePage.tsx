@@ -23,6 +23,7 @@ import {
   type LogSearchDTO,
   type ToolRunDTO,
 } from '../api';
+import { useT } from '../i18n';
 import Composer from '../console/Composer';
 import ConfirmationCard from '../console/ConfirmationCard';
 import ConversationList from '../console/ConversationList';
@@ -74,6 +75,7 @@ export default function ConsolePage({
   conversationID,
   onConversationChange,
 }: ConsolePageProps) {
+  const t = useT();
   const [status, setStatus] = useState<ConsoleStatus | null>(null);
   const [conversations, setConversations] = useState<ConsoleConversation[]>([]);
   const activeId = cluster?.id ?? '';
@@ -239,7 +241,7 @@ export default function ConsolePage({
         onSessionExpired();
         return;
       }
-      setError(err instanceof Error ? err.message : 'request failed');
+      setError(err instanceof Error ? err.message : t.common.requestFailed);
     },
     [onSessionExpired],
   );
@@ -510,7 +512,7 @@ export default function ConsolePage({
         return;
       }
       if (event.type === 'error') {
-        setStreamNotice(event.reason ?? 'the run failed');
+        setStreamNotice(event.reason ?? t.consolePage.runFailed);
       }
     },
     [activeId, refreshAfterRun, activateConversation, onConversationChange],
@@ -548,7 +550,7 @@ export default function ConsolePage({
   };
 
   const createAndOpenConversation = useCallback(async () => {
-    if (!activeId) throw new Error('No cluster selected.');
+    if (!activeId) throw new Error(t.consolePage.noClusterSelected);
     const created = await createConversation(activeId);
     const conversation = created.conversation;
     freshConversation.current = conversation.id;
@@ -653,12 +655,12 @@ export default function ConsolePage({
         <Alert
           type="info"
           showIcon
-          message="The cluster console is not configured"
-          description="An administrator must configure the executor and gateway before commands can run."
+          message={t.myKubeconfigs.consoleMissingTitle}
+          description={t.myKubeconfigs.consoleMissingMember}
         />
         {isAdmin ? (
           <a className="console-blocked-link" href="#/settings/ai-provider">
-            Configure the AI provider
+            {t.myKubeconfigs.configureAiProvider}
           </a>
         ) : null}
       </div>
@@ -672,8 +674,8 @@ export default function ConsolePage({
         <Alert
           type="info"
           showIcon
-          message="No cluster access yet"
-          description="Ask an administrator to add you to a group with a cluster grant."
+          message={t.myKubeconfigs.noAccessTitle}
+          description={t.myKubeconfigs.noAccessDescription}
         />
       ) : (
         <div className="console-body">
@@ -695,7 +697,7 @@ export default function ConsolePage({
               <Button
                 type="text"
                 className="console-list-toggle"
-                aria-label={listVisible ? 'Hide conversation list' : 'Show conversation list'}
+                aria-label={listVisible ? t.consolePage.hideList : t.consolePage.showList}
                 aria-pressed={!listVisible}
                 icon={listVisible ? <MenuFoldOutlined /> : <MenuUnfoldOutlined />}
                 onClick={toggleList}
@@ -709,7 +711,7 @@ export default function ConsolePage({
                 onScroll={updateJump}
               >
                 {streamNotice ? (
-                  <Alert type="warning" showIcon message={`Connection lost: ${streamNotice}`} />
+                  <Alert type="warning" showIcon message={t.consolePage.connectionLost(streamNotice)} />
                 ) : null}
                 {activeConversation ? (
                   <Transcript
@@ -729,27 +731,27 @@ export default function ConsolePage({
                     </div>
                     <h2>
                       {conversations.length === 0
-                        ? `No conversations in ${cluster?.name ?? 'this cluster'} yet`
-                        : 'No conversation open'}
+                        ? t.consolePage.noConversationsIn(cluster?.name ?? t.consolePage.thisCluster)
+                        : t.consolePage.noConversationOpen}
                     </h2>
                     <p>
                       {conversations.length === 0
                         ? status?.ai_enabled
-                          ? 'Type a question or a command below. Your first message starts a new conversation.'
-                          : 'Type a kubectl or helm command below. Your first command starts a new conversation.'
-                        : 'Pick a conversation from the list, or start a new one.'}
+                          ? t.consolePage.typeQuestion
+                          : t.consolePage.typeCommand
+                        : t.consolePage.pickConversation}
                     </p>
                     <Button
                       type="primary"
                       icon={<PlusOutlined />}
                       onClick={() => void startConversation()}
                     >
-                      Start a conversation
+                      {t.consolePage.startConversation}
                     </Button>
                     <div className="console-empty-examples">
-                      <span>Try</span>
+                      <span>{t.consolePage.tryIt}</span>
                       <code>kubectl get pods -A</code>
-                      {status?.ai_enabled ? <span>Why is api-7f9 restarting?</span> : null}
+                      {status?.ai_enabled ? <span>{t.consolePage.exampleQuestion}</span> : null}
                     </div>
                   </div>
                 )}
@@ -758,8 +760,8 @@ export default function ConsolePage({
                 <Button
                   className="console-jump"
                   shape="circle"
-                  aria-label="Jump to the latest message"
-                  title="Jump to the latest message"
+                  aria-label={t.consolePage.jumpToLatest}
+                  title={t.consolePage.jumpToLatest}
                   icon={<ArrowDownOutlined />}
                   onClick={jumpToLatest}
                 />

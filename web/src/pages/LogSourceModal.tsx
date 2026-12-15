@@ -27,6 +27,7 @@ import {
   type LogSourceInput,
   type LogSourceTestResult,
 } from '../api';
+import { useLanguage, useT } from '../i18n';
 
 const DEFAULT_INDEX_PATTERN = 'logstash-*';
 
@@ -158,6 +159,8 @@ export default function LogSourceModal({
   onSessionExpired,
   onSaved,
 }: LogSourceModalProps) {
+  const t = useT();
+  const { language } = useLanguage();
   const [form] = Form.useForm<LogSourceFormValues>();
   const [loaded, setLoaded] = useState<LogSourceDTO | null>(null);
   const [loading, setLoading] = useState(false);
@@ -177,7 +180,7 @@ export default function LogSourceModal({
       onSessionExpired();
       return;
     }
-    setError(err instanceof Error ? err.message : 'request failed');
+    setError(err instanceof Error ? err.message : t.common.requestFailed);
   };
 
   // Load once per open. A stale reply must not overwrite a newer modal.
@@ -225,7 +228,7 @@ export default function LogSourceModal({
       const saved = normaliseSource(cluster.id, await saveLogSource(cluster.id, payload));
       setLoaded(saved);
       form.setFieldsValue(toFormValues(saved));
-      message.success('Log source saved.');
+      message.success(t.logSource.saved);
       onSaved?.();
     } catch (err) {
       handleError(err);
@@ -265,7 +268,7 @@ export default function LogSourceModal({
       setLoaded(cleared);
       form.resetFields();
       form.setFieldsValue(toFormValues(cleared));
-      message.success('Log source removed.');
+      message.success(t.logSource.removed);
       onSaved?.();
     } catch (err) {
       handleError(err);
@@ -277,8 +280,8 @@ export default function LogSourceModal({
   const copyManifest = () => {
     if (!loaded?.log_reader_manifest) return;
     void copyText(loaded.log_reader_manifest).then(
-      () => message.success('Manifest copied.'),
-      () => message.error('Could not copy the manifest.'),
+      () => message.success(t.logSource.manifestCopied),
+      () => message.error(t.logSource.manifestCopyFailed),
     );
   };
 
@@ -289,7 +292,7 @@ export default function LogSourceModal({
 
   return (
     <Modal
-      title={cluster ? `Configure logs: ${cluster.name}` : 'Configure logs'}
+      title={t.logSource.title(cluster?.name ?? '')}
       open={open}
       onCancel={onClose}
       width={820}
@@ -302,30 +305,30 @@ export default function LogSourceModal({
           <div className="log-source-footer-left">
             {configured ? (
               <Popconfirm
-                title="Remove log source"
-                description="Log search turns off for this cluster. The stored source and its secret are deleted."
-                okText="Delete"
+                title={t.logSource.removeTitle}
+                description={t.logSource.removeDescription}
+                okText={t.common.delete}
                 okButtonProps={{ danger: true }}
                 onConfirm={() => void remove()}
               >
                 <Button danger loading={deleting}>
-                  Delete
+                  {t.common.delete}
                 </Button>
               </Popconfirm>
             ) : null}
             {loaded?.updated_at ? (
               <Typography.Text type="secondary" className="small">
-                Last saved {new Date(loaded.updated_at).toLocaleString()}
+                {t.logSource.lastSaved(new Date(loaded.updated_at).toLocaleString(language))}
               </Typography.Text>
             ) : null}
           </div>
           <Space>
-            <Button onClick={onClose}>Cancel</Button>
+            <Button onClick={onClose}>{t.common.cancel}</Button>
             <Button loading={testing} onClick={() => void runTest()}>
-              Test connection
+              {t.logSource.testConnection}
             </Button>
             <Button type="primary" loading={saving} onClick={() => void submit()}>
-              Save
+              {t.common.save}
             </Button>
           </Space>
         </div>
@@ -337,20 +340,20 @@ export default function LogSourceModal({
         showIcon
         message={
           configured
-            ? 'Log search is on for this cluster.'
-            : 'Log search is off for this cluster.'
+            ? t.logSource.onAlert
+            : t.logSource.offAlert
         }
       />
 
       <Spin spinning={loading}>
         <Form form={form} layout="vertical" requiredMark={false}>
-          <Form.Item label="Enabled" name="enabled" valuePropName="checked">
-            <Switch aria-label="Enabled" />
+          <Form.Item label={t.common.enabled} name="enabled" valuePropName="checked">
+            <Switch aria-label={t.common.enabled} />
           </Form.Item>
           <Form.Item
-            label="Access mode"
+            label={t.clusters.accessMode}
             name="access_mode"
-            extra="The kube-apiserver service proxy reaches an in-cluster Service; a direct source must be reachable from the portal."
+            extra={t.logSource.accessModeExtra}
           >
             <Radio.Group
               optionType="button"
@@ -367,35 +370,35 @@ export default function LogSourceModal({
                 setTestResult(null);
               }}
             >
-              <Radio.Button value="api_proxy">API proxy</Radio.Button>
-              <Radio.Button value="direct">Direct</Radio.Button>
+              <Radio.Button value="api_proxy">{t.logSource.apiProxy}</Radio.Button>
+              <Radio.Button value="direct">{t.clusters.direct}</Radio.Button>
             </Radio.Group>
           </Form.Item>
           <Form.Item
-            label="URL"
+            label={t.logSource.url}
             name="url"
             extra={
               accessMode === 'api_proxy'
-                ? 'Use http://<service>.<namespace>.svc:<port>'
-                : 'Use an address the portal can reach'
+                ? t.logSource.urlExtraProxy
+                : t.logSource.urlExtraDirect
             }
             rules={[
-              { required: true, message: 'Enter the log store URL' },
+              { required: true, message: t.logSource.urlRequired },
               {
                 validator: async (_rule, value: string) => {
                   const text = (value ?? '').trim();
                   if (!text) return;
                   if (accessMode === 'api_proxy') {
                     if (!/^http:\/\/[^/.:]+\.[^/.:]+\.svc:\d+\/?$/.test(text)) {
-                      throw new Error('Use http://<service>.<namespace>.svc:<port>');
+                      throw new Error(t.logSource.urlProxyRule);
                     }
                     return;
                   }
                   if (!/^https?:\/\/[^/]+\/?$/.test(text)) {
-                    throw new Error('Use an http or https URL with a host');
+                    throw new Error(t.logSource.urlRule);
                   }
                   if (authType !== 'none' && !/^https:\/\//.test(text)) {
-                    throw new Error('Basic auth and API key require an https URL');
+                    throw new Error(t.logSource.httpsRule);
                   }
                 },
               },
@@ -408,14 +411,14 @@ export default function LogSourceModal({
             />
           </Form.Item>
           <Form.Item
-            label="Index pattern"
+            label={t.logSource.indexPattern}
             name="index_pattern"
-            extra="The adapter adds the wildcard pattern to every count and search."
+            extra={t.logSource.indexPatternExtra}
             rules={[
-              { required: true, message: 'Enter an index pattern' },
+              { required: true, message: t.logSource.indexPatternRequired },
               {
                 pattern: /^[A-Za-z0-9_.*,@-]+$/,
-                message: 'Use index characters such as logstash-* or app-2026.12',
+                message: t.logSource.indexPatternRule,
               },
             ]}
           >
@@ -425,38 +428,38 @@ export default function LogSourceModal({
           {accessMode === 'direct' ? (
             <>
               <Form.Item
-                label="Auth type"
+                label={t.logSource.authType}
                 name="auth_type"
-                extra="Basic auth and API key secrets are stored encrypted and never returned."
+                extra={t.logSource.authTypeExtra}
               >
                 <Select
                   options={[
-                    { value: 'none', label: 'None' },
-                    { value: 'basic', label: 'Basic auth' },
-                    { value: 'api_key', label: 'API key' },
+                    { value: 'none', label: t.common.none },
+                    { value: 'basic', label: t.logSource.basicAuth },
+                    { value: 'api_key', label: t.logSource.apiKey },
                   ]}
                 />
               </Form.Item>
               <Form.Item
-                label="Username"
+                label={t.logSource.username}
                 name="username"
                 rules={
                   authType === 'basic'
-                    ? [{ required: true, message: 'Basic auth requires a username' }]
+                    ? [{ required: true, message: t.logSource.usernameRequired }]
                     : []
                 }
               >
                 <Input autoComplete="off" placeholder="elastic" />
               </Form.Item>
-              <Form.Item label="Secret" name="secret">
+              <Form.Item label={t.logSource.secret} name="secret">
                 <Input.Password
                   autoComplete="new-password"
                   placeholder={
                     hasSecret
-                      ? `A secret is stored${secretHint ? ` (${secretHint})` : ''}; leave blank to keep it.`
+                      ? t.logSource.secretStored(secretHint ?? '')
                       : authType === 'none'
-                        ? 'Not used with auth type none.'
-                        : 'Required for basic auth or API key.'
+                        ? t.logSource.secretUnused
+                        : t.logSource.secretRequired
                   }
                 />
               </Form.Item>
@@ -468,23 +471,23 @@ export default function LogSourceModal({
             items={[
               {
                 key: 'advanced',
-                label: 'Advanced',
+                label: t.logSource.advanced,
                 forceRender: true,
                 children: (
                   <>
                     {accessMode === 'direct' ? (
                       <Form.Item
-                        label="CA PEM (optional)"
+                        label={t.logSource.caPem}
                         name="ca_pem"
-                        extra="Add a private CA when the log store's certificate is not signed by a public authority."
+                        extra={t.logSource.caPemExtra}
                       >
                         <Input.TextArea rows={3} />
                       </Form.Item>
                     ) : null}
                     <Form.Item
-                      label="Field map (JSON, optional)"
+                      label={t.logSource.fieldMap}
                       name="field_map"
-                      extra="Override how the adapter maps document fields. Leave blank to use the defaults below."
+                      extra={t.logSource.fieldMapExtra}
                       rules={[
                         {
                           validator: async (_rule, value: string) => {
@@ -500,7 +503,7 @@ export default function LogSourceModal({
                                 throw new Error('not an object');
                               }
                             } catch {
-                              throw new Error('Enter a JSON object, or leave blank for the defaults');
+                              throw new Error(t.logSource.fieldMapInvalid);
                             }
                           },
                         },
@@ -529,15 +532,15 @@ export default function LogSourceModal({
                 message={
                   testResult.product
                     ? `${testResult.product} ${testResult.version ?? ''}`.trim()
-                    : 'Connection works.'
+                    : t.logSource.connectionWorks
                 }
                 description={
                   <Space size="large">
                     <span>
-                      Status: <strong>{testResult.status || 'unknown'}</strong>
+                      {t.logSource.status} <strong>{testResult.status || t.logSource.unknown}</strong>
                     </span>
                     <span>
-                      <strong>{testResult.indices ?? 0}</strong> matching indices
+                      <strong>{testResult.indices ?? 0}</strong> {t.logSource.matchingIndices}
                     </span>
                   </Space>
                 }
@@ -547,7 +550,7 @@ export default function LogSourceModal({
                 className="modal-alert"
                 type="error"
                 showIcon
-                message={`Test failed: ${testResult.error ?? 'the log store rejected the request'}`}
+                message={t.logSource.testFailed(testResult.error ?? t.logSource.defaultRejected)}
               />
             )
           ) : null}
@@ -555,13 +558,13 @@ export default function LogSourceModal({
           {manifest ? (
             <div>
               <div className="script-heading">
-                <strong>Log-reader manifest</strong>
+                <strong>{t.logSource.manifestTitle}</strong>
                 <Button size="small" onClick={copyManifest}>
-                  Copy
+                  {t.common.copy}
                 </Button>
               </div>
               <Typography.Paragraph type="secondary" className="small">
-                Apply this Role and RoleBinding in the log store namespace for older bootstraps.
+                {t.logSource.manifestHint}
               </Typography.Paragraph>
               <pre className="kubeconfig-preview log-manifest-preview">{manifest}</pre>
             </div>

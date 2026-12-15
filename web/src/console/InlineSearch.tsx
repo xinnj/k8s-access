@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef } from 'react';
 import { Button, Input, Tooltip, type InputRef } from 'antd';
 import { CloseOutlined, DownOutlined, SearchOutlined, UpOutlined } from '@ant-design/icons';
 import type { SearchState } from './useTranscriptSearch';
+import { useT } from '../i18n';
 
 interface InlineSearchProps {
   search: SearchState;
@@ -21,6 +22,7 @@ export function searchShortcutLabel(): string {
  * from inside the pill returns focus to where the search was opened from.
  */
 export default function InlineSearch({ search, variant = 'pill' }: InlineSearchProps) {
+  const t = useT();
   const inputRef = useRef<InputRef>(null);
   const pillRef = useRef<HTMLDivElement>(null);
   // The element focus returns to when the search closes. The pill stays mounted, but the
@@ -110,8 +112,8 @@ export default function InlineSearch({ search, variant = 'pill' }: InlineSearchP
     >
       <Input
         ref={inputRef}
-        aria-label="Search this conversation"
-        placeholder="Search in conversation"
+        aria-label={t.inlineSearch.search}
+        placeholder={t.inlineSearch.placeholder}
         prefix={<SearchOutlined />}
         variant="borderless"
         value={search.query}
@@ -140,21 +142,21 @@ export default function InlineSearch({ search, variant = 'pill' }: InlineSearchP
             {shown} / {total}
           </span>
           <Button
-            aria-label="Previous match"
+            aria-label={t.inlineSearch.previous}
             size="small"
             type="text"
             icon={<UpOutlined />}
             onClick={search.previous}
           />
           <Button
-            aria-label="Next match"
+            aria-label={t.inlineSearch.next}
             size="small"
             type="text"
             icon={<DownOutlined />}
             onClick={search.next}
           />
           <Button
-            aria-label="Close search"
+            aria-label={t.inlineSearch.close}
             size="small"
             type="text"
             icon={<CloseOutlined />}
@@ -169,11 +171,11 @@ export default function InlineSearch({ search, variant = 'pill' }: InlineSearchP
     if (!active) {
       return (
         <div className="console-search-wrap">
-          <Tooltip title={`Search in conversation · ${searchShortcutLabel()}`}>
+          <Tooltip title={t.inlineSearch.tooltip(searchShortcutLabel())}>
             <button
               type="button"
               className="console-search-button"
-              aria-label="Search in conversation"
+              aria-label={t.inlineSearch.search}
               onClick={openSearch}
             >
               <SearchOutlined />

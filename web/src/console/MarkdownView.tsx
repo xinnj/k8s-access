@@ -9,6 +9,7 @@ import {
   type MdList,
 } from './markdown';
 import { countOccurrences } from './highlight';
+import { useT } from '../i18n';
 import MarkedText from './MarkedText';
 
 interface MarkdownProps {
@@ -71,6 +72,7 @@ export default function Markdown({
 }
 
 function Block({ block, cursor }: { block: MdBlock; cursor: MarkCursor }) {
+  const t = useT();
   switch (block.kind) {
     case 'heading':
       return <h4 className="md-heading">{cursor.render(block.text ?? '')}</h4>;
@@ -115,11 +117,11 @@ function Block({ block, cursor }: { block: MdBlock; cursor: MarkCursor }) {
               onClick={() => {
                 void navigator.clipboard
                   .writeText(block.text ?? '')
-                  .then(() => message.success('Copied.'))
+                  .then(() => message.success(t.common.copied))
                   .catch(() => undefined);
               }}
             >
-              Copy
+              {t.common.copy}
             </Button>
           </div>
           <pre>

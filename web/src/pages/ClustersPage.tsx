@@ -19,6 +19,7 @@ import type { ColumnsType } from 'antd/es/table';
 import PageHeader from '../components/PageHeader';
 import LogSourceModal from './LogSourceModal';
 import { ApiError, api, copyText, type Cluster, type Policy } from '../api';
+import { useLanguage, useT } from '../i18n';
 
 interface ClustersPageProps {
   onSessionExpired: () => void;
@@ -38,6 +39,8 @@ const scriptEndpoints: Record<ScriptMode, string> = {
 };
 
 export default function ClustersPage({ onSessionExpired }: ClustersPageProps) {
+  const t = useT();
+  const { language } = useLanguage();
   const [clusters, setClusters] = useState<Cluster[]>([]);
   const [grantCounts, setGrantCounts] = useState<Record<string, number>>({});
   const [loading, setLoading] = useState(true);
@@ -63,7 +66,7 @@ export default function ClustersPage({ onSessionExpired }: ClustersPageProps) {
       onSessionExpired();
       return;
     }
-    message.error(err instanceof Error ? err.message : 'request failed');
+    message.error(err instanceof Error ? err.message : t.common.requestFailed);
   };
 
   const load = async (showLoading = true) => {
@@ -134,7 +137,7 @@ export default function ClustersPage({ onSessionExpired }: ClustersPageProps) {
           tls_server_name: values.tls_server_name || '',
         }),
       });
-      message.success('Cluster added. Run the bootstrap script to validate it.');
+      message.success(t.clusters.created);
       setCreating(false);
       form.resetFields();
       await load();
@@ -165,7 +168,7 @@ export default function ClustersPage({ onSessionExpired }: ClustersPageProps) {
         method: 'PATCH',
         body: JSON.stringify({ description: values.description || '' }),
       });
-      message.success('Description updated.');
+      message.success(t.clusters.descriptionUpdated);
       setEditingDescription(null);
       await load();
     } catch (err) {
@@ -187,7 +190,7 @@ export default function ClustersPage({ onSessionExpired }: ClustersPageProps) {
           tls_server_name: values.tls_server_name || '',
         }),
       });
-      message.success('Connection updated. Run Bootstrap to validate it.');
+      message.success(t.clusters.connectionUpdated);
       setEditingConnection(null);
       await load();
     } catch (err) {
@@ -219,7 +222,7 @@ export default function ClustersPage({ onSessionExpired }: ClustersPageProps) {
   const submitScriptResult = async () => {
     if (!scriptFor) return;
     if (!scriptResult.trim()) {
-      message.error('Paste the result line from the script.');
+      message.error(t.clusters.pasteResultRequired);
       return;
     }
     setSubmittingScript(true);
@@ -232,9 +235,7 @@ export default function ClustersPage({ onSessionExpired }: ClustersPageProps) {
         },
       );
       message.success(
-        scriptMode === 'rotate'
-          ? 'Credentials rotated and validated.'
-          : 'Bootstrap validated. Credentials stored; RBAC is applying.',
+        scriptMode === 'rotate' ? t.clusters.rotateDone : t.clusters.bootstrapDone,
       );
       setScriptFor(null);
       await load();
@@ -249,7 +250,7 @@ export default function ClustersPage({ onSessionExpired }: ClustersPageProps) {
     try {
       const action = cluster.disabled ? 'enable' : 'disable';
       await api<void>(`/api/v1/admin/clusters/${cluster.id}/${action}`, { method: 'POST' });
-      message.success(`Cluster ${action}d.`);
+      message.success(cluster.disabled ? t.clusters.clusterEnabled : t.clusters.clusterDisabled);
       await load();
     } catch (err) {
       handleError(err);
@@ -258,7 +259,7 @@ export default function ClustersPage({ onSessionExpired }: ClustersPageProps) {
 
   const columns: ColumnsType<Cluster> = [
     {
-      title: 'Cluster',
+      title: t.clusters.columnCluster,
       key: 'cluster',
       render: (_: unknown, cluster) => (
         <div className="cell-stack">
@@ -273,14 +274,14 @@ export default function ClustersPage({ onSessionExpired }: ClustersPageProps) {
       ),
     },
     {
-      title: 'Mode',
+      title: t.clusters.columnMode,
       dataIndex: 'access_mode',
       render: (value: string) => (
         <Tag color={value === 'tunnel' ? 'cyan' : 'blue'}>{value}</Tag>
       ),
     },
     {
-      title: 'Validation',
+      title: t.clusters.columnValidation,
       dataIndex: 'validation_state',
       render: (value: string) => (
         <Tag color={value === 'Ready' ? 'green' : value === 'Degraded' ? 'red' : 'gold'}>
@@ -289,7 +290,7 @@ export default function ClustersPage({ onSessionExpired }: ClustersPageProps) {
       ),
     },
     {
-      title: 'RBAC',
+      title: t.clusters.columnRbac,
       dataIndex: 'rbac_state',
       render: (value: string, cluster: Cluster) => {
         const tag = (
@@ -301,7 +302,7 @@ export default function ClustersPage({ onSessionExpired }: ClustersPageProps) {
           return tag;
         }
         const synced = cluster.rbac_synced_at
-          ? ` (last synced ${new Date(cluster.rbac_synced_at).toLocaleString()})`
+          ? t.clusters.lastSynced(new Date(cluster.rbac_synced_at).toLocaleString(language))
           : '';
         return (
           <div className="cell-stack">
@@ -316,26 +317,26 @@ export default function ClustersPage({ onSessionExpired }: ClustersPageProps) {
       },
     },
     {
-      title: 'Status',
+      title: t.common.status,
       dataIndex: 'disabled',
       render: (disabled: boolean) => (
-        <Tag color={disabled ? 'default' : 'green'}>{disabled ? 'Disabled' : 'Enabled'}</Tag>
+        <Tag color={disabled ? 'default' : 'green'}>{disabled ? t.common.disabled : t.common.enabled}</Tag>
       ),
     },
     {
-      title: 'Grants',
+      title: t.clusters.columnGrants,
       key: 'grants',
       render: (_: unknown, cluster) => {
         const count = grantCounts[cluster.id] ?? 0;
         return (
           <Space size={4}>
-            <span className="muted small">{count === 1 ? '1 grant' : `${count} grants`}</span>
+            <span className="muted small">{t.clusters.grants(count)}</span>
             <Button
               type="link"
               size="small"
               href={`#/admin/policies?cluster=${encodeURIComponent(cluster.id)}`}
             >
-              Manage grants
+              {t.clusters.manageGrants}
             </Button>
           </Space>
         );
@@ -348,39 +349,39 @@ export default function ClustersPage({ onSessionExpired }: ClustersPageProps) {
       render: (_: unknown, cluster) => (
         <Space size={4} wrap>
           <Button size="small" onClick={() => void openScript(cluster, 'bootstrap')}>
-            {cluster.validation_state === 'Ready' ? 'Re-bootstrap' : 'Bootstrap'}
+            {cluster.validation_state === 'Ready' ? t.clusters.rebootstrap : t.clusters.bootstrap}
           </Button>
           <Button size="small" onClick={() => setLogsFor(cluster)}>
-            Configure logs
+            {t.clusters.configureLogs}
           </Button>
           {cluster.access_mode === 'direct' && cluster.validation_state !== 'Ready' ? (
             <Button size="small" onClick={() => openEditConnection(cluster)}>
-              Edit connection
+              {t.clusters.editConnection}
             </Button>
           ) : null}
           <Button size="small" onClick={() => openEditDescription(cluster)}>
-            Edit description
+            {t.clusters.editDescription}
           </Button>
           {cluster.validation_state === 'Ready' ? (
             <Button size="small" onClick={() => void openScript(cluster, 'rotate')}>
-              Rotate
+              {t.clusters.rotate}
             </Button>
           ) : null}
           <Button size="small" onClick={() => void openScript(cluster, 'cleanup')}>
-            Cleanup
+            {t.clusters.cleanup}
           </Button>
           <Button size="small" onClick={() => void toggleCluster(cluster)}>
-            {cluster.disabled ? 'Enable' : 'Disable'}
+            {cluster.disabled ? t.clusters.enable : t.clusters.disable}
           </Button>
           <Popconfirm
-            title="Delete cluster"
-            description="Managed backend RBAC is removed first. Policies and kubeconfigs for this cluster are deleted."
-            okText="Delete"
+            title={t.clusters.deleteCluster}
+            description={t.clusters.deleteDescription}
+            okText={t.common.delete}
             okButtonProps={{ danger: true }}
             onConfirm={async () => {
               try {
                 await api<void>(`/api/v1/admin/clusters/${cluster.id}`, { method: 'DELETE' });
-                message.success('Cluster deleted.');
+                message.success(t.clusters.deleted);
                 await load();
               } catch (err) {
                 handleError(err);
@@ -388,7 +389,7 @@ export default function ClustersPage({ onSessionExpired }: ClustersPageProps) {
             }}
           >
             <Button size="small" danger>
-              Delete
+              {t.common.delete}
             </Button>
           </Popconfirm>
         </Space>
@@ -399,12 +400,12 @@ export default function ClustersPage({ onSessionExpired }: ClustersPageProps) {
   return (
     <>
       <PageHeader
-        kicker="Administration"
-        title="Clusters"
-        subtitle="Tunnel or direct access. Bootstrap once, then the reconciler keeps managed RBAC in sync."
+        kicker={t.nav.administration}
+        title={t.nav.clusters}
+        subtitle={t.clusters.subtitle}
         extra={
           <Button type="primary" icon={<PlusOutlined />} onClick={openCreate}>
-            Add cluster
+            {t.clusters.addCluster}
           </Button>
         }
       />
@@ -412,8 +413,8 @@ export default function ClustersPage({ onSessionExpired }: ClustersPageProps) {
         className="page-alert"
         type="info"
         showIcon
-        message="No per-cluster Kubernetes objects in the front cluster"
-        description="Adding a cluster is a database change. The gateway starts a tunnel client or uses a direct TLS connection; no Helm upgrade is needed."
+        message={t.clusters.noObjectsTitle}
+        description={t.clusters.noObjectsDescription}
       />
       <Card>
         <Table
@@ -428,100 +429,100 @@ export default function ClustersPage({ onSessionExpired }: ClustersPageProps) {
       </Card>
 
       <Modal
-        title="Add cluster"
+        title={t.clusters.addCluster}
         open={creating}
         onCancel={() => setCreating(false)}
         onOk={() => void submitCreate()}
-        okText="Add cluster"
+        okText={t.clusters.addCluster}
         width={720}
         destroyOnClose
       >
         <Form form={form} layout="vertical" requiredMark={false}>
           <Form.Item
-            label="Cluster name"
+            label={t.clusters.clusterName}
             name="name"
             rules={[
-              { required: true, message: 'Enter a cluster name' },
+              { required: true, message: t.clusters.enterName },
               {
                 pattern: /^[a-z0-9]([-a-z0-9]*[a-z0-9])?$/,
-                message: 'Use lowercase DNS-style characters',
+                message: t.clusters.dnsRule,
               },
             ]}
           >
             <Input placeholder="prod-eu" />
           </Form.Item>
           <Form.Item
-            label="Description (optional)"
+            label={t.clusters.descriptionOptional}
             name="description"
-            extra="Shown to administrators and to users with access to this cluster. Do not include secrets."
+            extra={t.clusters.descriptionExtra}
           >
             <Input
               maxLength={200}
               showCount
-              placeholder="Production EU cluster — owned by platform team"
+              placeholder={t.clusters.descriptionPlaceholder}
             />
           </Form.Item>
-          <Form.Item label="Access mode" name="access_mode">
+          <Form.Item label={t.clusters.accessMode} name="access_mode">
             <Radio.Group optionType="button">
-              <Radio.Button value="tunnel">Tunnel</Radio.Button>
-              <Radio.Button value="direct">Direct</Radio.Button>
+              <Radio.Button value="tunnel">{t.clusters.tunnel}</Radio.Button>
+              <Radio.Button value="direct">{t.clusters.direct}</Radio.Button>
             </Radio.Group>
           </Form.Item>
           {accessMode === 'tunnel' ? (
             <>
               <div className="form-grid">
                 <Form.Item
-                  label="Tunnel host"
+                  label={t.clusters.tunnelHost}
                   name="tunnel_host"
-                  rules={[{ required: true, message: 'Enter the tunnel host' }]}
+                  rules={[{ required: true, message: t.clusters.tunnelHostRequired }]}
                 >
                   <Input placeholder="tunnel.example.com" />
                 </Form.Item>
                 <Form.Item
-                  label="HTTP upgrade prefix"
+                  label={t.clusters.httpUpgradePrefix}
                   name="tunnel_prefix"
-                  rules={[{ required: true, message: 'Enter the prefix' }]}
+                  rules={[{ required: true, message: t.clusters.prefixRequired }]}
                 >
                   <Input />
                 </Form.Item>
               </div>
               <div className="form-grid">
                 <Form.Item
-                  label="Tunnel user"
+                  label={t.clusters.tunnelUser}
                   name="tunnel_user"
-                  rules={[{ required: true, message: 'Enter the tunnel user' }]}
+                  rules={[{ required: true, message: t.clusters.tunnelUserRequired }]}
                 >
                   <Input />
                 </Form.Item>
                 <Form.Item
-                  label="Tunnel password"
+                  label={t.clusters.tunnelPassword}
                   name="tunnel_password"
-                  rules={[{ required: true, message: 'Enter the tunnel password' }]}
+                  rules={[{ required: true, message: t.clusters.tunnelPasswordRequired }]}
                 >
                   <Input.Password />
                 </Form.Item>
               </div>
-              <Form.Item label="Private CA (PEM, optional)" name="tunnel_ca_pem">
+              <Form.Item label={t.clusters.privateCa} name="tunnel_ca_pem">
                 <Input.TextArea rows={3} />
               </Form.Item>
             </>
           ) : (
             <>
               <Form.Item
-                label="API server URL"
+                label={t.clusters.apiServerUrl}
                 name="direct_url"
-                extra="Use the API server address from the cluster kubeconfig or from the cluster administrator. It must be reachable from the portal and gateway pods."
+                extra={t.clusters.apiServerUrlExtra}
                 rules={[
-                  { required: true, message: 'Enter the API server URL' },
-                  { pattern: /^https:\/\//, message: 'Use an https:// URL' },
+                  { required: true, message: t.clusters.apiServerUrlRequired },
+                  { pattern: /^https:\/\//, message: t.clusters.httpsRule },
                 ]}
               >
                 <Input placeholder="https://api.example.com:6443" />
               </Form.Item>
               <Form.Item
-                label="TLS server name (optional)"
+                label={t.clusters.tlsServerName}
                 name="tls_server_name"
-                extra="For kubeadm clusters, use kubernetes. Leave blank to verify the URL host. TLS verification is never skipped."
+                extra={t.clusters.tlsServerNameExtra}
               >
                 <Input placeholder="kubernetes" />
               </Form.Item>
@@ -532,39 +533,39 @@ export default function ClustersPage({ onSessionExpired }: ClustersPageProps) {
             showIcon
             message={
               accessMode === 'direct'
-                ? 'The cluster CA is read from the validated bootstrap result and stored encrypted. TLS verification cannot be disabled.'
-                : 'Tunnel secrets are encrypted at rest and never returned by the API.'
+                ? t.clusters.directInfo
+                : t.clusters.tunnelInfo
             }
           />
         </Form>
       </Modal>
 
       <Modal
-        title={editingConnection ? `Edit connection: ${editingConnection.name}` : 'Edit connection'}
+        title={t.clusters.editConnectionTitle(editingConnection?.name ?? '')}
         open={Boolean(editingConnection)}
         onCancel={() => setEditingConnection(null)}
         onOk={() => void submitConnection()}
-        okText="Save connection"
+        okText={t.clusters.saveConnection}
         confirmLoading={savingConnection}
         width={640}
         destroyOnClose
       >
         <Form form={connectionForm} layout="vertical" requiredMark={false}>
           <Form.Item
-            label="API server URL"
+            label={t.clusters.apiServerUrl}
             name="direct_url"
-            extra="Use an address reachable from the portal and gateway pods."
+            extra={t.clusters.apiUrlExtraShort}
             rules={[
-              { required: true, message: 'Enter the API server URL' },
-              { pattern: /^https:\/\//, message: 'Use an https:// URL' },
+              { required: true, message: t.clusters.apiServerUrlRequired },
+              { pattern: /^https:\/\//, message: t.clusters.httpsRule },
             ]}
           >
             <Input placeholder="https://api.example.com:6443" />
           </Form.Item>
           <Form.Item
-            label="TLS server name (optional)"
+            label={t.clusters.tlsServerName}
             name="tls_server_name"
-            extra="For kubeadm clusters, use kubernetes. Leave blank to verify the URL host. TLS verification is never skipped."
+            extra={t.clusters.tlsServerNameExtra}
           >
             <Input placeholder="kubernetes" />
           </Form.Item>
@@ -572,27 +573,25 @@ export default function ClustersPage({ onSessionExpired }: ClustersPageProps) {
       </Modal>
 
       <Modal
-        title={
-          editingDescription ? `Edit description: ${editingDescription.name}` : 'Edit description'
-        }
+        title={t.clusters.editDescriptionTitle(editingDescription?.name ?? '')}
         open={Boolean(editingDescription)}
         onCancel={() => setEditingDescription(null)}
         onOk={() => void submitDescription()}
-        okText="Save description"
+        okText={t.clusters.saveDescription}
         confirmLoading={savingDescription}
         width={480}
         destroyOnClose
       >
         <Form form={descriptionForm} layout="vertical" requiredMark={false}>
           <Form.Item
-            label="Description"
+            label={t.common.description}
             name="description"
-            extra="Shown to administrators and to users with access. Do not include secrets."
+            extra={t.clusters.descriptionExtraShort}
           >
             <Input
               maxLength={200}
               showCount
-              placeholder="Production EU cluster — owned by platform team"
+              placeholder={t.clusters.descriptionPlaceholder}
             />
           </Form.Item>
         </Form>
@@ -602,16 +601,16 @@ export default function ClustersPage({ onSessionExpired }: ClustersPageProps) {
         title={
           scriptFor
             ? scriptMode === 'cleanup'
-              ? `Cleanup script: ${scriptFor.name}`
+              ? t.clusters.cleanupScriptTitle(scriptFor.name)
               : scriptMode === 'rotate'
-                ? `Rotate credentials: ${scriptFor.name}`
-                : `Bootstrap ${scriptFor.name}`
-            : 'Cluster credentials'
+                ? t.clusters.rotateScriptTitle(scriptFor.name)
+                : t.clusters.bootstrapScriptTitle(scriptFor.name)
+            : t.clusters.credentialsTitle
         }
         open={Boolean(scriptFor)}
         onCancel={() => setScriptFor(null)}
         onOk={scriptMode === 'cleanup' ? undefined : () => void submitScriptResult()}
-        okText={scriptMode === 'rotate' ? 'Validate rotated credentials' : 'Validate result'}
+        okText={scriptMode === 'rotate' ? t.clusters.validateRotated : t.clusters.validateResult}
         confirmLoading={submittingScript}
         footer={scriptMode === 'cleanup' ? null : undefined}
         width={820}
@@ -623,45 +622,45 @@ export default function ClustersPage({ onSessionExpired }: ClustersPageProps) {
           className="modal-alert"
           message={
             scriptMode === 'cleanup'
-              ? 'Remove the platform objects from the backend cluster'
+              ? t.clusters.cleanupAlertTitle
               : scriptMode === 'rotate'
-                ? 'Rotating replaces both ServiceAccounts'
-                : 'No cluster-admin credential reaches the platform'
+                ? t.clusters.rotateAlertTitle
+                : t.clusters.bootstrapAlertTitle
           }
           description={
             scriptMode === 'cleanup'
-              ? 'Run this before decommissioning a backend. It removes the two ServiceAccounts, their tokens, the profile ClusterRoles and every managed binding. It does not delete the cluster row in the portal.'
+              ? t.clusters.cleanupAlertDescription
               : scriptMode === 'rotate'
-                ? 'The old tokens stop working immediately. The portal and gateway lose backend access until you paste and validate the new result line.'
-                : 'The portal generates a paste-and-run script. It creates two ServiceAccounts and five profile ClusterRoles in kube-system.'
+                ? t.clusters.rotateAlertDescription
+                : t.clusters.bootstrapAlertDescription
           }
         />
         <div className="script-heading">
           <strong>
             {scriptMode === 'cleanup'
-              ? 'Copy the contents below and run them in the target cluster'
-              : '1. Copy the contents below and run them in the target cluster'}
+              ? t.clusters.cleanupStep
+              : t.clusters.bootstrapStep}
           </strong>
           <Button
             size="small"
             onClick={() => {
               if (credentialScript) {
                 void copyText(credentialScript.script).then(() =>
-                  message.success('Script copied.'),
+                  message.success(t.clusters.copied),
                 );
               }
             }}
           >
-            Copy
+            {t.common.copy}
           </Button>
         </div>
         <pre className="kubeconfig-preview">
-          {scriptLoading ? 'Loading script…' : credentialScript?.script || ''}
+          {scriptLoading ? t.clusters.loadingScript : credentialScript?.script || ''}
         </pre>
         {scriptMode === 'cleanup' ? null : (
           <>
             <div className="script-heading">
-              <strong>2. Paste the result line printed by the script</strong>
+              <strong>{t.clusters.step2}</strong>
             </div>
             <Input.TextArea
               rows={4}
