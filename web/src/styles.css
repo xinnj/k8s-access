@@ -1986,17 +1986,51 @@ mark.search-hit.search-current {
 .cluster-crumb {
   display: flex;
   align-items: center;
-  gap: 8px;
+  flex: 1 1 auto;
+  min-width: 0;
+  gap: 12px;
   color: #64748b;
   font-size: 14px;
 }
 
+.cluster-identity {
+  display: flex;
+  align-items: baseline;
+  flex: 0 1 auto;
+  min-width: 0;
+  gap: 8px;
+}
+
 .cluster-crumb strong {
   color: #1f2329;
+  white-space: nowrap;
+}
+
+.cluster-description {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: #64748b;
+  font-size: 13px;
+  line-height: 1.2;
+  font-weight: 400;
+}
+
+.cluster-tags {
+  display: flex;
+  align-items: center;
+  flex: 0 0 auto;
+  gap: 4px;
+}
+
+.cluster-tags .ant-tag {
+  margin-inline-end: 0;
 }
 
 .cluster-pills {
   display: flex;
+  flex: 0 0 auto;
   gap: 4px;
   padding: 3px;
   border-radius: 8px;

@@ -203,15 +203,22 @@ export default function ClusterPage({
     <div className="cluster-workspace">
       <div className="cluster-strip">
         <div className="cluster-crumb">
-          <span>Clusters</span>
-          <span aria-hidden="true"> / </span>
-          <strong>{cluster.name}</strong>
-          <Tag color={cluster.validation_state === 'Ready' ? 'green' : 'gold'}>
-            {cluster.validation_state}
-          </Tag>
-          <Tag color={cluster.access_mode === 'tunnel' ? 'cyan' : 'blue'}>
-            {cluster.access_mode}
-          </Tag>
+          <div className="cluster-identity">
+            <strong>{cluster.name}</strong>
+            {cluster.description ? (
+              <span className="cluster-description" title={cluster.description}>
+                {cluster.description}
+              </span>
+            ) : null}
+          </div>
+          <div className="cluster-tags">
+            <Tag color={cluster.validation_state === 'Ready' ? 'green' : 'gold'}>
+              {cluster.validation_state}
+            </Tag>
+            <Tag color={cluster.access_mode === 'tunnel' ? 'cyan' : 'blue'}>
+              {cluster.access_mode}
+            </Tag>
+          </div>
         </div>
         <div className="cluster-pills" role="tablist" aria-label="Cluster workspace tabs">
           {tabs.map((item) => (
