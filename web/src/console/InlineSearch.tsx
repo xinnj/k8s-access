@@ -175,7 +175,7 @@ export default function InlineSearch({ search, variant = 'pill' }: InlineSearchP
             <button
               type="button"
               className="console-search-button"
-              aria-label={t.inlineSearch.search}
+              aria-label={t.inlineSearch.placeholder}
               onClick={openSearch}
             >
               <SearchOutlined />

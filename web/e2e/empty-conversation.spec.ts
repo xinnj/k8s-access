@@ -98,7 +98,7 @@ async function shell(page: Page, status = aiOn) {
   await page.route('**/k8s-access/api/v1/me/assistant/clusters**', (route) =>
     route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(clusters) }),
   );
-  await page.route('**/k8s-access/api/v1/me/assistant/conversations/*/predict', (route) =>
+  await page.route('**/k8s-access/api/v1/me/assistant/conversations/*/predict**', (route) =>
     route.fulfill({
       status: 200,
       contentType: 'application/json',

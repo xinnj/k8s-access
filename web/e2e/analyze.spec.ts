@@ -311,7 +311,7 @@ test('does not accept a hidden prediction while a quote is attached', async ({ p
       },
     ],
   });
-  await page.route('**/k8s-access/api/v1/me/assistant/conversations/conv1/predict', (route) =>
+  await page.route('**/k8s-access/api/v1/me/assistant/conversations/conv1/predict**', (route) =>
     route.fulfill({
       status: 200,
       contentType: 'application/json',
@@ -354,8 +354,11 @@ test('Enter sends a multi-line question with a quote attached', async ({ page })
   );
   await box.press('Enter');
   const body = JSON.parse((await posted).postData() || '{}');
-  // Exactly one field: the server rejects unknown keys.
-  expect(body).toEqual({ question: 'first line\nsecond line\nthird line' });
+  // Only these fields: the server rejects unknown keys.
+  expect(body).toEqual({
+    question: 'first line\nsecond line\nthird line',
+    language: 'en',
+  });
 });
 
 test('offers analysis on a successful command too', async ({ page }) => {

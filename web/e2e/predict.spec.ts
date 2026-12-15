@@ -129,7 +129,7 @@ test('Up and Down navigate the user input history', async ({ page }) => {
 test('shows the predicted input as a placeholder and accepts it with the right arrow', async ({ page }) => {
   await signedIn(page);
   // After signedIn: its generic conversations route also matches the predict path.
-  await page.route('**/k8s-access/api/v1/me/assistant/conversations/conv1/predict', (route) =>
+  await page.route('**/k8s-access/api/v1/me/assistant/conversations/conv1/predict**', (route) =>
     route.fulfill({
       status: 200,
       contentType: 'application/json',
@@ -139,7 +139,7 @@ test('shows the predicted input as a placeholder and accepts it with the right a
   const predicted = page.waitForRequest(
     (request) =>
       request.method() === 'POST' &&
-      request.url().endsWith('/api/v1/me/assistant/conversations/conv1/predict'),
+      new URL(request.url()).pathname.endsWith('/api/v1/me/assistant/conversations/conv1/predict'),
   );
   await page.goto('/#/console?cluster=c1&conversation=conv1');
   expect((await predicted).url()).toContain('/conversations/conv1/predict');
@@ -155,7 +155,7 @@ test('does not predict when the last message is the user', async ({ page }) => {
     '/api/v1/me/assistant/conversations/conv1': conversationEndingWithUser,
   });
   let called = false;
-  await page.route('**/k8s-access/api/v1/me/assistant/conversations/conv1/predict', (route) => {
+  await page.route('**/k8s-access/api/v1/me/assistant/conversations/conv1/predict**', (route) => {
     called = true;
     return route.fulfill({
       status: 200,
@@ -180,7 +180,7 @@ test('does not predict while AI is off', async ({ page }) => {
     },
   });
   let called = false;
-  await page.route('**/k8s-access/api/v1/me/assistant/conversations/conv1/predict', (route) => {
+  await page.route('**/k8s-access/api/v1/me/assistant/conversations/conv1/predict**', (route) => {
     called = true;
     return route.fulfill({
       status: 200,
