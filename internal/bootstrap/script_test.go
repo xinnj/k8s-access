@@ -81,6 +81,7 @@ func TestBootstrapScriptIncludesLogReaderRole(t *testing.T) {
 		"services/proxy",
 		"resourceNames:",
 		"elasticsearch:9200",
+		"vlsingle-victoria-logs:9428",
 		"name: k8s-access-provisioner",
 		"namespace: kube-system",
 		"app.kubernetes.io/managed-by: k8s-access",

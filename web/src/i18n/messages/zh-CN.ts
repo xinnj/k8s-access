@@ -421,6 +421,7 @@ export const zhCN: Messages = {
     offAlert: '此集群未开启日志搜索。',
     accessModeExtra:
       'kube-apiserver 的服务代理可访问集群内的 Service；直连的日志源必须能被门户访问。',
+    kind: '日志存储类型',
     url: 'URL',
     apiProxy: 'API 代理',
     urlExtraProxy: '使用 http://<service>.<namespace>.svc:<port>',

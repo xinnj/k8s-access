@@ -438,6 +438,7 @@ export const en = {
     offAlert: 'Log search is off for this cluster.',
     accessModeExtra:
       'The kube-apiserver service proxy reaches an in-cluster Service; a direct source must be reachable from the portal.',
+    kind: 'Log store type',
     url: 'URL',
     apiProxy: 'API proxy',
     urlExtraProxy: 'Use http://<service>.<namespace>.svc:<port>',

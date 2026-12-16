@@ -2,7 +2,7 @@
 set -eu
 
 CLUSTER='alpha'
-SCRIPT_SHA256='f1045ec4322e22db5e629c9a654d824e0e65312dff0a3d6e723c87cfb6720d62'
+SCRIPT_SHA256='400a6164ec3b1b6f7fbe36e685f32d792ee71fee3425c22d0e80f0af1f2dfbbb'
 
 echo "Applying k8s-access bootstrap for ${CLUSTER}..." >&2
 
@@ -535,6 +535,7 @@ rules:
   - ""
   resourceNames:
   - elasticsearch:9200
+  - vlsingle-victoria-logs:9428
   resources:
   - services/proxy
   verbs:

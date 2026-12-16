@@ -1,5 +1,5 @@
 // Package logsearch searches centralized logs through a vendor-neutral Source
-// interface and one Elasticsearch/OpenSearch adapter.
+// interface and an adapter per log-store kind.
 package logsearch
 
 import (
@@ -8,6 +8,12 @@ import (
 	"fmt"
 	"regexp"
 	"time"
+)
+
+// Kinds identify the log-store implementation selected by the log source.
+const (
+	KindElasticsearch = "elasticsearch"
+	KindVictoriaLogs  = "victorialogs"
 )
 
 // Mode selects how a search summarizes matching logs.
@@ -98,10 +104,10 @@ type Result struct {
 
 // Info describes a log store.
 type Info struct {
-	Product string // "elasticsearch" or "opensearch"
+	Product string // "elasticsearch", "opensearch" or "victorialogs"
 	Version string
 	Status  string
-	Indices int
+	Indices int // Elasticsearch/OpenSearch only; 0 for other kinds
 }
 
 // Source searches one log store.
@@ -126,7 +132,8 @@ type FieldMap struct {
 	Host             string `json:"host"`
 }
 
-// DefaultFieldMap returns the field names used by the platform's collectors.
+// DefaultFieldMap returns the field names used by the platform's
+// Elasticsearch/OpenSearch collectors.
 func DefaultFieldMap() FieldMap {
 	return FieldMap{
 		Time:             "@timestamp",
@@ -142,14 +149,44 @@ func DefaultFieldMap() FieldMap {
 	}
 }
 
+// DefaultFieldMapForKind returns the default field map for one log-store kind.
+// Empty and unknown kinds fall back to the Elasticsearch defaults. Keyword fields
+// mirror their non-keyword names for VictoriaLogs because the shared FieldMap
+// validates every key; the VictoriaLogs adapter ignores keyword fields.
+func DefaultFieldMapForKind(kind string) FieldMap {
+	if kind == KindVictoriaLogs {
+		return FieldMap{
+			Time:             "_time",
+			Message:          "_msg",
+			Namespace:        "namespace",
+			NamespaceKeyword: "namespace",
+			App:              "app",
+			AppKeyword:       "app",
+			Level:            "level",
+			Pod:              "kubernetes.pod_name",
+			Container:        "kubernetes.container_name",
+			Host:             "kubernetes.host",
+		}
+	}
+	return DefaultFieldMap()
+}
+
 var fieldNamePattern = regexp.MustCompile(`^[A-Za-z0-9_.@-]+$`)
 
-// ParseFieldMap overlays non-empty overrides onto DefaultFieldMap. The raw JSON
-// object uses the keys shown on FieldMap's tags. Unknown keys and values that do
-// not look like a field name are rejected so a field name can never carry query
-// syntax.
+// ParseFieldMap overlays non-empty overrides onto DefaultFieldMap (Elasticsearch
+// defaults). The raw JSON object uses the keys shown on FieldMap's tags. Unknown
+// keys and values that do not look like a field name are rejected so a field name
+// can never carry query syntax.
 func ParseFieldMap(raw json.RawMessage) (FieldMap, error) {
-	fields := DefaultFieldMap()
+	return parseFieldMap(DefaultFieldMap(), raw)
+}
+
+// ParseFieldMapForKind overlays non-empty overrides onto the defaults for kind.
+func ParseFieldMapForKind(kind string, raw json.RawMessage) (FieldMap, error) {
+	return parseFieldMap(DefaultFieldMapForKind(kind), raw)
+}
+
+func parseFieldMap(fields FieldMap, raw json.RawMessage) (FieldMap, error) {
 	if len(raw) == 0 {
 		return fields, nil
 	}

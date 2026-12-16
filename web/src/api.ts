@@ -490,7 +490,7 @@ export interface LogSourceInput {
   kind?: string;
   access_mode: string;
   url: string;
-  index_pattern: string;
+  index_pattern?: string;
   auth_type: string;
   username?: string;
   secret?: string;

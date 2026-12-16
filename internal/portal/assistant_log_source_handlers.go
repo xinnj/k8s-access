@@ -80,10 +80,12 @@ func logSourceSecretHint(authType, secret string) string {
 func normalizeLogSourceRequest(request logSourceRequest) (logSourceRequest, error) {
 	request.Kind = strings.TrimSpace(request.Kind)
 	if request.Kind == "" {
-		request.Kind = "elasticsearch"
+		request.Kind = logsearch.KindElasticsearch
 	}
-	if request.Kind != "elasticsearch" {
-		return request, errors.New("kind must be elasticsearch")
+	switch request.Kind {
+	case logsearch.KindElasticsearch, logsearch.KindVictoriaLogs:
+	default:
+		return request, errors.New("kind must be elasticsearch or victorialogs")
 	}
 
 	request.AccessMode = strings.TrimSpace(request.AccessMode)
@@ -98,13 +100,18 @@ func normalizeLogSourceRequest(request logSourceRequest) (logSourceRequest, erro
 	request.Username = strings.TrimSpace(request.Username)
 
 	request.IndexPattern = strings.TrimSpace(request.IndexPattern)
-	if request.IndexPattern == "" {
-		request.IndexPattern = logSourceDefaultIndexPattern
+	if request.Kind == logsearch.KindVictoriaLogs {
+		// VictoriaLogs has no index pattern concept; ignore any stored value.
+		request.IndexPattern = ""
+	} else {
+		if request.IndexPattern == "" {
+			request.IndexPattern = logSourceDefaultIndexPattern
+		}
+		if !logSourceIndexPattern.MatchString(request.IndexPattern) {
+			return request, errors.New("index_pattern must match " + logSourceIndexPattern.String())
+		}
 	}
-	if !logSourceIndexPattern.MatchString(request.IndexPattern) {
-		return request, errors.New("index_pattern must match " + logSourceIndexPattern.String())
-	}
-	if _, err := logsearch.ParseFieldMap(request.FieldMap); err != nil {
+	if _, err := logsearch.ParseFieldMapForKind(request.Kind, request.FieldMap); err != nil {
 		return request, err
 	}
 
@@ -283,7 +290,8 @@ func (s *Server) handleGetLogSource(w http.ResponseWriter, r *http.Request) {
 	source, err := s.db.GetLogSource(r.Context(), cluster.ID)
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
-			writeJSON(w, http.StatusOK, logSourceResponse{Configured: false})
+			// A new source starts enabled, matching the log_sources column default.
+			writeJSON(w, http.StatusOK, logSourceResponse{Configured: false, Enabled: true})
 			return
 		}
 		writeError(w, http.StatusInternalServerError, "could not load log source")
@@ -473,8 +481,8 @@ func (s *Server) handleTestLogSource(w http.ResponseWriter, r *http.Request) {
 // logReaderManifest renders the Role and RoleBinding an existing cluster needs so
 // the provisioner may reach the source through services/proxy. The namespace and
 // Service come from the api_proxy URL.
-func logReaderManifest(esURL string) (string, error) {
-	parsed, err := url.Parse(strings.TrimSpace(esURL))
+func logReaderManifest(logSourceURL string) (string, error) {
+	parsed, err := url.Parse(strings.TrimSpace(logSourceURL))
 	if err != nil {
 		return "", fmt.Errorf("log source URL: %w", err)
 	}

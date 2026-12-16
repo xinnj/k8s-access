@@ -31,26 +31,55 @@ import { useLanguage, useT } from '../i18n';
 
 const DEFAULT_INDEX_PATTERN = 'logstash-*';
 
-/** The conventional in-cluster Elasticsearch address the bootstrap script expects. */
-const DEFAULT_LOG_URL = 'http://elasticsearch.logging.svc:9200';
+type LogStoreKind = 'elasticsearch' | 'victorialogs';
 
-/** The adapter's default field map, shown in the Advanced panel. */
-const DEFAULT_FIELD_MAP: Record<string, string> = {
-  time: '@timestamp',
-  message: 'log',
-  namespace: 'namespace',
-  namespace_keyword: 'namespace.keyword',
-  app: 'app',
-  app_keyword: 'app.keyword',
-  level: 'level',
-  pod: 'kubernetes.pod_name',
-  container: 'kubernetes.container_name',
-  host: 'kubernetes.host',
+/** A new source starts on VictoriaLogs, the platform's default log store. */
+const DEFAULT_KIND: LogStoreKind = 'victorialogs';
+
+const KIND_OPTIONS: { value: LogStoreKind; label: string }[] = [
+  { value: 'victorialogs', label: 'VictoriaLogs' },
+  { value: 'elasticsearch', label: 'Elasticsearch / OpenSearch' },
+];
+
+/** The conventional in-cluster addresses for each log-store kind. */
+const DEFAULT_LOG_URLS: Record<LogStoreKind, string> = {
+  elasticsearch: 'http://elasticsearch.logging.svc:9200',
+  victorialogs: 'http://vlsingle-victoria-logs.logging.svc:9428',
 };
 
-const DEFAULT_FIELD_MAP_PLACEHOLDER = JSON.stringify(DEFAULT_FIELD_MAP, null, 2);
+const DIRECT_URL_PLACEHOLDERS: Record<LogStoreKind, string> = {
+  elasticsearch: 'https://elasticsearch.example.com',
+  victorialogs: 'https://victoria-logs.example.com',
+};
+
+/** The adapter's default field map per kind, shown in the Advanced panel. */
+const DEFAULT_FIELD_MAPS: Record<LogStoreKind, Record<string, string>> = {
+  elasticsearch: {
+    time: '@timestamp',
+    message: 'log',
+    namespace: 'namespace',
+    namespace_keyword: 'namespace.keyword',
+    app: 'app',
+    app_keyword: 'app.keyword',
+    level: 'level',
+    pod: 'kubernetes.pod_name',
+    container: 'kubernetes.container_name',
+    host: 'kubernetes.host',
+  },
+  victorialogs: {
+    time: '_time',
+    message: '_msg',
+    namespace: 'namespace',
+    app: 'app',
+    level: 'level',
+    pod: 'kubernetes.pod_name',
+    container: 'kubernetes.container_name',
+    host: 'kubernetes.host',
+  },
+};
 
 interface LogSourceFormValues {
+  kind: LogStoreKind;
   enabled: boolean;
   access_mode: 'api_proxy' | 'direct';
   url: string;
@@ -82,18 +111,26 @@ function fieldMapText(fieldMap: Record<string, string> | null | undefined): stri
  * The backend names the cluster in the route, so its response omits cluster_id, and an
  * unconfigured source is just {configured: false}. Normalise the reply before rendering.
  */
+function kindOf(source: LogSourceDTO): LogStoreKind {
+  if (source.configured !== true) return DEFAULT_KIND;
+  return source.kind === 'victorialogs' ? 'victorialogs' : 'elasticsearch';
+}
+
 function normaliseSource(clusterId: string, source: LogSourceDTO): LogSourceDTO {
   const accessMode = source.access_mode === 'direct' ? 'direct' : 'api_proxy';
+  const kind = kindOf(source);
   return {
     cluster_id: clusterId,
     configured: source.configured === true,
-    enabled: source.enabled ?? true,
-    kind: source.kind || 'elasticsearch',
+    // A new source starts enabled even if an older payload carries enabled: false.
+    enabled: source.configured === true ? source.enabled !== false : true,
+    kind,
     access_mode: accessMode,
-    // A new api_proxy source starts at the conventional address; direct mode has no
-    // sensible default and must be entered by the administrator.
-    url: source.url || (accessMode === 'api_proxy' ? DEFAULT_LOG_URL : ''),
-    index_pattern: source.index_pattern || DEFAULT_INDEX_PATTERN,
+    // A new api_proxy source starts at the conventional address for its kind; direct
+    // mode has no sensible default and must be entered by the administrator.
+    url: source.url || (accessMode === 'api_proxy' ? DEFAULT_LOG_URLS[kind] : ''),
+    index_pattern:
+      kind === 'victorialogs' ? '' : source.index_pattern || DEFAULT_INDEX_PATTERN,
     auth_type:
       source.auth_type === 'basic' || source.auth_type === 'api_key'
         ? source.auth_type
@@ -109,11 +146,16 @@ function normaliseSource(clusterId: string, source: LogSourceDTO): LogSourceDTO 
 }
 
 function toFormValues(source: LogSourceDTO): LogSourceFormValues {
+  const kind: LogStoreKind = source.kind === 'victorialogs' ? 'victorialogs' : 'elasticsearch';
   return {
+    kind: source.configured === true ? kind : DEFAULT_KIND,
     enabled: source.enabled,
     access_mode: source.access_mode === 'direct' ? 'direct' : 'api_proxy',
     url: source.url,
-    index_pattern: source.index_pattern || DEFAULT_INDEX_PATTERN,
+    index_pattern:
+      (source.configured === true ? kind : DEFAULT_KIND) === 'victorialogs'
+        ? ''
+        : source.index_pattern || DEFAULT_INDEX_PATTERN,
     auth_type: source.auth_type === 'basic' || source.auth_type === 'api_key' ? source.auth_type : 'none',
     username: source.username,
     secret: '',
@@ -129,13 +171,17 @@ function toFormValues(source: LogSourceDTO): LogSourceFormValues {
 function buildPayload(values: LogSourceFormValues): LogSourceInput {
   const mode = values.access_mode === 'direct' ? 'direct' : 'api_proxy';
   const authType = mode === 'api_proxy' ? 'none' : values.auth_type || 'none';
+  const kind: LogStoreKind = values.kind === 'elasticsearch' ? 'elasticsearch' : 'victorialogs';
   const payload: LogSourceInput = {
+    kind,
     access_mode: mode,
     url: (values.url ?? '').trim(),
-    index_pattern: (values.index_pattern ?? '').trim() || DEFAULT_INDEX_PATTERN,
     auth_type: authType,
     enabled: values.enabled !== false,
   };
+  if (kind === 'elasticsearch') {
+    payload.index_pattern = (values.index_pattern ?? '').trim() || DEFAULT_INDEX_PATTERN;
+  }
   if (mode === 'direct') {
     const username = (values.username ?? '').trim();
     if (authType === 'basic' && username) payload.username = username;
@@ -174,6 +220,7 @@ export default function LogSourceModal({
   const clusterId = cluster?.id ?? '';
   const accessMode = Form.useWatch('access_mode', form) ?? 'api_proxy';
   const authType = Form.useWatch('auth_type', form) ?? 'none';
+  const kind = (Form.useWatch('kind', form) ?? DEFAULT_KIND) as LogStoreKind;
 
   const handleError = (err: unknown) => {
     if (err instanceof ApiError && err.status === 401) {
@@ -181,6 +228,27 @@ export default function LogSourceModal({
       return;
     }
     setError(err instanceof Error ? err.message : t.common.requestFailed);
+  };
+
+  const handleKindChange = (next: LogStoreKind) => {
+    setTestResult(null);
+    // Field names differ between kinds, so overrides must not carry over.
+    const updates: Partial<LogSourceFormValues> = { field_map: '' };
+    const url = ((form.getFieldValue('url') as string | undefined) ?? '').trim();
+    const defaultUrls = Object.values(DEFAULT_LOG_URLS);
+    if (
+      form.getFieldValue('access_mode') !== 'direct' &&
+      (url === '' || defaultUrls.includes(url))
+    ) {
+      updates.url = DEFAULT_LOG_URLS[next];
+    }
+    if (
+      next === 'elasticsearch' &&
+      !((form.getFieldValue('index_pattern') as string | undefined) ?? '').trim()
+    ) {
+      updates.index_pattern = DEFAULT_INDEX_PATTERN;
+    }
+    form.setFieldsValue(updates);
   };
 
   // Load once per open. A stale reply must not overwrite a newer modal.
@@ -347,9 +415,14 @@ export default function LogSourceModal({
 
       <Spin spinning={loading}>
         <Form form={form} layout="vertical" requiredMark={false}>
-          <Form.Item label={t.common.enabled} name="enabled" valuePropName="checked">
-            <Switch aria-label={t.common.enabled} />
-          </Form.Item>
+          <div className="log-source-top-row">
+            <Form.Item label={t.logSource.kind} name="kind">
+              <Select options={KIND_OPTIONS} onChange={handleKindChange} />
+            </Form.Item>
+            <Form.Item label={t.common.enabled} name="enabled" valuePropName="checked">
+              <Switch aria-label={t.common.enabled} />
+            </Form.Item>
+          </div>
           <Form.Item
             label={t.clusters.accessMode}
             name="access_mode"
@@ -406,24 +479,28 @@ export default function LogSourceModal({
           >
             <Input
               placeholder={
-                accessMode === 'api_proxy' ? DEFAULT_LOG_URL : 'https://elasticsearch.example.com'
+                accessMode === 'api_proxy'
+                  ? DEFAULT_LOG_URLS[kind]
+                  : DIRECT_URL_PLACEHOLDERS[kind]
               }
             />
           </Form.Item>
-          <Form.Item
-            label={t.logSource.indexPattern}
-            name="index_pattern"
-            extra={t.logSource.indexPatternExtra}
-            rules={[
-              { required: true, message: t.logSource.indexPatternRequired },
-              {
-                pattern: /^[A-Za-z0-9_.*,@-]+$/,
-                message: t.logSource.indexPatternRule,
-              },
-            ]}
-          >
-            <Input placeholder={DEFAULT_INDEX_PATTERN} />
-          </Form.Item>
+          {kind === 'elasticsearch' ? (
+            <Form.Item
+              label={t.logSource.indexPattern}
+              name="index_pattern"
+              extra={t.logSource.indexPatternExtra}
+              rules={[
+                { required: true, message: t.logSource.indexPatternRequired },
+                {
+                  pattern: /^[A-Za-z0-9_.*,@-]+$/,
+                  message: t.logSource.indexPatternRule,
+                },
+              ]}
+            >
+              <Input placeholder={DEFAULT_INDEX_PATTERN} />
+            </Form.Item>
+          ) : null}
 
           {accessMode === 'direct' ? (
             <>
@@ -511,7 +588,7 @@ export default function LogSourceModal({
                     >
                       <Input.TextArea
                         rows={6}
-                        placeholder={DEFAULT_FIELD_MAP_PLACEHOLDER}
+                        placeholder={JSON.stringify(DEFAULT_FIELD_MAPS[kind], null, 2)}
                       />
                     </Form.Item>
                   </>
@@ -539,9 +616,11 @@ export default function LogSourceModal({
                     <span>
                       {t.logSource.status} <strong>{testResult.status || t.logSource.unknown}</strong>
                     </span>
-                    <span>
-                      <strong>{testResult.indices ?? 0}</strong> {t.logSource.matchingIndices}
-                    </span>
+                    {kind === 'elasticsearch' ? (
+                      <span>
+                        <strong>{testResult.indices ?? 0}</strong> {t.logSource.matchingIndices}
+                      </span>
+                    ) : null}
                   </Space>
                 }
               />

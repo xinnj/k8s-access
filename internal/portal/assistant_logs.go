@@ -84,8 +84,8 @@ func (s *Server) logScopeFor(ctx context.Context, userID, clusterID uuid.UUID) (
 
 // serviceProxyBase turns the administrator's in-cluster Service URL into the
 // kube-apiserver service-proxy path. The portal never dials the Service itself.
-func serviceProxyBase(apiBase, esURL string) (string, error) {
-	parsed, err := url.Parse(strings.TrimSpace(esURL))
+func serviceProxyBase(apiBase, logSourceURL string) (string, error) {
+	parsed, err := url.Parse(strings.TrimSpace(logSourceURL))
 	if err != nil {
 		return "", fmt.Errorf("log source URL: %w", err)
 	}
@@ -173,7 +173,7 @@ func (s *Server) sourceFor(ctx context.Context, cluster *store.Cluster, source s
 	if s.logSourceFactory != nil {
 		return s.logSourceFactory(ctx, cluster, source)
 	}
-	fields, err := logsearch.ParseFieldMap(source.FieldMap)
+	fields, err := logsearch.ParseFieldMapForKind(source.Kind, source.FieldMap)
 	if err != nil {
 		return nil, err
 	}
@@ -190,9 +190,7 @@ func (s *Server) sourceFor(ctx context.Context, cluster *store.Cluster, source s
 		if err != nil {
 			return nil, err
 		}
-		return logsearch.NewElastic(logsearch.ElasticConfig{
-			BaseURL: base, IndexPattern: source.IndexPattern, Fields: fields, Client: client,
-		})
+		return newLogSourceAdapter(source.Kind, base, source.IndexPattern, fields, client)
 	case logSourceAccessDirect:
 		secret := ""
 		if source.AuthType != "" && source.AuthType != logSourceAuthNone {
@@ -209,11 +207,25 @@ func (s *Server) sourceFor(ctx context.Context, cluster *store.Cluster, source s
 		if err != nil {
 			return nil, err
 		}
-		return logsearch.NewElastic(logsearch.ElasticConfig{
-			BaseURL: source.URL, IndexPattern: source.IndexPattern, Fields: fields, Client: client,
-		})
+		return newLogSourceAdapter(source.Kind, source.URL, source.IndexPattern, fields, client)
 	default:
 		return nil, fmt.Errorf("unsupported log source access mode %q", source.AccessMode)
+	}
+}
+
+// newLogSourceAdapter selects the log-store implementation for one source kind.
+func newLogSourceAdapter(kind, baseURL, indexPattern string, fields logsearch.FieldMap, client *http.Client) (logsearch.Source, error) {
+	switch kind {
+	case "", logsearch.KindElasticsearch:
+		return logsearch.NewElastic(logsearch.ElasticConfig{
+			BaseURL: baseURL, IndexPattern: indexPattern, Fields: fields, Client: client,
+		})
+	case logsearch.KindVictoriaLogs:
+		return logsearch.NewVictoriaLogs(logsearch.VictoriaLogsConfig{
+			BaseURL: baseURL, Fields: fields, Client: client,
+		})
+	default:
+		return nil, fmt.Errorf("unsupported log source kind %q", kind)
 	}
 }
 

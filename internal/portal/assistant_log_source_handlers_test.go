@@ -113,6 +113,9 @@ func TestLogSourceAdminCRUD(t *testing.T) {
 	if before.Configured {
 		t.Fatalf("a cluster with no source reports configured = true")
 	}
+	if !before.Enabled {
+		t.Fatal("an unconfigured source must report enabled = true so a new source starts on")
+	}
 
 	put := ts.doJSON(t, http.MethodPut, path, proxyLogSourceTestBody(), login.CSRFToken)
 	if put.StatusCode != http.StatusOK {
@@ -621,5 +624,39 @@ func TestLogSourceResponseIncludesLogReaderManifest(t *testing.T) {
 	raw = readBody(t, get)
 	if strings.Contains(raw, "log_reader_manifest") {
 		t.Fatalf("a direct source GET returned a manifest: %s", raw)
+	}
+}
+
+func TestLogSourceVictoriaLogsSaveAndManifest(t *testing.T) {
+	ts := newAPITestServer(t, nil)
+	login := loginAdmin(t, ts.testServer)
+	cluster := newLogSourceTestCluster(t, ts, "log-vl-save")
+	ctx := context.Background()
+	path := logSourceTestPath(cluster.ID.String())
+
+	const vlURL = "http://vlsingle-victoria-logs.logging.svc:9428"
+	body := map[string]any{
+		"kind": "victorialogs", "access_mode": "api_proxy", "url": vlURL,
+		"index_pattern": "stale-pattern", "auth_type": "none", "enabled": true,
+	}
+	resp := ts.doJSON(t, http.MethodPut, path, body, login.CSRFToken)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("put status = %d, body = %s", resp.StatusCode, readBody(t, resp))
+	}
+	var saved logSourceTestResponse
+	decodeJSON(t, resp, &saved)
+	if saved.Kind != "victorialogs" || saved.AccessMode != "api_proxy" || saved.URL != vlURL ||
+		saved.IndexPattern != "" || saved.AuthType != "none" || !saved.Enabled {
+		t.Fatalf("put response = %+v", saved)
+	}
+	if !strings.Contains(saved.LogReaderManifest, "vlsingle-victoria-logs:9428") {
+		t.Fatalf("manifest does not name the VictoriaLogs service proxy:\n%s", saved.LogReaderManifest)
+	}
+	stored, err := ts.db.GetLogSource(ctx, cluster.ID)
+	if err != nil {
+		t.Fatalf("GetLogSource: %v", err)
+	}
+	if stored.Kind != "victorialogs" || stored.IndexPattern != "" || stored.URL != vlURL {
+		t.Fatalf("stored source = %+v", stored)
 	}
 }

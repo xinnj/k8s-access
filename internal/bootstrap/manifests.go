@@ -20,12 +20,14 @@ const (
 	ImpersonatorRole = "k8s-access:impersonator"
 
 	// LogReaderRole is the namespaced Role that lets the provisioner reach the
-	// conventional Elasticsearch service through the API server proxy.
+	// conventional Elasticsearch or VictoriaLogs service through the API server proxy.
 	LogReaderRole      = "k8s-access:log-reader"
 	LogReaderNamespace = "logging"
-	// LogReaderServiceProxy is the RBAC resource name of a service-proxy
-	// request. The API server names it "service:port", not the bare Service.
-	LogReaderServiceProxy = "elasticsearch:9200"
+	// LogReaderServiceProxy and LogReaderVictoriaLogsServiceProxy are the RBAC
+	// resource names of a service-proxy request. The API server names it
+	// "service:port", not the bare Service.
+	LogReaderServiceProxy             = "elasticsearch:9200"
+	LogReaderVictoriaLogsServiceProxy = "vlsingle-victoria-logs:9428"
 )
 
 // Manifests returns the complete, deterministic bootstrap YAML. The last two
@@ -147,8 +149,8 @@ func coreManifests() (string, error) {
 }
 
 // logReaderManifests returns the Role and RoleBinding for the conventional
-// Elasticsearch location. Clusters that keep Elasticsearch elsewhere get the
-// generated manifest from the admin UI instead.
+// Elasticsearch or VictoriaLogs locations. Clusters that keep their log store
+// elsewhere get the generated manifest from the admin UI instead.
 func logReaderManifests() (string, error) {
 	var documents []string
 	add := func(object any) error {
@@ -173,7 +175,7 @@ func logReaderManifests() (string, error) {
 		"rules": []PolicyRule{{
 			APIGroups:     []string{""},
 			Resources:     []string{"services/proxy"},
-			ResourceNames: []string{LogReaderServiceProxy},
+			ResourceNames: []string{LogReaderServiceProxy, LogReaderVictoriaLogsServiceProxy},
 			Verbs:         []string{"get", "create"},
 		}},
 	}); err != nil {

@@ -3,6 +3,7 @@ package store_test
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"os"
 	"testing"
 
@@ -147,5 +148,76 @@ func TestConversationArchiveMigrationKeepsRows(t *testing.T) {
 	}
 	if columns != 0 {
 		t.Fatal("the status column survived the migration")
+	}
+}
+
+// TestLogSourceVictoriaLogsKindMigration migrates to 0018, keeps an existing
+// Elasticsearch source, then applies 0019. The upgraded constraint must allow the
+// VictoriaLogs kind while still rejecting unknown kinds.
+func TestLogSourceVictoriaLogsKindMigration(t *testing.T) {
+	db, dsn := testdb.NewUnmigratedWithDSN(t)
+	ctx := context.Background()
+
+	sqlDB, err := sql.Open("pgx", dsn)
+	if err != nil {
+		t.Fatalf("open migration connection: %v", err)
+	}
+	defer sqlDB.Close()
+	driver, err := migratepgx.WithInstance(sqlDB, &migratepgx.Config{})
+	if err != nil {
+		t.Fatalf("migration driver: %v", err)
+	}
+	source, err := iofs.New(os.DirFS("migrations"), ".")
+	if err != nil {
+		t.Fatalf("migration source: %v", err)
+	}
+	m, err := migrate.NewWithInstance("iofs", source, "pgx5", driver)
+	if err != nil {
+		t.Fatalf("migrator: %v", err)
+	}
+	defer func() { _, _ = m.Close() }()
+
+	if err := m.Migrate(18); err != nil {
+		t.Fatalf("migrate to 0018: %v", err)
+	}
+	cluster, err := db.CreateCluster(ctx, store.CreateClusterParams{
+		Name: "vl-kind-migration", AccessMode: store.AccessModeDirect,
+	})
+	if err != nil {
+		t.Fatalf("CreateCluster: %v", err)
+	}
+	if err := db.SaveLogSource(ctx, store.LogSource{
+		ClusterID: cluster.ID, Kind: "elasticsearch", AccessMode: "api_proxy",
+		URL: "http://elasticsearch.logging.svc:9200", IndexPattern: "logstash-*",
+		AuthType: "none", FieldMap: json.RawMessage(`{}`), Enabled: true,
+	}); err != nil {
+		t.Fatalf("save Elasticsearch source before 0019: %v", err)
+	}
+
+	if err := m.Migrate(19); err != nil {
+		t.Fatalf("migrate to 0019: %v", err)
+	}
+	kept, err := db.GetLogSource(ctx, cluster.ID)
+	if err != nil {
+		t.Fatalf("GetLogSource after 0019: %v", err)
+	}
+	if kept.Kind != "elasticsearch" {
+		t.Fatalf("existing kind = %q, want elasticsearch", kept.Kind)
+	}
+	if _, err := db.Pool.Exec(ctx,
+		`UPDATE log_sources SET kind = 'victorialogs', index_pattern = '' WHERE cluster_id = $1`,
+		cluster.ID); err != nil {
+		t.Fatalf("update to victorialogs after 0019: %v", err)
+	}
+	updated, err := db.GetLogSource(ctx, cluster.ID)
+	if err != nil {
+		t.Fatalf("GetLogSource after update: %v", err)
+	}
+	if updated.Kind != "victorialogs" || updated.IndexPattern != "" {
+		t.Fatalf("updated source = %+v, want kind victorialogs and empty index_pattern", updated)
+	}
+	if _, err := db.Pool.Exec(ctx,
+		`UPDATE log_sources SET kind = 'loki' WHERE cluster_id = $1`, cluster.ID); err == nil {
+		t.Fatal("the upgraded constraint accepted an unknown kind")
 	}
 }

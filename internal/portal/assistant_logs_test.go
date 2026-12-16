@@ -920,3 +920,79 @@ func TestAssistantRunWithoutLogSourceHasNoTool(t *testing.T) {
 		t.Fatalf("the prompt has a Logs section without a log source:\n%s", request.System)
 	}
 }
+
+func TestSourceForVictoriaLogsAPIProxyUsesTheProvisionerClient(t *testing.T) {
+	var gotPath, gotAuth, gotQuery string
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = r.ParseForm()
+		if gotPath == "" {
+			gotPath = r.URL.Path
+			gotAuth = r.Header.Get("Authorization")
+			gotQuery = r.Form.Get("query")
+		}
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/select/logsql/query"):
+			// empty JSON-lines body: no hits
+		case strings.HasSuffix(r.URL.Path, "/select/logsql/stats_query"):
+			_, _ = io.WriteString(w, `{"status":"success","data":{"resultType":"vector","result":[{"metric":{"__name__":"count"},"value":[1,"0"]}]}}`)
+		default:
+			t.Errorf("unexpected proxy path %s", r.URL.Path)
+		}
+	}))
+	defer proxy.Close()
+
+	client := &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		clone := req.Clone(req.Context())
+		clone.Header.Set("Authorization", "Bearer provisioner-token")
+		return http.DefaultTransport.RoundTrip(clone)
+	})}
+	backends := &fakeLogBackend{client: client, apiBase: proxy.URL}
+	ts := newAPITestServerWithDeps(t, nil, Dependencies{LogBackends: backends})
+	cluster, err := ts.db.CreateCluster(context.Background(), store.CreateClusterParams{
+		Name: "logs-vl-proxy", AccessMode: store.AccessModeDirect,
+	})
+	if err != nil {
+		t.Fatalf("CreateCluster: %v", err)
+	}
+	source := store.LogSource{
+		ClusterID: cluster.ID, Kind: logsearch.KindVictoriaLogs, AccessMode: logSourceAccessAPIProxy,
+		URL:      "http://vlsingle-victoria-logs.logging.svc:9428",
+		AuthType: logSourceAuthNone, FieldMap: json.RawMessage(`{}`), Enabled: true,
+	}
+	searcher, err := ts.server.sourceFor(context.Background(), cluster, source)
+	if err != nil {
+		t.Fatalf("sourceFor: %v", err)
+	}
+	if backends.cluster == nil || backends.cluster.ID != cluster.ID {
+		t.Fatalf("backend cluster = %+v, want %s", backends.cluster, cluster.ID)
+	}
+	result, err := searcher.Search(context.Background(), logsearch.Query{
+		Mode:  logsearch.ModeSample,
+		Start: time.Date(2026, 12, 10, 0, 0, 0, 0, time.UTC),
+		End:   time.Date(2026, 12, 10, 1, 0, 0, 0, time.UTC),
+		Limit: 5,
+	})
+	if err != nil {
+		t.Fatalf("Search: %v", err)
+	}
+	if result.Total != 0 {
+		t.Fatalf("total = %d, want 0", result.Total)
+	}
+	wantPath := "/api/v1/namespaces/logging/services/vlsingle-victoria-logs:9428/proxy/select/logsql/query"
+	if gotPath != wantPath {
+		t.Fatalf("path = %q, want %q", gotPath, wantPath)
+	}
+	if gotAuth != "Bearer provisioner-token" {
+		t.Fatalf("Authorization = %q, want the provisioner bearer token", gotAuth)
+	}
+	wantQuery := `* | fields "_time", "_msg", "namespace", "app", "level", "kubernetes.pod_name", "kubernetes.container_name", "kubernetes.host"`
+	if gotQuery != wantQuery {
+		t.Fatalf("query = %q\nwant    %q", gotQuery, wantQuery)
+	}
+
+	source.Kind = "loki"
+	if _, err := ts.server.sourceFor(context.Background(), cluster, source); err == nil ||
+		!strings.Contains(err.Error(), "unsupported log source kind") {
+		t.Fatalf("unknown kind error = %v", err)
+	}
+}

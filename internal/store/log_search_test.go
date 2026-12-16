@@ -351,3 +351,29 @@ func assertJSONBytesEqual(t *testing.T, what string, got, want json.RawMessage) 
 		t.Fatalf("%s = %s, want %s", what, got, want)
 	}
 }
+
+func TestLogSourceVictoriaLogsRoundTrip(t *testing.T) {
+	db := testdb.New(t)
+	ctx := context.Background()
+	cluster, err := db.CreateCluster(ctx, store.CreateClusterParams{
+		Name: "logs-victorialogs", AccessMode: store.AccessModeTunnel,
+	})
+	if err != nil {
+		t.Fatalf("CreateCluster: %v", err)
+	}
+	source := store.LogSource{
+		ClusterID: cluster.ID, Kind: "victorialogs", AccessMode: "api_proxy",
+		URL: "http://vlsingle-victoria-logs.logging.svc:9428", IndexPattern: "",
+		AuthType: "none", FieldMap: json.RawMessage(`{}`), Enabled: true,
+	}
+	if err := db.SaveLogSource(ctx, source); err != nil {
+		t.Fatalf("SaveLogSource: %v", err)
+	}
+	got, err := db.GetLogSource(ctx, cluster.ID)
+	if err != nil {
+		t.Fatalf("GetLogSource: %v", err)
+	}
+	if got.Kind != source.Kind || got.URL != source.URL || got.IndexPattern != "" {
+		t.Fatalf("log source = %+v, want kind victorialogs, empty index pattern", got)
+	}
+}

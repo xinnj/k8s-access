@@ -611,6 +611,21 @@ body {
   margin-bottom: 12px;
 }
 
+.log-source-top-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 16px;
+}
+
+.log-source-top-row > .ant-form-item:first-child {
+  flex: 1;
+  min-width: 0;
+}
+
+.log-source-top-row > .ant-form-item:last-child {
+  flex: 0 0 auto;
+}
+
 .log-source-modal .ant-collapse {
   margin-top: 4px;
 }
