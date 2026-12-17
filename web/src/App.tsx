@@ -12,6 +12,7 @@ import {
   type MenuProps,
 } from 'antd';
 import {
+  ApiOutlined,
   AuditOutlined,
   CloudServerOutlined,
   LogoutOutlined,
@@ -48,7 +49,16 @@ import AuditPage from './pages/AuditPage';
 import ClusterPage from './pages/ClusterPage';
 import AssistantSettingsPage from './pages/AssistantSettingsPage';
 import RetentionSettingsPage from './pages/RetentionSettingsPage';
-import { clusterTabHash, parseHash, type AppRoute } from './routes';
+import AssistantDebugPage from './pages/AssistantDebugPage';
+import AssistantDebugRunPage from './pages/AssistantDebugRunPage';
+import {
+  ASSISTANT_DEBUG_PATH,
+  clusterTabHash,
+  parseHash,
+  routeHash,
+  type AppRoute,
+  type AssistantDebugFilter,
+} from './routes';
 import { readSiderRail, writeSiderRail } from './sider';
 
 const { Sider, Content } = Layout;
@@ -82,6 +92,11 @@ export default function App() {
       { key: '/admin/policies', icon: <SafetyCertificateOutlined />, label: t.nav.policies },
       { key: '/admin/clusters', icon: <CloudServerOutlined />, label: t.nav.clusters },
       { key: '/admin/audit', icon: <AuditOutlined />, label: t.nav.audit },
+      {
+        key: ASSISTANT_DEBUG_PATH,
+        icon: <ApiOutlined />,
+        label: t.nav.assistantDebug,
+      },
       {
         key: '/settings',
         icon: <SettingOutlined />,
@@ -273,6 +288,7 @@ export default function App() {
 
   const selectedKeys = useMemo(() => {
     if (parsed.name === 'cluster') return [`/cluster/${parsed.clusterID}`];
+    if (parsed.name === 'assistantDebug') return [ASSISTANT_DEBUG_PATH];
     return [route];
   }, [parsed, route]);
 
@@ -320,6 +336,34 @@ export default function App() {
         conversation={parsed.conversation}
         isAdmin={isAdmin}
         onNavigate={navigate}
+        onSessionExpired={sessionExpired}
+      />
+    );
+  } else if (parsed.name === 'assistantDebug') {
+    const debugRoute = parsed;
+    const setFilter = (filter: AssistantDebugFilter) => {
+      navigate(
+        routeHash({ name: 'assistantDebug', runID: debugRoute.runID, filter }),
+        { replace: true },
+      );
+    };
+    page = debugRoute.runID ? (
+      <AssistantDebugRunPage
+        runID={debugRoute.runID}
+        onBack={() =>
+          navigate(routeHash({ name: 'assistantDebug', runID: '', filter: debugRoute.filter }))
+        }
+        onSessionExpired={sessionExpired}
+      />
+    ) : (
+      <AssistantDebugPage
+        filter={debugRoute.filter}
+        onFilterChange={setFilter}
+        onOpenRun={(runId) =>
+          navigate(
+            routeHash({ name: 'assistantDebug', runID: runId, filter: debugRoute.filter }),
+          )
+        }
         onSessionExpired={sessionExpired}
       />
     );

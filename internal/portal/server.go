@@ -233,6 +233,14 @@ func (s *Server) routes() {
 	s.mux.Handle("PUT "+base+"/api/v1/admin/assistant/settings", s.requireAdmin(s.handlePutAssistantSettings))
 	s.mux.Handle("POST "+base+"/api/v1/admin/assistant/test", s.requireAdmin(s.handleTestAssistantSettings))
 
+	s.mux.Handle("GET "+base+"/api/v1/admin/assistant/debug", s.requireAdmin(s.handleGetAssistantDebugState))
+	s.mux.Handle("PUT "+base+"/api/v1/admin/assistant/debug", s.requireAdmin(s.handleSetAssistantDebug))
+	s.mux.Handle("GET "+base+"/api/v1/admin/assistant/debug/conversations", s.requireAdmin(s.handleListAssistantDebugConversations))
+	s.mux.Handle("GET "+base+"/api/v1/admin/assistant/debug/runs", s.requireAdmin(s.handleListAssistantDebugRuns))
+	s.mux.Handle("GET "+base+"/api/v1/admin/assistant/debug/runs/{runID}", s.requireAdmin(s.handleGetAssistantDebugRun))
+	s.mux.Handle("GET "+base+"/api/v1/admin/assistant/debug/calls/{callID}", s.requireAdmin(s.handleGetAssistantDebugCall))
+	s.mux.Handle("DELETE "+base+"/api/v1/admin/assistant/debug/calls", s.requireAdmin(s.handleClearAssistantDebugCalls))
+
 	s.mux.Handle("GET "+base+"/api/v1/admin/audit", s.requireAdmin(s.handleListAudit))
 	s.mux.Handle("DELETE "+base+"/api/v1/admin/audit", s.requireAdmin(s.handlePruneAudit))
 	s.mux.Handle("GET "+base+"/api/v1/admin/retention", s.requireAdmin(s.handleGetRetentionSettings))

@@ -55,7 +55,7 @@ func (s *Server) handleAssistantPredict(w http.ResponseWriter, r *http.Request) 
 		writeError(w, http.StatusTooManyRequests, "too many assistant messages; try again in a minute")
 		return
 	}
-	providerImpl, err := s.assistantProvider(r.Context())
+	providerImpl, _, err := s.assistantProvider(r.Context())
 	if err != nil {
 		writeError(w, http.StatusConflict, "assistant is not configured")
 		return

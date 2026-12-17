@@ -7,7 +7,20 @@ export type AppRoute =
   | { name: 'legacyConsole'; clusterID: string; conversation: string }
   | { name: 'consoleHome' }
   | { name: 'admin'; path: string }
+  | {
+      name: 'assistantDebug';
+      runID: string;
+      filter: AssistantDebugFilter;
+    }
   | { name: 'settings'; path: string };
+
+/** The runs list filters carried in the URL so opening a run and coming back keeps them. */
+export interface AssistantDebugFilter {
+  conversation: string;
+  user: string;
+}
+
+export const ASSISTANT_DEBUG_PATH = '/admin/assistant-debug';
 
 interface HashParts {
   path: string;
@@ -43,6 +56,20 @@ export function parseHash(hash: string): AppRoute {
     return clusterID
       ? { name: 'legacyConsole', clusterID, conversation }
       : { name: 'consoleHome' };
+  }
+
+  if (path === ASSISTANT_DEBUG_PATH || path.startsWith(`${ASSISTANT_DEBUG_PATH}/`)) {
+    const runID = path.startsWith(`${ASSISTANT_DEBUG_PATH}/run/`)
+      ? clusterIDFromPath(path.slice(`${ASSISTANT_DEBUG_PATH}/run/`.length))
+      : '';
+    return {
+      name: 'assistantDebug',
+      runID,
+      filter: {
+        conversation: params.get('conversation_id') ?? '',
+        user: params.get('user_id') ?? '',
+      },
+    };
   }
 
   if (path === '/admin' || path.startsWith('/admin/')) {
@@ -96,6 +123,16 @@ export function routeHash(route: AppRoute): string {
       const params = new URLSearchParams({ cluster: route.clusterID });
       if (route.conversation) params.set('conversation', route.conversation);
       return `#/console?${params.toString()}`;
+    }
+    case 'assistantDebug': {
+      const params = new URLSearchParams();
+      if (route.filter.conversation) params.set('conversation_id', route.filter.conversation);
+      if (route.filter.user) params.set('user_id', route.filter.user);
+      const query = params.toString();
+      const base = route.runID
+        ? `${ASSISTANT_DEBUG_PATH}/run/${encodeURIComponent(route.runID)}`
+        : ASSISTANT_DEBUG_PATH;
+      return `#${base}${query ? `?${query}` : ''}`;
     }
     case 'admin':
     case 'settings':

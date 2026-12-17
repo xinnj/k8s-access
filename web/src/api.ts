@@ -435,6 +435,116 @@ export async function updateRetentionSettings(
   });
 }
 
+// ---- Assistant debug (admin) ------------------------------------------------------
+
+export interface AssistantDebugState {
+  enabled: boolean;
+  started_at: string | null;
+  runs: number;
+  calls: number;
+}
+
+export interface AssistantDebugConversation {
+  id: string;
+  title: string;
+  user_id: string;
+  user_display_name: string;
+  user_email: string;
+  cluster_id: string;
+  cluster: string;
+  run_count: number;
+  call_count: number;
+  last_captured_at: string;
+}
+
+export interface AssistantDebugRun {
+  id: string;
+  conversation_id: string;
+  conversation_title: string;
+  user_id: string;
+  user_display_name: string;
+  user_email: string;
+  cluster_id: string;
+  cluster: string;
+  kind: string;
+  provider: string;
+  model: string;
+  created_at: string;
+  call_count: number;
+  error_count: number;
+  duration_ms: number;
+}
+
+export interface AssistantDebugCallSummary {
+  id: string;
+  step: number;
+  error: string;
+  result: string;
+  duration_ms: number;
+  created_at: string;
+}
+
+export interface AssistantDebugCallDetail extends AssistantDebugCallSummary {
+  request: unknown;
+  response: unknown;
+}
+
+export interface AssistantDebugRunsQuery {
+  limit?: number;
+  before?: string;
+  conversationId?: string;
+  userId?: string;
+}
+
+export async function fetchAssistantDebugState(): Promise<AssistantDebugState> {
+  return api('/api/v1/admin/assistant/debug');
+}
+
+export async function setAssistantDebugEnabled(enabled: boolean): Promise<AssistantDebugState> {
+  return api('/api/v1/admin/assistant/debug', {
+    method: 'PUT',
+    body: JSON.stringify({ enabled }),
+  });
+}
+
+export async function fetchAssistantDebugConversations(
+  query: string,
+  limit = 50,
+): Promise<{ conversations: AssistantDebugConversation[] }> {
+  const params = new URLSearchParams();
+  if (query.trim()) params.set('query', query.trim());
+  params.set('limit', String(limit));
+  return api(`/api/v1/admin/assistant/debug/conversations?${params.toString()}`);
+}
+
+export async function fetchAssistantDebugRuns(
+  query: AssistantDebugRunsQuery = {},
+): Promise<{ runs: AssistantDebugRun[]; total: number }> {
+  const params = new URLSearchParams();
+  if (query.limit) params.set('limit', String(query.limit));
+  if (query.before) params.set('before', query.before);
+  if (query.conversationId) params.set('conversation_id', query.conversationId);
+  if (query.userId) params.set('user_id', query.userId);
+  const suffix = params.toString();
+  return api(`/api/v1/admin/assistant/debug/runs${suffix ? `?${suffix}` : ''}`);
+}
+
+export async function fetchAssistantDebugRun(
+  runId: string,
+): Promise<{ run: AssistantDebugRun; calls: AssistantDebugCallSummary[] }> {
+  return api(`/api/v1/admin/assistant/debug/runs/${encodeURIComponent(runId)}`);
+}
+
+export async function fetchAssistantDebugCall(
+  callId: string,
+): Promise<{ call: AssistantDebugCallDetail }> {
+  return api(`/api/v1/admin/assistant/debug/calls/${encodeURIComponent(callId)}`);
+}
+
+export async function clearAssistantDebugCalls(): Promise<{ runs: number; calls: number }> {
+  return api('/api/v1/admin/assistant/debug/calls', { method: 'DELETE' });
+}
+
 export async function deleteConversation(id: string): Promise<void> {
   await api<void>(`/api/v1/me/assistant/conversations/${id}`, { method: 'DELETE' });
 }

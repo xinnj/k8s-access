@@ -53,3 +53,30 @@ test('routeHash round-trips every route family', () => {
   assert.equal(routeHash({ name: 'admin', path: '/admin/users' }), '#/admin/users');
   assert.equal(routeHash({ name: 'settings', path: '/settings/retention' }), '#/settings/retention');
 });
+
+test('assistant debug routes keep the run id and filter query', () => {
+  assert.deepEqual(parseHash('#/admin/assistant-debug'), {
+    name: 'assistantDebug',
+    runID: '',
+    filter: { conversation: '', user: '' },
+  });
+  assert.deepEqual(
+    parseHash('#/admin/assistant-debug?conversation_id=c1&user_id=u1'),
+    { name: 'assistantDebug', runID: '', filter: { conversation: 'c1', user: 'u1' } },
+  );
+  assert.deepEqual(
+    parseHash('#/admin/assistant-debug/run/r1?conversation_id=c1&user_id=u1'),
+    { name: 'assistantDebug', runID: 'r1', filter: { conversation: 'c1', user: 'u1' } },
+  );
+});
+
+test('routeHash round-trips the assistant debug run with its filters', () => {
+  assert.equal(
+    routeHash({ name: 'assistantDebug', runID: '', filter: { conversation: '', user: '' } }),
+    '#/admin/assistant-debug',
+  );
+  assert.equal(
+    routeHash({ name: 'assistantDebug', runID: 'r1', filter: { conversation: 'c1', user: 'u1' } }),
+    '#/admin/assistant-debug/run/r1?conversation_id=c1&user_id=u1',
+  );
+});

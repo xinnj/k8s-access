@@ -92,13 +92,13 @@ func (s *Server) handleAssistantSendMessage(w http.ResponseWriter, r *http.Reque
 		writeError(w, http.StatusInternalServerError, "could not load conversation")
 		return
 	}
-	providerImpl, err := s.assistantProvider(r.Context())
+	providerImpl, meta, err := s.assistantProvider(r.Context())
 	if err != nil {
 		writeError(w, http.StatusConflict, "assistant is not configured")
 		return
 	}
 
-	s.startChatRun(w, r, conversation, user, content, "", timeZone, language, providerImpl)
+	s.startChatRun(w, r, conversation, user, content, "", timeZone, language, providerImpl, "chat", meta)
 }
 
 // startChatRun claims the run slot, opens the SSE stream, stores the user turn and runs the
@@ -106,8 +106,9 @@ func (s *Server) handleAssistantSendMessage(w http.ResponseWriter, r *http.Reque
 // the chat handler and the analyze handler so both obey the same slot and streaming rules.
 func (s *Server) startChatRun(w http.ResponseWriter, r *http.Request,
 	conversation *store.Conversation, user *store.User, content, displayText, timeZone, language string,
-	providerImpl provider.Provider) {
+	providerImpl provider.Provider, kind string, meta assistantProviderMeta) {
 	conversationID := conversation.ID
+	providerImpl = s.withDebugCapture(providerImpl, conversationID, kind, meta)
 
 	handle := &runHandle{Stream: assistant.NewStream(1 << 20), pending: map[string]chan bool{}}
 	ctx, cancel := context.WithCancel(r.Context())
@@ -384,25 +385,34 @@ func (s *Server) heartbeat(w http.ResponseWriter, flusher http.Flusher, writeMu 
 	}
 }
 
+// assistantProviderMeta describes the provider that was constructed, for debug capture.
+type assistantProviderMeta struct {
+	Provider string
+	Model    string
+}
+
 // assistantProvider builds the provider from the stored settings. It refuses when the
 // provider is disabled, because that gate is about chat, not connectivity.
-func (s *Server) assistantProvider(ctx context.Context) (provider.Provider, error) {
+func (s *Server) assistantProvider(ctx context.Context) (provider.Provider, assistantProviderMeta, error) {
 	settings, err := s.db.GetLLMSettings(ctx)
 	if err != nil {
-		return nil, err
+		return nil, assistantProviderMeta{}, err
 	}
 	if !settings.Enabled {
-		return nil, errors.New("assistant is disabled")
+		return nil, assistantProviderMeta{}, errors.New("assistant is disabled")
 	}
+	meta := assistantProviderMeta{Provider: settings.Provider, Model: settings.Model}
 	// Check the test hook before decrypting: an injected fake needs no usable key.
 	if s.assistantProviderFunc != nil {
-		return s.assistantProviderFunc(*settings)
+		impl, err := s.assistantProviderFunc(*settings)
+		return impl, meta, err
 	}
 	apiKey, err := s.decryptAPIKey(settings.APIKeyEnc)
 	if err != nil {
-		return nil, err
+		return nil, assistantProviderMeta{}, err
 	}
-	return s.providerFromSettings(*settings, apiKey)
+	impl, err := s.providerFromSettings(*settings, apiKey)
+	return impl, meta, err
 }
 
 // decryptAPIKey turns the stored ciphertext into the plaintext key.

@@ -151,12 +151,12 @@ func (s *Server) handleAssistantAnalyze(w http.ResponseWriter, r *http.Request) 
 		writeError(w, http.StatusTooManyRequests, "too many assistant messages; try again in a minute")
 		return
 	}
-	providerImpl, err := s.assistantProvider(r.Context())
+	providerImpl, meta, err := s.assistantProvider(r.Context())
 	if err != nil {
 		writeError(w, http.StatusConflict, "assistant is not configured")
 		return
 	}
 
 	// Analyze has no browser timezone to pass; the log prompt then defaults to UTC.
-	s.startChatRun(w, r, conversation, user, analyzePrompt(run, question), question, "", language, providerImpl)
+	s.startChatRun(w, r, conversation, user, analyzePrompt(run, question), question, "", language, providerImpl, "analyze", meta)
 }
