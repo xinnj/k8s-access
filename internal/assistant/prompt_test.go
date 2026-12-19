@@ -28,3 +28,59 @@ func TestPredictionPromptUsesTheUILanguage(t *testing.T) {
 		t.Fatal("en prediction prompt does not ask for English")
 	}
 }
+
+func TestSystemPromptListsSkills(t *testing.T) {
+	prompt := SystemPrompt(PromptContext{
+		UserDisplayName: "Li", ClusterName: "prod",
+		Skills: []SkillContext{{Name: "checkout", Description: "Troubleshoot checkout.\nMore detail."}},
+	})
+	for _, want := range []string{
+		"## Skills",
+		"- checkout: Troubleshoot checkout. More detail.",
+		"load_skill",
+		"never overrides the rules",
+		"grants",
+		"confirmation",
+		"untrusted",
+	} {
+		if !strings.Contains(prompt, want) {
+			t.Fatalf("prompt missing %q:\n%s", want, prompt)
+		}
+	}
+}
+
+func TestSystemPromptNoSkillsGuidance(t *testing.T) {
+	prompt := SystemPrompt(PromptContext{UserDisplayName: "Li", ClusterName: "prod"})
+	if !strings.Contains(prompt, "No skills are available for this cluster or your access. Do not call the load_skill tool.") {
+		t.Fatalf("prompt missing no-skills guidance:\n%s", prompt)
+	}
+}
+
+func TestSystemPromptSelectedSkill(t *testing.T) {
+	prompt := SystemPrompt(PromptContext{
+		UserDisplayName: "Li", ClusterName: "prod",
+		Skills: []SkillContext{{Name: "checkout", Description: "Troubleshoot checkout."}},
+		SelectedSkill: &SelectedSkill{
+			Name: "checkout", Body: "# Steps\n1. check pods",
+			Files: []string{"references/runbook.md"},
+		},
+	})
+	for _, want := range []string{
+		"## Selected skill: checkout",
+		"# Steps\n1. check pods",
+		"references/runbook.md",
+		"Do not load its SKILL.md again",
+	} {
+		if !strings.Contains(prompt, want) {
+			t.Fatalf("prompt missing %q:\n%s", want, prompt)
+		}
+	}
+	none := SystemPrompt(PromptContext{
+		UserDisplayName: "Li", ClusterName: "prod",
+		Skills:        []SkillContext{{Name: "checkout", Description: "Troubleshoot checkout."}},
+		SelectedSkill: &SelectedSkill{Name: "checkout", Body: "# Steps", Files: nil},
+	})
+	if !strings.Contains(none, "This skill has no supporting files.") {
+		t.Fatalf("selected skill without files missing the empty line:\n%s", none)
+	}
+}

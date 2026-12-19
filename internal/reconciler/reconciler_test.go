@@ -597,3 +597,20 @@ func TestUpdateNotFoundIsNotReportedAsMissingNamespace(t *testing.T) {
 		t.Fatalf("update 404 was mislabeled as a missing namespace: %q", updated.RBACMessage)
 	}
 }
+
+func TestReconcileSkipsSkillsGrants(t *testing.T) {
+	f := newFixture(t)
+	f.addPolicy(t, "skills-team", store.ProfileSkills, "*")
+
+	if err := f.rec.ReconcileCluster(context.Background(), f.cluster.ID); err != nil {
+		t.Fatalf("ReconcileCluster: %v", err)
+	}
+	if len(f.backend.creates) != 0 {
+		t.Fatalf("creates = %+v, want none for a skills grant", f.backend.creates)
+	}
+	for _, object := range f.backend.objects {
+		if object.Labels["k8s-access.io/profile"] == "skills" || strings.HasSuffix(object.Name, "-skills") {
+			t.Fatalf("skills grant produced a backend object: %+v", object)
+		}
+	}
+}

@@ -15,6 +15,7 @@ import {
   ApiOutlined,
   AuditOutlined,
   CloudServerOutlined,
+  ExperimentOutlined,
   LogoutOutlined,
   MenuFoldOutlined,
   MenuUnfoldOutlined,
@@ -49,6 +50,8 @@ import AuditPage from './pages/AuditPage';
 import ClusterPage from './pages/ClusterPage';
 import AssistantSettingsPage from './pages/AssistantSettingsPage';
 import RetentionSettingsPage from './pages/RetentionSettingsPage';
+import SkillsSettingsPage from './pages/SkillsSettingsPage';
+import SkillSettingsPage from './pages/SkillSettingsPage';
 import AssistantDebugPage from './pages/AssistantDebugPage';
 import AssistantDebugRunPage from './pages/AssistantDebugRunPage';
 import {
@@ -103,6 +106,7 @@ export default function App() {
         label: t.nav.settings,
         children: [
           { key: '/settings/ai-provider', icon: <RobotOutlined />, label: t.nav.aiProvider },
+          { key: '/settings/skills', icon: <ExperimentOutlined />, label: t.nav.skills },
           { key: '/settings/retention', icon: <HistoryOutlined />, label: t.nav.retention },
         ],
       },
@@ -289,6 +293,7 @@ export default function App() {
   const selectedKeys = useMemo(() => {
     if (parsed.name === 'cluster') return [`/cluster/${parsed.clusterID}`];
     if (parsed.name === 'assistantDebug') return [ASSISTANT_DEBUG_PATH];
+    if (route.startsWith('/settings/skills')) return ['/settings/skills'];
     return [route];
   }, [parsed, route]);
 
@@ -368,7 +373,11 @@ export default function App() {
       />
     );
   } else if (parsed.name === 'admin' || parsed.name === 'settings') {
-    switch (parsed.path) {
+    const skillPrefix = '/settings/skills/';
+    if (parsed.path.startsWith(skillPrefix)) {
+      const skillId = decodeURIComponent(parsed.path.slice(skillPrefix.length));
+      page = <SkillSettingsPage skillId={skillId} onSessionExpired={sessionExpired} />;
+    } else switch (parsed.path) {
       case '/admin/users':
         page = <UsersPage oidcEnabled={OIDC_ENABLED} onSessionExpired={sessionExpired} />;
         break;
@@ -387,6 +396,9 @@ export default function App() {
       case '/settings/ai-provider':
       case '/admin/assistant':
         page = <AssistantSettingsPage onSessionExpired={sessionExpired} />;
+        break;
+      case '/settings/skills':
+        page = <SkillsSettingsPage onSessionExpired={sessionExpired} />;
         break;
       case '/settings/retention':
         page = <RetentionSettingsPage onSessionExpired={sessionExpired} />;

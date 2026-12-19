@@ -95,14 +95,14 @@ export default function PoliciesPage({ onSessionExpired }: PoliciesPageProps) {
 
   const submit = async () => {
     const values = await form.validateFields();
-    const namespaces =
-      values.profile === 'cluster-admin'
-        ? ['*']
-        : String(values.namespaces || '')
-            .split(',')
-            .map((value) => value.trim())
-            .filter(Boolean);
-    if (values.profile !== 'cluster-admin' && namespaces.length === 0) {
+    const clusterWide = values.profile === 'cluster-admin' || values.profile === 'skills';
+    const namespaces = clusterWide
+      ? ['*']
+      : String(values.namespaces || '')
+          .split(',')
+          .map((value) => value.trim())
+          .filter(Boolean);
+    if (!clusterWide && namespaces.length === 0) {
       message.error(t.policies.namespaceRequired);
       return;
     }
@@ -189,7 +189,8 @@ export default function PoliciesPage({ onSessionExpired }: PoliciesPageProps) {
     write: 1,
     execute: 2,
     'log-search': 3,
-    'cluster-admin': 4,
+    skills: 4,
+    'cluster-admin': 5,
   };
   const clusterGroups = [...clusters]
     .sort((left, right) => left.name.localeCompare(right.name))
@@ -330,6 +331,7 @@ export default function PoliciesPage({ onSessionExpired }: PoliciesPageProps) {
             label={t.policies.profile}
             name="profile"
             rules={[{ required: true, message: t.policies.selectProfile }]}
+            extra={profile === 'skills' ? t.policies.skillsHelp : undefined}
           >
             <Select
               disabled={Boolean(editing)}
@@ -338,11 +340,12 @@ export default function PoliciesPage({ onSessionExpired }: PoliciesPageProps) {
                 { value: 'write', label: 'write' },
                 { value: 'execute', label: 'execute' },
                 { value: 'log-search', label: t.policies.logSearch },
+                { value: 'skills', label: t.policies.skills },
                 { value: 'cluster-admin', label: 'cluster-admin' },
               ]}
             />
           </Form.Item>
-          {profile !== 'cluster-admin' ? (
+          {profile !== 'cluster-admin' && profile !== 'skills' ? (
             <Form.Item
               label={t.policies.namespaces}
               name="namespaces"

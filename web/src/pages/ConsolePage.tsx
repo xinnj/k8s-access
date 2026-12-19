@@ -11,11 +11,13 @@ import {
   ApiError,
   createConversation,
   deleteConversation,
+  fetchClusterSkills,
   fetchConsoleStatus,
   fetchConversation,
   fetchConversations,
   patchConversation,
   sendToolRunDecision,
+  type ClusterSkillSummary,
   type ConsoleCluster,
   type ConsoleConversation,
   type ConsoleMessage,
@@ -36,7 +38,12 @@ import {
 } from '../console/liveLogSearch';
 import InlineSearch from '../console/InlineSearch';
 import Transcript from '../console/Transcript';
-import { messageText, transcriptSearchItems, visibleRuns } from '../console/transcriptModel';
+import {
+  messageText,
+  transcriptSearchItems,
+  visibleRuns,
+  type SkillLoad,
+} from '../console/transcriptModel';
 import { useTranscriptSearch } from '../console/useTranscriptSearch';
 import type { ConsoleEvent } from '../console/sse';
 const LIST_COLLAPSED_KEY = 'console.list.collapsed';
@@ -137,6 +144,28 @@ export default function ConsolePage({
   // stored rows replace them. A turn can make up to six searches; each card stays after
   // it finishes, and the reducer interrupts any still running when the turn ends.
   const [liveLogSearches, setLiveLogSearches] = useState<LiveLogSearch[]>([]);
+  // Effective skills for this cluster, shown in the chip and the composer picker.
+  const [skills, setSkills] = useState<ClusterSkillSummary[]>([]);
+  // Skill loads during the running turn, replaced by stored tool calls on reload.
+  const [liveSkills, setLiveSkills] = useState<SkillLoad[]>([]);
+
+  useEffect(() => {
+    if (!activeId || !status?.ai_enabled) {
+      setSkills([]);
+      return;
+    }
+    let cancelled = false;
+    fetchClusterSkills(activeId)
+      .then((response) => {
+        if (!cancelled) setSkills(response.enabled ? response.skills : []);
+      })
+      .catch(() => {
+        if (!cancelled) setSkills([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeId, status?.ai_enabled]);
   // True from the assistant's first command until run_finished. The last turn's trace
   // stays open while it is true and folds when the turn ends.
   const [turnActive, setTurnActive] = useState(false);
@@ -222,13 +251,15 @@ export default function ConsolePage({
 
   // The transcript only reloads when the stream closes, and a follow can run for
   // minutes. Show the sent text at once; the server's copy replaces it on reload.
-  const appendSentMessage = useCallback((text: string) => {
+  const appendSentMessage = useCallback((text: string, skill?: string) => {
+    const block: Record<string, string> = { type: 'text', text };
+    if (skill) block.skill = skill;
     setMessages((current) => [
       ...current,
       {
         ID: `pending-${Date.now()}-${Math.random().toString(36).slice(2)}`,
         Role: 'user',
-        Content: [{ type: 'text', text }],
+        Content: [block],
         Seq: Number.MAX_SAFE_INTEGER,
         CreatedAt: new Date().toISOString(),
       },
@@ -379,6 +410,7 @@ export default function ConsolePage({
     liveRunRef.current = null;
     setLiveRun(null);
     setLiveLogSearches([]);
+    setLiveSkills([]);
     setTurnActive(false);
     if (liveFlushTimer.current !== null) {
       window.clearTimeout(liveFlushTimer.current);
@@ -441,6 +473,7 @@ export default function ConsolePage({
   const finishRun = useCallback(async () => {
     await refreshAfterRun();
     setLiveLogSearches([]);
+    setLiveSkills([]);
   }, [refreshAfterRun]);
 
   const onStreamEvent = useCallback(
@@ -460,6 +493,19 @@ export default function ConsolePage({
       // The reducer ignores unrelated events and marks every still-running search
       // interrupted when the turn ends without a finished event (a Stop, a disconnect).
       setLiveLogSearches((current) => applyLogSearchEvent(current, event));
+      if (event.type === 'skill_loaded' && event.skill) {
+        const toolCallID = event.tool_call_id ?? '';
+        const load: SkillLoad = {
+          toolCallID,
+          name: event.skill,
+          file: event.skill_file ?? '',
+        };
+        setLiveSkills((current) =>
+          current.some((item) => item.toolCallID === toolCallID && item.name === load.name)
+            ? current
+            : [...current, load],
+        );
+      }
       const nextLive = applyLiveEvent(liveRunRef.current, event);
       if (nextLive !== liveRunRef.current) {
         liveRunRef.current = nextLive;
@@ -685,6 +731,7 @@ export default function ConsolePage({
               activeId={activeConversation}
               status={status}
               logsAvailable={Boolean(cluster?.logs_available)}
+              skills={skills}
               limit={status?.conversation_limit}
               onSelect={openConversation}
               onNew={() => void startConversation()}
@@ -718,6 +765,7 @@ export default function ConsolePage({
                     messages={messages}
                     toolRuns={displayRuns}
                     logSearches={displayLogSearches}
+                    liveSkills={liveSkills}
                     query={search.query}
                     activeMatch={search.currentMatch}
                     aiEnabled={Boolean(status?.ai_enabled)}
@@ -780,6 +828,7 @@ export default function ConsolePage({
                 clusterId={activeId}
                 conversationId={activeConversation || null}
                 aiEnabled={Boolean(status?.ai_enabled)}
+                skills={skills}
                 userInputs={userInputs}
                 predictionKey={predictionKey}
                 quotedRun={quotedRun}

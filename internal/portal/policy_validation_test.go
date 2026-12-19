@@ -92,3 +92,38 @@ func TestPolicyValidationAcceptsLogSearchProfile(t *testing.T) {
 		t.Fatalf("unknown profile error = %q", body["error"])
 	}
 }
+
+func TestPolicyValidationAcceptsSkillsProfile(t *testing.T) {
+	ts := newAPITestServer(t, nil)
+	login := loginAdmin(t, ts.testServer)
+	ctx := context.Background()
+
+	group, err := ts.db.CreateGroup(ctx, "skills-team")
+	if err != nil {
+		t.Fatalf("CreateGroup: %v", err)
+	}
+	cluster, err := ts.db.CreateCluster(ctx, store.CreateClusterParams{
+		Name: "policy-skills", AccessMode: store.AccessModeDirect,
+	})
+	if err != nil {
+		t.Fatalf("CreateCluster: %v", err)
+	}
+
+	resp := ts.doJSON(t, http.MethodPost, "/api/v1/admin/policies", map[string]any{
+		"group_id":   group.ID.String(),
+		"cluster_id": cluster.ID.String(),
+		"profile":    "skills",
+		"namespaces": []string{"shop"},
+	}, login.CSRFToken)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("skills policy status = %d, want 200", resp.StatusCode)
+	}
+	var policy policyResponse
+	decodeJSON(t, resp, &policy)
+	if policy.Profile != "skills" {
+		t.Fatalf("profile = %q, want skills", policy.Profile)
+	}
+	if len(policy.Namespaces) != 1 || policy.Namespaces[0] != "*" {
+		t.Fatalf("namespaces = %v, want [*]", policy.Namespaces)
+	}
+}

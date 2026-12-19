@@ -3461,3 +3461,599 @@ mark.search-hit.search-current {
     border-left: 0;
   }
 }
+
+/* ---------- Assistant skills ---------- */
+
+.console-composer {
+  position: relative;
+}
+
+.console-skills-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 9px;
+  border: 1px solid #d3adf7;
+  border-radius: 999px;
+  background: #f9f0ff;
+  color: #531dab;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  cursor: default;
+}
+
+.console-skills-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 15px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: #531dab;
+  color: #fff;
+  font-size: 10px;
+  line-height: 15px;
+}
+
+.console-skills-tip {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  max-width: 300px;
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.console-skills-tip-row {
+  display: block;
+}
+
+.console-skills-tip-row b {
+  margin-right: 4px;
+}
+
+.console-user-skill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  align-self: flex-end;
+  padding: 1px 8px;
+  border: 1px solid #d3adf7;
+  border-radius: 999px;
+  background: #f9f0ff;
+  color: #531dab;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.console-skill-line {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  width: fit-content;
+  padding: 4px 9px;
+  border: 1px dashed #e2e8f0;
+  border-radius: 7px;
+  background: #fff;
+  color: #64748b;
+  font-size: 12px;
+}
+
+.console-skill-line-icon {
+  color: #6d28d9;
+}
+
+.console-mode-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.composer-pinned-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 4px 2px 8px;
+  border: 1px solid #d3adf7;
+  border-radius: 999px;
+  background: #f9f0ff;
+  color: #531dab;
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.composer-pinned-tag button {
+  border: 0;
+  background: transparent;
+  color: #531dab;
+  cursor: pointer;
+  line-height: 1;
+  padding: 0 2px;
+  font-size: 12px;
+}
+
+.skill-menu {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: calc(100% + 8px);
+  z-index: 30;
+  overflow: hidden;
+  border: 1px solid #e2e8f0;
+  border-radius: 11px;
+  background: #fff;
+  box-shadow: 0 16px 40px rgba(15, 23, 42, 0.18);
+}
+
+.skill-menu-head {
+  padding: 7px 12px;
+  border-bottom: 1px solid #eef2f7;
+  color: #64748b;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+}
+
+.skill-menu-row {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 8px 12px;
+  border-top: 1px solid #eef2f7;
+  font-size: 12.5px;
+  cursor: pointer;
+}
+
+.skill-menu-row:first-of-type {
+  border-top: 0;
+}
+
+.skill-menu-row:hover,
+.skill-menu-row.active {
+  background: #f0f7ff;
+}
+
+.skill-menu-spark {
+  color: #6d28d9;
+  font-size: 12px;
+}
+
+.skill-menu-name {
+  flex: 0 0 auto;
+  font-weight: 650;
+}
+
+.skill-menu-desc {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: #64748b;
+  font-size: 11.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.skill-menu-foot {
+  padding: 6px 12px;
+  border-top: 1px solid #e2e8f0;
+  background: #fafcff;
+  color: #64748b;
+  font-size: 11px;
+}
+
+/* ---------- Admin skills pages ---------- */
+
+.skill-cell {
+  max-width: 360px;
+}
+
+.skill-name-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.skill-link {
+  border: 0;
+  background: transparent;
+  padding: 0;
+  color: #1f2329;
+  font-weight: 650;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.skill-link:hover {
+  color: #0958d9;
+  text-decoration: underline;
+}
+
+.skill-row-desc {
+  color: #64748b;
+  font-size: 12px;
+  line-height: 1.4;
+  margin-top: 2px;
+}
+
+.skill-row-off td {
+  background: #fcfcfd;
+}
+
+.skill-row-off .skill-link,
+.skill-row-off .skill-row-desc {
+  opacity: 0.55;
+}
+
+.skill-switch-label {
+  color: #64748b;
+  font-size: 11.5px;
+}
+
+.skill-overrides {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 11.5px;
+}
+
+.skill-files {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 12px;
+}
+
+.skill-file-list {
+  font-size: 11px;
+  word-break: break-word;
+}
+
+.skill-upload-subtitle {
+  margin: 0 0 10px;
+  color: #64748b;
+  font-size: 12px;
+}
+
+.skill-upload-error {
+  margin-bottom: 10px;
+}
+
+.skill-upload-tabs {
+  margin-bottom: 10px;
+}
+
+.skill-upload-textarea {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 12px;
+}
+
+.skill-upload-drop {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 26px 18px;
+  border: 1.5px dashed #91caff;
+  border-radius: 10px;
+  background: #f7fbff;
+  cursor: pointer;
+  text-align: center;
+}
+
+.skill-upload-drop:hover {
+  border-color: #1677ff;
+  background: #f0f8ff;
+}
+
+.skill-upload-drop-title {
+  font-weight: 600;
+  font-size: 13px;
+}
+
+.skill-upload-drop-sub {
+  color: #64748b;
+  font-size: 12px;
+}
+
+.skill-upload-drop input[type='file'] {
+  margin-top: 8px;
+}
+
+.skill-upload-file {
+  margin-top: 4px;
+  font-size: 12px;
+  color: #0958d9;
+}
+
+.skill-upload-hint {
+  margin: 8px 0 0;
+  color: #64748b;
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+
+.skill-upload-note {
+  margin-top: 10px;
+  padding: 8px 10px;
+  border: 1px solid #91caff;
+  border-radius: 8px;
+  background: #e6f4ff;
+  color: #0958d9;
+  font-size: 11.5px;
+  line-height: 1.45;
+}
+
+.skill-upload-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.skill-upload-footer-note {
+  color: #64748b;
+  font-size: 11.5px;
+}
+
+.skill-upload-footer-buttons {
+  display: flex;
+  gap: 8px;
+  margin-left: auto;
+}
+
+.skill-back {
+  padding-left: 0;
+  color: #64748b;
+}
+
+.skill-settings-cols {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 340px;
+  gap: 16px;
+  align-items: start;
+}
+
+.skill-settings-side {
+  position: sticky;
+  top: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.skill-card-title {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 650;
+}
+
+.skill-card-sub {
+  margin: 2px 0 12px;
+  color: #64748b;
+  font-size: 12px;
+}
+
+.skill-md-label {
+  margin-bottom: 6px;
+  color: #64748b;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.skill-code-block {
+  margin: 0;
+  max-height: 420px;
+  overflow: auto;
+  padding: 13px 15px;
+  border-radius: 9px;
+  background: #0f172a;
+  color: #e2e8f0;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 11.5px;
+  line-height: 1.55;
+  white-space: pre;
+}
+
+.skill-supporting {
+  margin-top: 14px;
+}
+
+.skill-supporting-file {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 9px 0;
+  border-top: 1px solid #eef2f7;
+  font-size: 12.5px;
+}
+
+.skill-file-path {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 11.5px;
+}
+
+.skill-settings-error {
+  margin-bottom: 10px;
+}
+
+.skill-setting-block {
+  padding: 12px 0;
+  border-bottom: 1px solid #eef2f7;
+}
+
+.skill-setting-block:last-child {
+  border-bottom: 0;
+  padding-bottom: 0;
+}
+
+.skill-setting-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.skill-setting-label {
+  font-weight: 650;
+  font-size: 12.5px;
+}
+
+.skill-setting-help {
+  margin-top: 3px;
+  color: #64748b;
+  font-size: 11.5px;
+  line-height: 1.45;
+}
+
+.skill-override-note {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 8px;
+  padding: 8px 9px;
+  border: 1px solid #eef2f7;
+  border-radius: 8px;
+  background: #fafcff;
+  font-size: 11.5px;
+  color: #64748b;
+}
+
+.skill-override-label {
+  font-weight: 700;
+  color: #475569;
+}
+
+.skill-delete-card .ant-card-body {
+  padding: 12px 16px;
+}
+
+.skill-delete-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.skill-danger-text {
+  color: #cf1322;
+}
+
+@media (max-width: 980px) {
+  .skill-settings-cols {
+    grid-template-columns: 1fr;
+  }
+  .skill-settings-side {
+    position: static;
+  }
+}
+
+/* ---------- Cluster skills modal ---------- */
+
+.cluster-skills-sub {
+  margin: 0 0 12px;
+  color: #64748b;
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.cluster-skills-error {
+  margin-bottom: 10px;
+}
+
+.cluster-skills-group {
+  margin-bottom: 12px;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+  overflow: hidden;
+}
+
+.cluster-skills-group:last-child {
+  margin-bottom: 0;
+}
+
+.cluster-skills-group-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 12px;
+  border-bottom: 1px solid #e2e8f0;
+  background: #fafcff;
+}
+
+.cluster-skills-group-title {
+  color: #64748b;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.cluster-skills-group-hint {
+  color: #64748b;
+  font-size: 11px;
+}
+
+.cluster-skills-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border-bottom: 1px solid #eef2f7;
+}
+
+.cluster-skills-row:last-child {
+  border-bottom: 0;
+}
+
+.cluster-skills-row.disabled {
+  background: #fafafa;
+}
+
+.cluster-skills-row.disabled .cluster-skills-name,
+.cluster-skills-row.disabled .cluster-skills-desc {
+  color: #94a3b8;
+}
+
+.cluster-skills-main {
+  flex: 1;
+  min-width: 0;
+}
+
+.cluster-skills-name {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  font-size: 12.5px;
+  font-weight: 650;
+}
+
+.cluster-skills-desc {
+  margin-top: 1px;
+  color: #64748b;
+  font-size: 11.5px;
+  line-height: 1.4;
+}
+
+.cluster-skills-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.cluster-skills-footer-buttons {
+  display: flex;
+  gap: 8px;
+  margin-left: auto;
+}

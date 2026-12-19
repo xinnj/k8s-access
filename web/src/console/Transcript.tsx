@@ -14,7 +14,14 @@ import MarkedText from './MarkedText';
 import Markdown from './MarkdownView';
 import TraceSteps from './TraceSteps';
 import { formatDateTime } from './formatTime';
-import { logSearchText, messageText, runSearchText, transcriptItems } from './transcriptModel';
+import {
+  logSearchText,
+  messageSkill,
+  messageText,
+  runSearchText,
+  transcriptItems,
+  type SkillLoad,
+} from './transcriptModel';
 import type { SearchMatch } from './useTranscriptSearch';
 
 /** The hover-only copy action under a user bubble. */
@@ -61,6 +68,8 @@ interface TranscriptProps {
   toolRuns: ToolRunDTO[];
   /** The conversation's stored log searches, interleaved after their tool calls. */
   logSearches?: LogSearchDTO[];
+  /** Skill loads that happened during the running turn, before the reload. */
+  liveSkills?: SkillLoad[];
   /** Lower-case search text; a card that contains it is forced open. */
   query?: string;
   /** The occurrence the search arrows are pointing at, so it can be focused. */
@@ -80,6 +89,7 @@ export default function Transcript({
   messages,
   toolRuns,
   logSearches = [],
+  liveSkills = [],
   query = '',
   activeMatch = null,
   aiEnabled = false,
@@ -88,7 +98,7 @@ export default function Transcript({
 }: TranscriptProps) {
   const t = useT();
   const { language } = useLanguage();
-  const items = transcriptItems(messages, toolRuns, logSearches);
+  const items = transcriptItems(messages, toolRuns, logSearches, liveSkills);
   const lastTraceId = [...items].reverse().find((item) => item.kind === 'trace')?.id ?? '';
   const needle = query.trim();
   const threadRef = useRef<HTMLDivElement | null>(null);
@@ -137,6 +147,17 @@ export default function Transcript({
           );
         }
 
+        if (item.kind === 'skill') {
+          return (
+            <div key={item.id} className="console-skill-line" role="note">
+              <span className="console-skill-line-icon" aria-hidden="true">✦</span>
+              {item.file
+                ? t.transcript.skillLoadedFile(item.name, item.file)
+                : t.transcript.skillLoaded(item.name)}
+            </div>
+          );
+        }
+
         if (item.kind === 'log') {
           const search = item.search;
           // The same text transcriptSearchItems indexes, so the occurrence numbers agree.
@@ -165,12 +186,18 @@ export default function Transcript({
         const activeOccurrence =
           activeMatch?.itemId === message.ID ? activeMatch.occurrence : null;
         const isUser = message.Role === 'user';
+        const pinnedSkill = isUser ? messageSkill(message.Content) : '';
         return (
           <div key={message.ID} className={`console-msg${isUser ? ' user' : ' assistant'}`}>
             {/* The user's input is a balloon; the assistant's answer is plain text.
                 The roles stay in the DOM for screen readers, visually hidden. */}
             {isUser ? (
               <>
+                {pinnedSkill !== '' ? (
+                  <span className="console-user-skill">
+                    <span aria-hidden="true">✦</span> {t.transcript.userSkill(pinnedSkill)}
+                  </span>
+                ) : null}
                 <div className={`console-bubble${hasMatch ? ' search-hit' : ''}`}>
                   <span className="console-who sr-only">{t.transcript.you}</span>
                   <p>

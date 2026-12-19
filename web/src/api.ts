@@ -363,6 +363,8 @@ export interface ChatMessageBody {
   content: string;
   timezone?: string;
   language?: string;
+  /** The skill name pinned for this turn, when any. */
+  skill?: string;
 }
 
 /** Mirrors the server rule: the first whitespace-separated token is kubectl or helm.
@@ -649,3 +651,154 @@ export async function testLogSource(
   });
 }
 
+
+// ---- Assistant skills --------------------------------------------------------------
+
+export interface ClusterSkillSummary {
+  name: string;
+  description: string;
+}
+
+export interface ClusterSkillsResponse {
+  enabled: boolean;
+  skills: ClusterSkillSummary[];
+}
+
+export async function fetchClusterSkills(clusterId: string): Promise<ClusterSkillsResponse> {
+  return api<ClusterSkillsResponse>(
+    `/api/v1/me/assistant/clusters/${encodeURIComponent(clusterId)}/skills`,
+  );
+}
+
+export interface AdminSkillFile {
+  path: string;
+  size: number;
+  content?: string;
+}
+
+export interface AdminSkillOverride {
+  id: string;
+  name: string;
+  included: boolean;
+}
+
+export interface AdminSkill {
+  id: string;
+  name: string;
+  description: string;
+  enabled: boolean;
+  global: boolean;
+  overrides: AdminSkillOverride[];
+  files: AdminSkillFile[];
+  total_bytes: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface SkillUploadInput {
+  file?: File;
+  content?: string;
+}
+
+export interface AdminClusterSkill {
+  id: string;
+  name: string;
+  description: string;
+  enabled: boolean;
+  global: boolean;
+  effective: boolean;
+  overridden: boolean;
+}
+
+/** Multipart requests must not carry Content-Type: the browser adds the boundary. */
+async function apiForm<T>(path: string, form: FormData, method: string): Promise<T> {
+  const headers = new Headers();
+  const token = csrfToken();
+  if (token) headers.set('X-CSRF-Token', token);
+  const response = await fetch(`${BASE_PATH}${path}`, {
+    method,
+    headers,
+    body: form,
+    credentials: 'same-origin',
+  });
+  if (!response.ok) {
+    let message = response.statusText || currentMessages().common.requestFailed;
+    try {
+      const body = await response.json();
+      if (body?.error) message = body.error;
+    } catch {
+      // Keep the status text.
+    }
+    throw new ApiError(response.status, message);
+  }
+  if (response.status === 204) {
+    return undefined as T;
+  }
+  return (await response.json()) as T;
+}
+
+function skillUploadForm(input: SkillUploadInput): FormData {
+  const form = new FormData();
+  if (input.file) {
+    form.append('file', input.file);
+  } else if (input.content !== undefined) {
+    form.append('content', input.content);
+  }
+  return form;
+}
+
+export async function fetchAdminSkills(): Promise<{ skills: AdminSkill[] }> {
+  return api<{ skills: AdminSkill[] }>('/api/v1/admin/skills');
+}
+
+export async function fetchAdminSkill(id: string): Promise<{ skill: AdminSkill }> {
+  return api<{ skill: AdminSkill }>(`/api/v1/admin/skills/${encodeURIComponent(id)}`);
+}
+
+export async function createAdminSkill(input: SkillUploadInput): Promise<{ skill: AdminSkill }> {
+  return apiForm<{ skill: AdminSkill }>('/api/v1/admin/skills', skillUploadForm(input), 'POST');
+}
+
+export async function replaceAdminSkill(
+  id: string,
+  input: SkillUploadInput,
+): Promise<{ skill: AdminSkill }> {
+  return apiForm<{ skill: AdminSkill }>(
+    `/api/v1/admin/skills/${encodeURIComponent(id)}`,
+    skillUploadForm(input),
+    'PUT',
+  );
+}
+
+export async function updateAdminSkillSettings(
+  id: string,
+  enabled: boolean,
+  global: boolean,
+): Promise<{ skill: AdminSkill }> {
+  return api<{ skill: AdminSkill }>(`/api/v1/admin/skills/${encodeURIComponent(id)}/settings`, {
+    method: 'PUT',
+    body: JSON.stringify({ enabled, global }),
+  });
+}
+
+export async function deleteAdminSkill(id: string): Promise<void> {
+  await api<void>(`/api/v1/admin/skills/${encodeURIComponent(id)}`, { method: 'DELETE' });
+}
+
+export async function fetchAdminClusterSkills(
+  clusterId: string,
+): Promise<{ skills: AdminClusterSkill[] }> {
+  return api<{ skills: AdminClusterSkill[] }>(
+    `/api/v1/admin/clusters/${encodeURIComponent(clusterId)}/skills`,
+  );
+}
+
+export async function saveAdminClusterSkills(
+  clusterId: string,
+  choices: { skill_id: string; enabled: boolean }[],
+): Promise<{ skills: AdminClusterSkill[] }> {
+  return api<{ skills: AdminClusterSkill[] }>(
+    `/api/v1/admin/clusters/${encodeURIComponent(clusterId)}/skills`,
+    { method: 'PUT', body: JSON.stringify({ skills: choices }) },
+  );
+}

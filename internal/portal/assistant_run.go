@@ -56,6 +56,7 @@ func (s *Server) handleAssistantSendMessage(w http.ResponseWriter, r *http.Reque
 		Content  string `json:"content"`
 		TimeZone string `json:"timezone"`
 		Language string `json:"language"`
+		Skill    string `json:"skill"`
 	}
 	if !readJSON(w, r, &request) {
 		return
@@ -98,7 +99,7 @@ func (s *Server) handleAssistantSendMessage(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
-	s.startChatRun(w, r, conversation, user, content, "", timeZone, language, providerImpl, "chat", meta)
+	s.startChatRun(w, r, conversation, user, content, "", timeZone, language, providerImpl, "chat", meta, strings.TrimSpace(request.Skill))
 }
 
 // startChatRun claims the run slot, opens the SSE stream, stores the user turn and runs the
@@ -106,7 +107,20 @@ func (s *Server) handleAssistantSendMessage(w http.ResponseWriter, r *http.Reque
 // the chat handler and the analyze handler so both obey the same slot and streaming rules.
 func (s *Server) startChatRun(w http.ResponseWriter, r *http.Request,
 	conversation *store.Conversation, user *store.User, content, displayText, timeZone, language string,
-	providerImpl provider.Provider, kind string, meta assistantProviderMeta) {
+	providerImpl provider.Provider, kind string, meta assistantProviderMeta, pinnedSkill string) {
+	var selected *assistant.SelectedSkill
+	if pinnedSkill != "" {
+		var err error
+		selected, err = s.resolveSelectedSkill(r.Context(), user.ID, conversation.ClusterID, pinnedSkill)
+		if errors.Is(err, errSkillNotAvailable) {
+			writeError(w, http.StatusBadRequest, "skill is not available")
+			return
+		}
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "could not load the skill")
+			return
+		}
+	}
 	conversationID := conversation.ID
 	providerImpl = s.withDebugCapture(providerImpl, conversationID, kind, meta)
 
@@ -161,7 +175,14 @@ func (s *Server) startChatRun(w http.ResponseWriter, r *http.Request,
 		s.logger.Warn("log search unavailable", "cluster", conversation.ClusterName, "error", err)
 		logTool = nil
 	}
-	systemPrompt := assistant.SystemPrompt(s.promptContext(ctx, user, conversation, logTool, language))
+	// Skills degrade like log search: a lookup failure warns and runs without them.
+	skillTool, skillCatalog, err := s.skillToolFor(ctx, user, conversation)
+	if err != nil {
+		s.logger.Warn("skills unavailable", "cluster", conversation.ClusterName, "error", err)
+		skillTool = nil
+		skillCatalog = nil
+	}
+	systemPrompt := assistant.SystemPrompt(s.promptContext(ctx, user, conversation, logTool, language, skillCatalog, selected))
 	messages, err := s.conversationMessages(ctx, conversation.ID)
 	if err != nil {
 		emit(assistant.Event{Type: "error", Reason: "could not load the conversation"})
@@ -172,6 +193,10 @@ func (s *Server) startChatRun(w http.ResponseWriter, r *http.Request,
 		// Presentation only: the provider adapters never read this field, so the model
 		// still receives the full prompt in `text`.
 		block["display_text"] = displayText
+	}
+	if pinnedSkill != "" {
+		// Presentation only, like display_text: the transcript draws a skill chip.
+		block["skill"] = pinnedSkill
 	}
 	if _, err := s.db.AppendMessage(ctx, store.NewMessage{
 		ConversationID: conversation.ID, Role: "user",
@@ -217,6 +242,7 @@ func (s *Server) startChatRun(w http.ResponseWriter, r *http.Request,
 		Confirmer:     confirmer,
 		Tools:         sink,
 		Logs:          logTool,
+		Skills:        skillTool,
 		Emit:          emit,
 		MaxTokens:     maxTokens,
 		Timeout:       runLimits.Timeout,
@@ -450,14 +476,84 @@ func (s *Server) providerFromSettings(settings store.LLMSettings, apiKey string)
 	}
 }
 
+// skillsAccessFor reports whether the user may use skills on this cluster: a skills or
+// cluster-admin grant on an enabled, Ready cluster.
+func (s *Server) skillsAccessFor(ctx context.Context, userID, clusterID uuid.UUID) (bool, error) {
+	grants, err := s.db.ListUserClusterGrants(ctx, userID)
+	if err != nil {
+		return false, err
+	}
+	for _, grant := range grants {
+		if grant.ClusterID != clusterID || grant.ClusterDisabled || grant.ValidationState != store.ValidationReady {
+			continue
+		}
+		if grant.Profile == store.ProfileSkills || grant.Profile == store.ProfileClusterAdmin {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// skillToolFor prepares the load_skill tool and prompt catalog for one run.
+func (s *Server) skillToolFor(ctx context.Context, user *store.User, conversation *store.Conversation) (*assistant.SkillTool, []assistant.SkillContext, error) {
+	allowed, err := s.skillsAccessFor(ctx, user.ID, conversation.ClusterID)
+	if err != nil || !allowed {
+		return nil, nil, err
+	}
+	skills, err := s.db.ListEffectiveSkills(ctx, conversation.ClusterID)
+	if err != nil {
+		return nil, nil, err
+	}
+	if len(skills) == 0 {
+		return nil, nil, nil
+	}
+	docs := make([]assistant.SkillDoc, 0, len(skills))
+	catalog := make([]assistant.SkillContext, 0, len(skills))
+	for _, skill := range skills {
+		docs = append(docs, assistant.SkillDoc{
+			Name: skill.Name, Description: skill.Description, Body: skill.Body, Files: skill.Files,
+		})
+		catalog = append(catalog, assistant.SkillContext{Name: skill.Name, Description: skill.Description})
+	}
+	clusterID := conversation.ClusterID
+	tool := &assistant.SkillTool{
+		Skills: docs,
+		ReadFile: func(ctx context.Context, skill, file string) (string, error) {
+			return s.db.ReadSkillFile(ctx, clusterID, skill, file)
+		},
+	}
+	return tool, catalog, nil
+}
+
+// resolveSelectedSkill validates a pinned skill for a cluster.
+func (s *Server) resolveSelectedSkill(ctx context.Context, userID, clusterID uuid.UUID, name string) (*assistant.SelectedSkill, error) {
+	allowed, err := s.skillsAccessFor(ctx, userID, clusterID)
+	if err != nil {
+		return nil, err
+	}
+	if !allowed {
+		return nil, errSkillNotAvailable
+	}
+	skill, err := s.db.GetEffectiveSkill(ctx, clusterID, name)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return nil, errSkillNotAvailable
+		}
+		return nil, err
+	}
+	return &assistant.SelectedSkill{Name: skill.Name, Body: skill.Body, Files: skill.Files}, nil
+}
+
 // promptContext rebuilds the live grant data for the system prompt. logTool is nil
 // when the run has no log search, and the prompt's Logs section stays absent.
-func (s *Server) promptContext(ctx context.Context, user *store.User, conversation *store.Conversation, logTool *assistant.LogTool, language string) assistant.PromptContext {
+func (s *Server) promptContext(ctx context.Context, user *store.User, conversation *store.Conversation, logTool *assistant.LogTool, language string, skills []assistant.SkillContext, selected *assistant.SelectedSkill) assistant.PromptContext {
 	prompt := assistant.PromptContext{
 		UserEmail:       user.Email,
 		UserDisplayName: user.DisplayName,
 		ClusterName:     conversation.ClusterName,
 		Language:        language,
+		Skills:          skills,
+		SelectedSkill:   selected,
 	}
 	if logTool != nil {
 		prompt.Logs = &assistant.LogContext{
@@ -511,6 +607,12 @@ const clearedOutputMarker = "[older command output cleared from context]"
 // clearedLogSearchMarker replaces an old log-search result in the provider history.
 const clearedLogSearchMarker = "[older log search results cleared from context]"
 
+// clearedSkillMarker replaces an old load_skill result in the provider history.
+const clearedSkillMarker = "[older skill content cleared from context]"
+
+// errSkillNotAvailable marks a pinned skill the user cannot use on this cluster.
+var errSkillNotAvailable = errors.New("skill is not available")
+
 // missingLogSearchMarker stands in for a search_logs result whose stored row is missing.
 const missingLogSearchMarker = "[log search result is not available]"
 
@@ -557,7 +659,7 @@ func (s *Server) conversationMessages(ctx context.Context, conversationID uuid.U
 			}
 		}
 	}
-	replayed := recentReplayIDs(result, byToolCall, logsByToolCall)
+	replayed := recentReplayIDs(result, byToolCall, logsByToolCall, toolNames)
 
 	for i := range result {
 		for j := range result[i].Content {
@@ -569,6 +671,18 @@ func (s *Server) conversationMessages(ctx context.Context, conversationID uuid.U
 				continue
 			}
 			if block.Type != "tool_result" {
+				continue
+			}
+			if toolNames[block.ToolCallID] == assistant.SkillToolName {
+				if block.IsError {
+					// Failed loads are short tool errors; keep them as stored.
+					continue
+				}
+				if !replayed[block.ToolCallID] {
+					block.Text = clearedSkillMarker
+				} else {
+					block.Text = assistant.Excerpt(block.Text, 16*1024, 16*1024)
+				}
 				continue
 			}
 			if search, ok := logsByToolCall[block.ToolCallID]; ok {
@@ -619,7 +733,7 @@ func (s *Server) conversationMessages(ctx context.Context, conversationID uuid.U
 // full: the newest maxReplayedToolOutputs replayable results, commands and log searches
 // sharing one budget. A result that would only replay a marker does not consume a slot.
 func recentReplayIDs(messages []provider.Message, byToolCall map[string]store.ToolRun,
-	logsByToolCall map[string]store.LogSearch) map[string]bool {
+	logsByToolCall map[string]store.LogSearch, toolNames map[string]string) map[string]bool {
 	recent := make(map[string]bool, maxReplayedToolOutputs)
 	for i := len(messages) - 1; i >= 0 && len(recent) < maxReplayedToolOutputs; i-- {
 		blocks := messages[i].Content
@@ -628,6 +742,12 @@ func recentReplayIDs(messages []provider.Message, byToolCall map[string]store.To
 				continue
 			}
 			id := blocks[j].ToolCallID
+			if toolNames[id] == assistant.SkillToolName {
+				if !blocks[j].IsError {
+					recent[id] = true
+				}
+				continue
+			}
 			if search, ok := logsByToolCall[id]; ok {
 				if search.Status == "finished" {
 					recent[id] = true

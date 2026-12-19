@@ -32,17 +32,37 @@ export function messageText(content: unknown): string {
   return content.map(blockText).filter(Boolean).join('\n');
 }
 
+/** The skill a user message pinned, stored on the user text block. */
+export function messageSkill(content: unknown): string {
+  const blocks = Array.isArray(content) ? content : [content];
+  for (const block of blocks) {
+    if (!block || typeof block !== 'object') continue;
+    const record = block as Record<string, unknown>;
+    const value = record.skill ?? record.Skill;
+    if (typeof value === 'string' && value.trim() !== '') return value.trim();
+  }
+  return '';
+}
+
 export interface TraceStep {
   /** The run's step id (`thinking-<run id>`), used by search. */
   id: string;
   text: string;
 }
 
+/** One load_skill call shown in the transcript: live from the event, stored derived. */
+export interface SkillLoad {
+  toolCallID: string;
+  name: string;
+  file: string;
+}
+
 export type ThreadItem =
   | { kind: 'message'; message: ConsoleMessage }
   | { kind: 'trace'; id: string; steps: TraceStep[] }
   | { kind: 'run'; run: ToolRunDTO }
-  | { kind: 'log'; search: LogSearchDTO };
+  | { kind: 'log'; search: LogSearchDTO }
+  | { kind: 'skill'; id: string; name: string; file: string };
 
 /**
  * Marks the runs whose card must not render. A card belongs to the user-visible result:
@@ -103,30 +123,33 @@ function createdAt(value: string | undefined): number {
   return Number.isNaN(parsed) ? Number.POSITIVE_INFINITY : parsed;
 }
 
-/** One tool call in a message, with the purpose sentence the model wrote for it. */
+/** One tool call in a message, with the purpose sentence and skill arguments. */
 interface ToolCall {
   id: string;
   purpose: string;
+  toolName: string;
+  skillName: string;
+  skillFile: string;
 }
 
-/**
- * The purpose a stored tool call carries in its input. The provider block keeps the
- * tool's arguments as an `Input` object whose keys are the schema's field names, so a
- * log search's sentence is still available after a reload (the stored row has no
- * purpose column of its own). A string input is accepted too, in case an older row
- * stored the arguments unparsed.
- */
-function toolCallPurpose(record: Record<string, unknown>): string {
+/** The parsed arguments of a stored tool call block, as an object when readable. */
+function toolCallInput(record: Record<string, unknown>): Record<string, unknown> | null {
   let input: unknown = record.Input ?? record.input;
   if (typeof input === 'string') {
     try {
       input = JSON.parse(input) as unknown;
     } catch {
-      return '';
+      return null;
     }
   }
-  if (!input || typeof input !== 'object') return '';
-  const purpose = (input as Record<string, unknown>).purpose;
+  if (!input || typeof input !== 'object') return null;
+  return input as Record<string, unknown>;
+}
+
+function toolCallPurpose(record: Record<string, unknown>): string {
+  const input = toolCallInput(record);
+  if (!input) return '';
+  const purpose = input.purpose;
   return typeof purpose === 'string' ? purpose.trim() : '';
 }
 
@@ -139,9 +162,37 @@ function toolCalls(content: unknown): ToolCall[] {
     const record = block as Record<string, unknown>;
     if (blockType(record) !== 'tool_call') continue;
     const id = String(record.ToolCallID ?? record.tool_call_id ?? '');
-    if (id !== '') calls.push({ id, purpose: toolCallPurpose(record) });
+    if (id === '') continue;
+    const input = toolCallInput(record);
+    const rawName = input?.name;
+    const rawFile = input?.file;
+    calls.push({
+      id,
+      purpose: toolCallPurpose(record),
+      toolName: String(record.ToolName ?? record.tool_name ?? ''),
+      skillName: typeof rawName === 'string' ? rawName.trim() : '',
+      skillFile: typeof rawFile === 'string' ? rawFile.trim() : '',
+    });
   }
   return calls;
+}
+
+/** Whether each tool call's stored tool_result is an error. Missing results are absent. */
+function toolResultErrors(messages: ConsoleMessage[]): Map<string, boolean> {
+  const states = new Map<string, boolean>();
+  for (const message of messages) {
+    if (!Array.isArray(message.Content)) continue;
+    for (const block of message.Content) {
+      if (!block || typeof block !== 'object') continue;
+      const record = block as Record<string, unknown>;
+      if (blockType(record) !== 'tool_result') continue;
+      const id = String(record.ToolCallID ?? record.tool_call_id ?? '');
+      if (id === '') continue;
+      const isError = record.IsError === true || record.is_error === true;
+      states.set(id, isError || (states.get(id) ?? false));
+    }
+  }
+  return states;
 }
 
 /** The step sentence the run announced, then its card unless it is an intermediate step. */
@@ -251,8 +302,10 @@ export function transcriptItems(
   messages: ConsoleMessage[],
   toolRuns: ToolRunDTO[],
   logSearches: LogSearchDTO[] = [],
+  liveSkills: SkillLoad[] = [],
 ): ThreadItem[] {
   const sortedMessages = [...messages].sort((left, right) => left.Seq - right.Seq);
+  const resultErrors = toolResultErrors(sortedMessages);
   // A denied run was canceled at the confirmation card and never executed. The row stays
   // in the database for history, but a card here would read as if the command ran.
   const sortedRuns = toolRuns
@@ -329,12 +382,31 @@ export function transcriptItems(
         items.push(...logItems(search, call.purpose));
         placedLogs.add(search.id);
       }
+      if (call.toolName === 'load_skill' && call.skillName !== '') {
+        if (resultErrors.get(call.id) === false) {
+          items.push({
+            kind: 'skill',
+            id: `skill-${call.id}`,
+            name: call.skillName,
+            file: call.skillFile,
+          });
+        }
+      }
     }
   }
   while (cardIndex < cards.length) {
     const card = cards[cardIndex];
     items.push(...(card.kind === 'run' ? runItems(card.run) : logItems(card.search, '')));
     cardIndex += 1;
+  }
+  for (const live of liveSkills) {
+    if (live.name.trim() === '') continue;
+    items.push({
+      kind: 'skill',
+      id: `live-skill-${live.toolCallID}`,
+      name: live.name,
+      file: live.file,
+    });
   }
   return groupSteps(hideEarlierLogCards(items));
 }
@@ -376,6 +448,7 @@ export function transcriptSearchItems(
       items.push({ kind: 'output', id: item.search.id, text: logSearchText(item.search) });
       continue;
     }
+    if (item.kind === 'skill') continue;
     items.push({ kind: 'output', id: item.run.ID, text: runSearchText(item.run) });
   }
   return items;

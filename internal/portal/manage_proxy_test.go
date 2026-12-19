@@ -1303,3 +1303,28 @@ func TestManageScopeScriptSyncsHeadlampLanguage(t *testing.T) {
 		}
 	}
 }
+
+// TestManageProxySkillsOnlyGrantIsForbidden proves a skills-only grant gets the Console
+// but not Manage.
+func TestManageProxySkillsOnlyGrantIsForbidden(t *testing.T) {
+	upstream := newManageUpstream(t, http.StatusOK, "upstream body")
+	ts := newManageTestServer(t, upstream)
+	loginManageTestUser(t, ts)
+	admin, group := manageAdminAndGroup(t, ts)
+	grantManageClusterWithProfile(t, ts, group.ID, "skills-only", store.ValidationReady, false, store.ProfileSkills)
+
+	target := ts.baseURL + "/headlamp/clusters/skills-only/api/v1/pods"
+	resp, body := doManageRequest(t, ts.client, target, http.MethodGet, nil)
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("status = %d, want 403", resp.StatusCode)
+	}
+	if !strings.Contains(body, "no access") {
+		t.Fatalf("body = %q, want a no-access error", body)
+	}
+	if requests := upstream.requests(); len(requests) != 0 {
+		t.Fatalf("Headlamp upstream received %d requests, want 0", len(requests))
+	}
+	if got := countManageTokenRows(t, ts.db, admin.ID); got != 0 {
+		t.Fatalf("manage rows = %d after a rejected request, want 0", got)
+	}
+}

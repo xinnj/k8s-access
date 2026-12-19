@@ -5,6 +5,7 @@ const colors: Record<string, string> = {
   read: 'blue',
   write: 'gold',
   execute: 'purple',
+  skills: 'cyan',
   'cluster-admin': 'red',
 };
 
@@ -14,6 +15,7 @@ export default function ProfileTag({ profile }: { profile: string }) {
     read: t.profile.read,
     write: t.profile.write,
     execute: t.profile.execute,
+    skills: t.profile.skills,
     'cluster-admin': t.profile['cluster-admin'],
   };
   return (

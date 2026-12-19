@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { ConsoleMessage, LogSearchDTO, ToolRunDTO } from '../api';
-import { messageText, transcriptItems, transcriptSearchItems, visibleRuns } from './transcriptModel.ts';
+import { messageSkill, messageText, transcriptItems, transcriptSearchItems, visibleRuns } from './transcriptModel.ts';
 
 function toolRun(overrides: Partial<ToolRunDTO> = {}): ToolRunDTO {
   return {
@@ -64,6 +64,7 @@ function renderedSummary(items: ReturnType<typeof transcriptItems>): string[] {
       if (item.kind === 'trace') return `trace:${item.steps.map((step) => step.text).join('|')}`;
       if (item.kind === 'run') return 'run';
       if (item.kind === 'log') return `log:${item.search.id}`;
+      if (item.kind === 'skill') return `skill:${item.name}`;
       return `${item.message.Role}:${messageText(item.message.Content)}`;
     });
 }
@@ -617,4 +618,108 @@ test('messageText prefers display_text over the full prompt', () => {
 test('messageText falls back to lowercase and uppercase text', () => {
   assert.equal(messageText([{ type: 'text', text: 'hello' }]), 'hello');
   assert.equal(messageText([{ type: 'text', Text: 'hello' }]), 'hello');
+});
+
+function skillCallMessage(): ConsoleMessage {
+  return {
+    ID: 'skill-call',
+    Role: 'assistant',
+    Seq: 2,
+    CreatedAt: '2026-12-19T10:00:02Z',
+    Content: [
+      {
+        Type: 'tool_call',
+        ToolCallID: 'tc1',
+        ToolName: 'load_skill',
+        Input: { name: 'checkout', file: '' },
+      },
+    ],
+  };
+}
+
+function skillResultMessage(isError: boolean): ConsoleMessage {
+  return {
+    ID: 'skill-result',
+    Role: 'user',
+    Seq: 3,
+    CreatedAt: '2026-12-19T10:00:03Z',
+    Content: [{ Type: 'tool_result', ToolCallID: 'tc1', Text: 'body', IsError: isError }],
+  };
+}
+
+test('messageSkill reads the stored skill field', () => {
+  assert.equal(
+    messageSkill([{ type: 'text', text: 'hi', skill: 'checkout' }]),
+    'checkout',
+  );
+  assert.equal(messageSkill([{ type: 'text', text: 'hi' }]), '');
+  assert.equal(messageSkill('plain'), '');
+});
+
+test('a successful load_skill call renders a skill item where it was announced', () => {
+  const items = transcriptItems(
+    [userMessage(), skillCallMessage(), skillResultMessage(false)],
+    [],
+    [],
+  );
+  const skills = items.filter((item) => item.kind === 'skill');
+  assert.equal(skills.length, 1);
+  assert.deepEqual(items.find((item) => item.kind === 'skill'), {
+    kind: 'skill',
+    id: 'skill-tc1',
+    name: 'checkout',
+    file: '',
+  });
+});
+
+test('a supporting file path is shown and failed or missing results render nothing', () => {
+  const withFile = transcriptItems(
+    [
+      userMessage(),
+      {
+        ...skillCallMessage(),
+        Content: [
+          {
+            Type: 'tool_call',
+            ToolCallID: 'tc1',
+            ToolName: 'load_skill',
+            Input: { name: 'checkout', file: 'references/runbook.md' },
+          },
+        ],
+      },
+      skillResultMessage(false),
+    ],
+    [],
+    [],
+  );
+  const item = withFile.find((entry) => entry.kind === 'skill');
+  assert.equal(item && item.kind === 'skill' ? item.file : '', 'references/runbook.md');
+
+  const failed = transcriptItems(
+    [userMessage(), skillCallMessage(), skillResultMessage(true)],
+    [],
+    [],
+  );
+  assert.equal(failed.filter((entry) => entry.kind === 'skill').length, 0);
+
+  const missing = transcriptItems([userMessage(), skillCallMessage()], [], []);
+  assert.equal(missing.filter((entry) => entry.kind === 'skill').length, 0);
+});
+
+test('live skill loads append as items and search ignores skill items', () => {
+  const items = transcriptItems([userMessage()], [], [], [
+    { toolCallID: 'live-1', name: 'checkout', file: '' },
+  ]);
+  assert.deepEqual(items[items.length - 1], {
+    kind: 'skill',
+    id: 'live-skill-live-1',
+    name: 'checkout',
+    file: '',
+  });
+  const searched = transcriptSearchItems(
+    [userMessage(), skillCallMessage(), skillResultMessage(false)],
+    [],
+    [],
+  );
+  assert.equal(searched.some((entry) => entry.id.startsWith('skill-')), false);
 });

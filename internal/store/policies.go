@@ -19,6 +19,7 @@ const (
 	ProfileWrite        Profile = "write"
 	ProfileExecute      Profile = "execute"
 	ProfileLogSearch    Profile = "log-search"
+	ProfileSkills       Profile = "skills"
 	ProfileClusterAdmin Profile = "cluster-admin"
 )
 

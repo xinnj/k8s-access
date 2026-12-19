@@ -56,6 +56,10 @@ type Event struct {
 	// display command only when it is a follow: any other display command may still be an
 	// intermediate step, and its card waits until the turn proves it was the last one.
 	Follow bool `json:"follow,omitempty"`
+	// Skill and SkillFile belong to the skill_loaded event: the skill loaded and the
+	// supporting file path, empty when SKILL.md was loaded.
+	Skill     string `json:"skill,omitempty"`
+	SkillFile string `json:"skill_file,omitempty"`
 }
 
 // ConfirmRequest is a mutation awaiting the user's decision.
@@ -93,7 +97,9 @@ type AgentConfig struct {
 	Confirmer Confirmer
 	Tools     ToolSink
 	// Logs enables the search_logs tool. Nil keeps the tool list unchanged.
-	Logs     *LogTool
+	Logs *LogTool
+	// Skills enables the load_skill tool. Nil keeps the tool list unchanged.
+	Skills   *SkillTool
 	Emit     func(Event)
 	MaxTurns int
 	// MaxTokens is the per-response output cap; zero means 4096.
@@ -137,7 +143,11 @@ func RunAgent(ctx context.Context, cfg AgentConfig) ([]provider.Message, error) 
 		}
 		tools = append(tools, logToolDefinition())
 	}
+	if cfg.Skills != nil && len(cfg.Skills.Skills) > 0 {
+		tools = append(tools, skillToolDefinition())
+	}
 	searches := 0
+	var skillState skillLoadState
 	logSearchUnavailable := false
 
 	for turn := 0; turn < maxTurns; turn++ {
@@ -171,6 +181,10 @@ func RunAgent(ctx context.Context, cfg AgentConfig) ([]provider.Message, error) 
 
 		var results []provider.Block
 		for _, call := range calls {
+			if call.ToolName == SkillToolName {
+				results = append(results, runLoadSkill(ctx, cfg, call, &skillState, emit))
+				continue
+			}
 			if call.ToolName == logToolName {
 				if cfg.Logs == nil {
 					logSearchUnavailable = true

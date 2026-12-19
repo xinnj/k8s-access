@@ -9,10 +9,12 @@ import {
   isTypedCommand,
   stopConversation,
   type ChatMessageBody,
+  type ClusterSkillSummary,
   type ToolRunDTO,
 } from '../api';
 import { useLanguage, useT } from '../i18n';
 import { commandPhase } from './composerPhase';
+import { filterSkills, slashQuery, stepHighlight } from './skillMenu';
 import { streamAssistant, type ConsoleEvent } from './sse';
 
 interface ComposerProps {
@@ -26,6 +28,8 @@ interface ComposerProps {
   /** The command whose output is attached; Send carries the user's question with it. */
   quotedRun?: ToolRunDTO | null;
   onClearQuote?: (runId: string) => void;
+  /** Effective skills for this cluster; empty when unavailable or not allowed. */
+  skills?: ClusterSkillSummary[];
   /** True when the transcript holds a run still marked running (another tab, or before
    * a reload). Stop must stay reachable even though this tab has no stream to end. */
   hasRunningRun?: boolean;
@@ -34,7 +38,7 @@ interface ComposerProps {
   commandRunning?: boolean;
   /** Called with the text of a send, so the transcript can show it at once instead of
    * waiting for the stream to end and reload. */
-  onSent?: (text: string) => void;
+  onSent?: (text: string, skill?: string) => void;
   /**
    * Creates and opens a conversation when the user sends with none open. The first
    * message then goes into that conversation, so the transcript and live card exist
@@ -68,6 +72,7 @@ export default function Composer({
   predictionKey = '',
   quotedRun = null,
   onClearQuote,
+  skills = [],
   hasRunningRun = false,
   commandRunning = false,
   onSent,
@@ -92,6 +97,9 @@ export default function Composer({
   const [historyIndex, setHistoryIndex] = useState(-1);
   const draft = useRef('');
   const inputRef = useRef<TextAreaRef>(null);
+  const [pinnedSkill, setPinnedSkill] = useState('');
+  const [menuHighlight, setMenuHighlight] = useState(0);
+  const [menuDismissed, setMenuDismissed] = useState(false);
   // The latest text, readable when a long-running stream finishes: only the send that
   // finished may clear the box.
   const textRef = useRef('');
@@ -145,6 +153,24 @@ export default function Composer({
   // otherwise it would flip from "Command" to "Ask the AI" as soon as the text goes.
   const commandMode = busy ? busyKind === 'command' : command;
   const trimmed = text.trim();
+  const skillQuery = !busy && !command ? slashQuery(text) : null;
+  const filteredSkills = useMemo(
+    () => (skillQuery === null ? [] : filterSkills(skills, skillQuery)),
+    [skills, skillQuery],
+  );
+  const skillMenuOpen = skillQuery !== null && !menuDismissed && filteredSkills.length > 0;
+
+  // A pinned skill that is no longer offered (admin disabled it, or the cluster changed)
+  // must not stay attached.
+  useEffect(() => {
+    if (pinnedSkill !== '' && !skills.some((skill) => skill.name === pinnedSkill)) {
+      setPinnedSkill('');
+    }
+  }, [skills, pinnedSkill]);
+  useEffect(() => {
+    setPinnedSkill('');
+    setMenuDismissed(false);
+  }, [clusterId]);
 
   // A model turn that runs a command is in the command phase too: the live card is the
   // evidence, whatever route the turn started on.
@@ -177,6 +203,17 @@ export default function Composer({
         ? t.composer.modeAsk
         : t.composer.modeAiOff;
 
+  const pinSkill = (name: string) => {
+    setText('');
+    setPinnedSkill(name);
+    setMenuHighlight(0);
+    setMenuDismissed(false);
+    setPrediction('');
+    setHistoryIndex(-1);
+    draft.current = '';
+    inputRef.current?.focus();
+  };
+
   const send = async () => {
     // Stop is the only action while a run is in flight; Enter must not start a second
     // stream the server would reject.
@@ -189,12 +226,15 @@ export default function Composer({
         setNotice(t.composer.noticeStartFirst);
         return;
       }
+      const skillName = pinnedSkill;
+      setPinnedSkill('');
       await post(
         `/api/v1/me/assistant/conversations/${conversationId}/tool-runs/${quotedRun.ID}/analyze`,
-        { question: trimmed, language },
+        { question: trimmed, language, ...(skillName ? { skill: skillName } : {}) },
         trimmed,
         'chat',
         quotedRun.ID,
+        skillName,
       );
       return;
     }
@@ -225,12 +265,22 @@ export default function Composer({
     if (!aiEnabled) return;
     // The browser's IANA zone lets the assistant phrase log times in the user's clock.
     // Older servers ignore the field.
+    const skillName = pinnedSkill;
+    setPinnedSkill('');
     const body: ChatMessageBody = {
       content: trimmed,
       timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
       language,
+      ...(skillName ? { skill: skillName } : {}),
     };
-    await post(`/api/v1/me/assistant/conversations/${target}/messages`, body, trimmed, 'chat');
+    await post(
+      `/api/v1/me/assistant/conversations/${target}/messages`,
+      body,
+      trimmed,
+      'chat',
+      undefined,
+      skillName,
+    );
   };
 
   // Stops the conversation's active run: a follow stream (logs -f, get -w) or a long
@@ -261,13 +311,14 @@ export default function Composer({
     sentText: string,
     kind: 'command' | 'chat',
     runId?: string,
+    skill?: string,
   ) => {
     const refillsAtStart = refillNonce.current;
     setBusy(true);
     setBusyKind(kind);
     // Show the sent text in the conversation immediately; the server's copy replaces it
     // when the stream closes and the transcript reloads.
-    if (sentText.trim() !== '') onSent?.(sentText);
+    if (sentText.trim() !== '') onSent?.(sentText, kind === 'chat' ? skill : undefined);
     // The text now lives in the transcript, so the box empties at once. That is also
     // what lets the running placeholder be seen: a filled box hides it. Only a draft,
     // a refill or a restore may fill the box again while this send is open.
@@ -332,6 +383,29 @@ export default function Composer({
   // multi-line editing still works. Right accepts the placeholder prediction.
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (event.shiftKey || event.altKey || event.ctrlKey || event.metaKey) return;
+    if (skillMenuOpen) {
+      if (event.key === 'ArrowDown') {
+        event.preventDefault();
+        setMenuHighlight((current) => stepHighlight(current, 1, filteredSkills.length));
+        return;
+      }
+      if (event.key === 'ArrowUp') {
+        event.preventDefault();
+        setMenuHighlight((current) => stepHighlight(current, -1, filteredSkills.length));
+        return;
+      }
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        setMenuDismissed(true);
+        return;
+      }
+      if (event.key === 'Enter') {
+        event.preventDefault();
+        const picked = filteredSkills[menuHighlight] ?? filteredSkills[0];
+        if (picked) pinSkill(picked.name);
+        return;
+      }
+    }
     if (event.key === 'ArrowRight' && text === '' && prediction !== '' && !quotedRun) {
       event.preventDefault();
       setText(prediction);
@@ -382,18 +456,44 @@ export default function Composer({
           </button>
         </div>
       ) : null}
+      {skillMenuOpen ? (
+        <div className="skill-menu" role="listbox" aria-label={t.composer.pickSkill}>
+          <div className="skill-menu-head">{t.composer.skillMenuTitle}</div>
+          {filteredSkills.map((skill, index) => (
+            <div
+              key={skill.name}
+              role="option"
+              aria-selected={index === menuHighlight}
+              className={`skill-menu-row${index === menuHighlight ? ' active' : ''}`}
+              onMouseDown={(event) => event.preventDefault()}
+              onMouseEnter={() => setMenuHighlight(index)}
+              onClick={() => pinSkill(skill.name)}
+            >
+              <span className="skill-menu-spark" aria-hidden="true">✦</span>
+              <span className="skill-menu-name">{skill.name}</span>
+              <span className="skill-menu-desc">{skill.description}</span>
+            </div>
+          ))}
+          <div className="skill-menu-foot">{t.composer.skillMenuHint}</div>
+        </div>
+      ) : null}
       <Input.TextArea
         ref={inputRef}
         aria-label={t.composer.inputAria}
         placeholder={placeholder}
         value={text}
-        onChange={(event) => setText(event.target.value)}
+        onChange={(event) => {
+          setText(event.target.value);
+          setMenuHighlight(0);
+          setMenuDismissed(false);
+        }}
         autoSize={{ minRows: 2, maxRows: 6 }}
         onKeyDown={onKeyDown}
         onPressEnter={(event) => {
           // Shift+Enter is the browser's own line break. Chrome ignores Option+Enter in a
           // textarea, so Alt+Enter inserts the newline by hand at the caret.
           if (event.shiftKey) return;
+          if (skillMenuOpen) return;
           if (event.altKey) {
             event.preventDefault();
             const target = event.target as HTMLTextAreaElement;
@@ -412,7 +512,21 @@ export default function Composer({
       />
       {notice ? <Alert type="info" showIcon message={notice} /> : null}
       <div className="console-composer-row">
-        <span className={`console-mode${command ? ' cmd' : ''}`}>{modeLabel}</span>
+        <div className="console-mode-group">
+          <span className={`console-mode${command ? ' cmd' : ''}`}>{modeLabel}</span>
+          {pinnedSkill !== '' && !command ? (
+            <span className="composer-pinned-tag">
+              <span aria-hidden="true">✦</span> {pinnedSkill}
+              <button
+                type="button"
+                aria-label={t.composer.removeSkill}
+                onClick={() => setPinnedSkill('')}
+              >
+                ×
+              </button>
+            </span>
+          ) : null}
+        </div>
         {/* One right-aligned group: Stop sits immediately left of the primary button. */}
         <div className="console-actions">
           {(busy || hasRunningRun) && conversationId ? (

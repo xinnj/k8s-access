@@ -125,6 +125,7 @@ test('a log-search-only grant with no console offers nothing', () => {
 test('read permission comes from profiles that include the read rules', () => {
   assert.equal(hasReadPermission([]), false);
   assert.equal(hasReadPermission([{ profile: 'log-search' }]), false);
+  assert.equal(hasReadPermission([{ profile: 'skills' }]), false);
   for (const profile of ['read', 'write', 'execute', 'cluster-admin']) {
     assert.equal(hasReadPermission([{ profile }]), true, profile);
   }

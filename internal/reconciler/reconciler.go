@@ -290,6 +290,10 @@ func (r *Reconciler) put(ctx context.Context, backend Backend, want Object, exis
 func desiredObjects(cluster *store.Cluster, grants []store.ClusterGrant) map[string]Object {
 	desired := make(map[string]Object)
 	for _, grant := range grants {
+		if grant.Profile == store.ProfileSkills {
+			// Skills is a console-only profile with no backend RBAC.
+			continue
+		}
 		profile := string(grant.Profile)
 		if profile == "" {
 			continue

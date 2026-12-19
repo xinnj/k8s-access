@@ -18,6 +18,7 @@ import { PlusOutlined } from '@ant-design/icons';
 import type { ColumnsType } from 'antd/es/table';
 import PageHeader from '../components/PageHeader';
 import LogSourceModal from './LogSourceModal';
+import ClusterSkillsModal from './ClusterSkillsModal';
 import { ApiError, api, copyText, type Cluster, type Policy } from '../api';
 import { useLanguage, useT } from '../i18n';
 
@@ -56,6 +57,7 @@ export default function ClustersPage({ onSessionExpired }: ClustersPageProps) {
   const [editingDescription, setEditingDescription] = useState<Cluster | null>(null);
   const [savingDescription, setSavingDescription] = useState(false);
   const [logsFor, setLogsFor] = useState<Cluster | null>(null);
+  const [skillsFor, setSkillsFor] = useState<Cluster | null>(null);
   const [form] = Form.useForm();
   const [connectionForm] = Form.useForm();
   const [descriptionForm] = Form.useForm();
@@ -353,6 +355,9 @@ export default function ClustersPage({ onSessionExpired }: ClustersPageProps) {
           </Button>
           <Button size="small" onClick={() => setLogsFor(cluster)}>
             {t.clusters.configureLogs}
+          </Button>
+          <Button size="small" onClick={() => setSkillsFor(cluster)}>
+            {t.clusters.configureSkills}
           </Button>
           {cluster.access_mode === 'direct' && cluster.validation_state !== 'Ready' ? (
             <Button size="small" onClick={() => openEditConnection(cluster)}>
@@ -677,6 +682,12 @@ export default function ClustersPage({ onSessionExpired }: ClustersPageProps) {
         onClose={() => setLogsFor(null)}
         onSessionExpired={onSessionExpired}
         onSaved={() => void load(false)}
+      />
+
+      <ClusterSkillsModal
+        cluster={skillsFor}
+        onSessionExpired={onSessionExpired}
+        onClose={() => setSkillsFor(null)}
       />
     </>
   );

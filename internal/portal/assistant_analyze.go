@@ -81,6 +81,7 @@ func (s *Server) handleAssistantAnalyze(w http.ResponseWriter, r *http.Request) 
 	var request struct {
 		Question string `json:"question"`
 		Language string `json:"language"`
+		Skill    string `json:"skill"`
 	}
 	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBodyBytes))
 	decoder.DisallowUnknownFields()
@@ -158,5 +159,5 @@ func (s *Server) handleAssistantAnalyze(w http.ResponseWriter, r *http.Request) 
 	}
 
 	// Analyze has no browser timezone to pass; the log prompt then defaults to UTC.
-	s.startChatRun(w, r, conversation, user, analyzePrompt(run, question), question, "", language, providerImpl, "analyze", meta)
+	s.startChatRun(w, r, conversation, user, analyzePrompt(run, question), question, "", language, providerImpl, "analyze", meta, strings.TrimSpace(request.Skill))
 }

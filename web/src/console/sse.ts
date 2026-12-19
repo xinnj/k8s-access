@@ -32,6 +32,9 @@ export type ConsoleEvent = {
   status?: string;
   /** The server-capped formatted result, sent with `log_search_finished`. */
   output?: string;
+  /** The skill name and supporting file path on `skill_loaded`. */
+  skill?: string;
+  skill_file?: string;
 };
 
 /**
