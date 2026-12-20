@@ -35,6 +35,15 @@ export type ConsoleEvent = {
   /** The skill name and supporting file path on `skill_loaded`. */
   skill?: string;
   skill_file?: string;
+  /** The MCP call id, server, original tool name and arguments JSON text. */
+  mcp_call_id?: string;
+  server?: string;
+  tool?: string;
+  arguments?: string;
+  /** `mcp_call_finished` reports whether the tool result was an error. */
+  is_error?: boolean;
+  /** `wait_finished` elapsed seconds; omitted when zero. */
+  seconds?: number;
 };
 
 /**

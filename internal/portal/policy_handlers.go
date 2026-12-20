@@ -91,13 +91,13 @@ func (s *Server) handlePutPolicy(w http.ResponseWriter, r *http.Request) {
 	}
 	profile := store.Profile(strings.ToLower(strings.TrimSpace(request.Profile)))
 	switch profile {
-	case store.ProfileRead, store.ProfileWrite, store.ProfileExecute, store.ProfileLogSearch, store.ProfileSkills, store.ProfileClusterAdmin:
+	case store.ProfileRead, store.ProfileWrite, store.ProfileExecute, store.ProfileLogSearch, store.ProfileSkills, store.ProfileMCP, store.ProfileClusterAdmin:
 	default:
 		writeError(w, http.StatusBadRequest, "invalid profile")
 		return
 	}
 	namespaces := cleanNamespaces(request.Namespaces)
-	if profile == store.ProfileClusterAdmin || profile == store.ProfileSkills {
+	if profile == store.ProfileClusterAdmin || profile == store.ProfileSkills || profile == store.ProfileMCP {
 		namespaces = []string{"*"}
 	}
 	for _, namespace := range namespaces {

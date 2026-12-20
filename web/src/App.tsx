@@ -24,6 +24,7 @@ import {
   SettingOutlined,
   SafetyCertificateOutlined,
   TeamOutlined,
+  ToolOutlined,
   UserOutlined,
 } from '@ant-design/icons';
 import {
@@ -52,6 +53,8 @@ import AssistantSettingsPage from './pages/AssistantSettingsPage';
 import RetentionSettingsPage from './pages/RetentionSettingsPage';
 import SkillsSettingsPage from './pages/SkillsSettingsPage';
 import SkillSettingsPage from './pages/SkillSettingsPage';
+import MCPServersPage from './pages/MCPServersPage';
+import MCPServerSettingsPage from './pages/MCPServerSettingsPage';
 import AssistantDebugPage from './pages/AssistantDebugPage';
 import AssistantDebugRunPage from './pages/AssistantDebugRunPage';
 import {
@@ -107,6 +110,7 @@ export default function App() {
         children: [
           { key: '/settings/ai-provider', icon: <RobotOutlined />, label: t.nav.aiProvider },
           { key: '/settings/skills', icon: <ExperimentOutlined />, label: t.nav.skills },
+          { key: '/settings/mcp-servers', icon: <ToolOutlined />, label: t.nav.mcpServers },
           { key: '/settings/retention', icon: <HistoryOutlined />, label: t.nav.retention },
         ],
       },
@@ -294,6 +298,7 @@ export default function App() {
     if (parsed.name === 'cluster') return [`/cluster/${parsed.clusterID}`];
     if (parsed.name === 'assistantDebug') return [ASSISTANT_DEBUG_PATH];
     if (route.startsWith('/settings/skills')) return ['/settings/skills'];
+    if (route.startsWith('/settings/mcp-servers')) return ['/settings/mcp-servers'];
     return [route];
   }, [parsed, route]);
 
@@ -374,9 +379,13 @@ export default function App() {
     );
   } else if (parsed.name === 'admin' || parsed.name === 'settings') {
     const skillPrefix = '/settings/skills/';
+    const mcpPrefix = '/settings/mcp-servers/';
     if (parsed.path.startsWith(skillPrefix)) {
       const skillId = decodeURIComponent(parsed.path.slice(skillPrefix.length));
       page = <SkillSettingsPage skillId={skillId} onSessionExpired={sessionExpired} />;
+    } else if (parsed.path.startsWith(mcpPrefix)) {
+      const serverId = decodeURIComponent(parsed.path.slice(mcpPrefix.length));
+      page = <MCPServerSettingsPage serverId={serverId} onSessionExpired={sessionExpired} />;
     } else switch (parsed.path) {
       case '/admin/users':
         page = <UsersPage oidcEnabled={OIDC_ENABLED} onSessionExpired={sessionExpired} />;
@@ -399,6 +408,9 @@ export default function App() {
         break;
       case '/settings/skills':
         page = <SkillsSettingsPage onSessionExpired={sessionExpired} />;
+        break;
+      case '/settings/mcp-servers':
+        page = <MCPServersPage onSessionExpired={sessionExpired} />;
         break;
       case '/settings/retention':
         page = <RetentionSettingsPage onSessionExpired={sessionExpired} />;

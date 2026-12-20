@@ -1,6 +1,7 @@
 package assistant
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -60,6 +61,15 @@ type Event struct {
 	// supporting file path, empty when SKILL.md was loaded.
 	Skill     string `json:"skill,omitempty"`
 	SkillFile string `json:"skill_file,omitempty"`
+	// The MCP events carry the stored assistant_mcp_calls id, the server, the original
+	// tool name and the model's arguments JSON text. IsError and Seconds belong to
+	// mcp_call_finished and wait_finished.
+	MCPCallID string `json:"mcp_call_id,omitempty"`
+	Server    string `json:"server,omitempty"`
+	Tool      string `json:"tool,omitempty"`
+	Arguments string `json:"arguments,omitempty"`
+	IsError   bool   `json:"is_error,omitempty"`
+	Seconds   int    `json:"seconds,omitempty"`
 }
 
 // ConfirmRequest is a mutation awaiting the user's decision.
@@ -99,7 +109,9 @@ type AgentConfig struct {
 	// Logs enables the search_logs tool. Nil keeps the tool list unchanged.
 	Logs *LogTool
 	// Skills enables the load_skill tool. Nil keeps the tool list unchanged.
-	Skills   *SkillTool
+	Skills *SkillTool
+	// MCP enables the configured MCP server tools. Nil keeps the tool list unchanged.
+	MCP      *MCPTool
 	Emit     func(Event)
 	MaxTurns int
 	// MaxTokens is the per-response output cap; zero means 4096.
@@ -114,10 +126,6 @@ type AgentConfig struct {
 // RunAgent runs the tool loop until the model stops calling tools. It returns the
 // messages it appended (the assistant and tool turns), so the caller can persist them.
 func RunAgent(ctx context.Context, cfg AgentConfig) ([]provider.Message, error) {
-	maxTurns := cfg.MaxTurns
-	if maxTurns <= 0 {
-		maxTurns = 8
-	}
 	if cfg.MaxTokens <= 0 {
 		cfg.MaxTokens = 4096
 	}
@@ -146,8 +154,24 @@ func RunAgent(ctx context.Context, cfg AgentConfig) ([]provider.Message, error) 
 	if cfg.Skills != nil && len(cfg.Skills.Skills) > 0 {
 		tools = append(tools, skillToolDefinition())
 	}
+	mcpTools, offeredMCP := offerMCPTools(cfg.MCP)
+	mcpOfferedCount := len(offeredMCP)
+	if mcpOfferedCount > 0 {
+		// Spec §8.1 lists wait before the MCP tools.
+		tools = append(tools, waitToolDefinition())
+	}
+	tools = append(tools, mcpTools...)
+	maxTurns := cfg.MaxTurns
+	if maxTurns <= 0 {
+		maxTurns = 8
+		if mcpOfferedCount > 0 {
+			maxTurns = maxTurnsWithMCP
+		}
+	}
 	searches := 0
+	mcpCalls := 0
 	var skillState skillLoadState
+	var waits waitState
 	logSearchUnavailable := false
 
 	for turn := 0; turn < maxTurns; turn++ {
@@ -181,6 +205,24 @@ func RunAgent(ctx context.Context, cfg AgentConfig) ([]provider.Message, error) 
 
 		var results []provider.Block
 		for _, call := range calls {
+			if call.ToolName == WaitToolName {
+				if mcpOfferedCount == 0 {
+					results = append(results, toolResult(call.ToolCallID,
+						"wait is not available in this run", true))
+					continue
+				}
+				results = append(results, runWait(ctx, cfg, call, &waits, emit))
+				continue
+			}
+			if _, ok := offeredMCP[call.ToolName]; ok {
+				results = append(results, runMCPCall(ctx, cfg, call, offeredMCP, &mcpCalls, emit))
+				continue
+			}
+			if strings.HasPrefix(call.ToolName, MCPToolPrefix) {
+				results = append(results, toolResult(call.ToolCallID,
+					"this MCP tool is not available for this conversation", true))
+				continue
+			}
 			if call.ToolName == SkillToolName {
 				results = append(results, runLoadSkill(ctx, cfg, call, &skillState, emit))
 				continue
@@ -228,6 +270,41 @@ func hasAssistantText(messages []provider.Message) bool {
 		}
 	}
 	return false
+}
+
+// offeredMCPTool pairs an offered provider tool name with its server and tool.
+type offeredMCPTool struct {
+	server MCPServer
+	tool   MCPServerTool
+}
+
+// offerMCPTools returns every configured MCP tool definition and the offered
+// map keyed by provider tool name.
+func offerMCPTools(mcp *MCPTool) ([]provider.Tool, map[string]offeredMCPTool) {
+	offered := make(map[string]offeredMCPTool)
+	if mcp == nil {
+		return nil, offered
+	}
+	var tools []provider.Tool
+	for _, server := range mcp.Servers {
+		for _, tool := range server.Tools {
+			description := "MCP server " + server.Name + ": " + tool.Description
+			if tool.Description == "" {
+				description = "MCP server " + server.Name + " tool " + tool.Name
+			}
+			schema := tool.InputSchema
+			if len(bytes.TrimSpace(schema)) == 0 {
+				schema = json.RawMessage(`{"type":"object"}`)
+			}
+			tools = append(tools, provider.Tool{
+				Name:        tool.ProviderName,
+				Description: description,
+				InputSchema: schema,
+			})
+			offered[tool.ProviderName] = offeredMCPTool{server: server, tool: tool}
+		}
+	}
+	return tools, offered
 }
 
 func runCommandTool() provider.Tool {

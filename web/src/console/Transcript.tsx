@@ -5,17 +5,21 @@ import {
   copyText,
   type ConsoleMessage,
   type LogSearchDTO,
+  type MCPCallDTO,
   type ToolRunDTO,
 } from '../api';
 import { useLanguage, useT } from '../i18n';
 import CommandCard from './CommandCard';
 import LogSearchCard from './LogSearchCard';
+import MCPCallCard from './MCPCallCard';
 import MarkedText from './MarkedText';
 import Markdown from './MarkdownView';
 import TraceSteps from './TraceSteps';
 import { formatDateTime } from './formatTime';
+import type { LiveMCPCall, LiveWait } from './liveMCP';
 import {
   logSearchText,
+  mcpCallText,
   messageSkill,
   messageText,
   runSearchText,
@@ -70,6 +74,12 @@ interface TranscriptProps {
   logSearches?: LogSearchDTO[];
   /** Skill loads that happened during the running turn, before the reload. */
   liveSkills?: SkillLoad[];
+  /** The conversation's stored MCP calls, interleaved after their tool calls. */
+  mcpCalls?: MCPCallDTO[];
+  /** MCP calls that happened during the running turn, before the reload. */
+  liveMCP?: LiveMCPCall[];
+  /** Wait lines that happened during the running turn, before the reload. */
+  liveWaits?: LiveWait[];
   /** Lower-case search text; a card that contains it is forced open. */
   query?: string;
   /** The occurrence the search arrows are pointing at, so it can be focused. */
@@ -90,6 +100,9 @@ export default function Transcript({
   toolRuns,
   logSearches = [],
   liveSkills = [],
+  mcpCalls = [],
+  liveMCP = [],
+  liveWaits = [],
   query = '',
   activeMatch = null,
   aiEnabled = false,
@@ -98,7 +111,15 @@ export default function Transcript({
 }: TranscriptProps) {
   const t = useT();
   const { language } = useLanguage();
-  const items = transcriptItems(messages, toolRuns, logSearches, liveSkills);
+  const items = transcriptItems(
+    messages,
+    toolRuns,
+    logSearches,
+    liveSkills,
+    mcpCalls,
+    liveMCP,
+    liveWaits,
+  );
   const lastTraceId = [...items].reverse().find((item) => item.kind === 'trace')?.id ?? '';
   const needle = query.trim();
   const threadRef = useRef<HTMLDivElement | null>(null);
@@ -173,6 +194,38 @@ export default function Transcript({
               highlight={hasMatch ? needle : ''}
               activeOccurrence={activeOccurrence}
             />
+          );
+        }
+
+        if (item.kind === 'mcp') {
+          const call = item.call;
+          // The same text transcriptSearchItems indexes, so the occurrence numbers agree.
+          const hasMatch =
+            needle !== '' && mcpCallText(call).toLowerCase().includes(needle);
+          const activeOccurrence =
+            activeMatch?.itemId === call.id ? activeMatch.occurrence : null;
+          return (
+            <MCPCallCard
+              key={item.id}
+              call={call}
+              forceOpen={hasMatch}
+              highlight={hasMatch ? needle : ''}
+              activeOccurrence={activeOccurrence}
+            />
+          );
+        }
+
+        if (item.kind === 'wait') {
+          return (
+            <div
+              key={item.id}
+              className={`console-wait-line${item.status === 'interrupted' ? ' interrupted' : ''}`}
+              role="note"
+            >
+              {item.status === 'interrupted'
+                ? t.transcript.waitInterrupted
+                : t.transcript.waited(item.seconds)}
+            </div>
           );
         }
 

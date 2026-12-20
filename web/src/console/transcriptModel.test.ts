@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import type { ConsoleMessage, LogSearchDTO, ToolRunDTO } from '../api';
+import type { ConsoleMessage, LogSearchDTO, MCPCallDTO, ToolRunDTO } from '../api';
+import type { LiveMCPCall, LiveWait } from './liveMCP.ts';
 import { messageSkill, messageText, transcriptItems, transcriptSearchItems, visibleRuns } from './transcriptModel.ts';
 
 function toolRun(overrides: Partial<ToolRunDTO> = {}): ToolRunDTO {
@@ -65,6 +66,8 @@ function renderedSummary(items: ReturnType<typeof transcriptItems>): string[] {
       if (item.kind === 'run') return 'run';
       if (item.kind === 'log') return `log:${item.search.id}`;
       if (item.kind === 'skill') return `skill:${item.name}`;
+      if (item.kind === 'mcp') return `mcp:${item.call.id}`;
+      if (item.kind === 'wait') return `wait:${item.seconds}:${item.status}`;
       return `${item.message.Role}:${messageText(item.message.Content)}`;
     });
 }
@@ -706,6 +709,19 @@ test('a supporting file path is shown and failed or missing results render nothi
   assert.equal(missing.filter((entry) => entry.kind === 'skill').length, 0);
 });
 
+test('a live skill load is not duplicated once its stored call is in the transcript', () => {
+  const items = transcriptItems(
+    [userMessage(), skillCallMessage(), skillResultMessage(false)],
+    [],
+    [],
+    [{ toolCallID: 'tc1', name: 'checkout', file: '' }],
+  );
+  assert.deepEqual(
+    items.filter((item) => item.kind === 'skill').map((item) => item.id),
+    ['skill-tc1'],
+  );
+});
+
 test('live skill loads append as items and search ignores skill items', () => {
   const items = transcriptItems([userMessage()], [], [], [
     { toolCallID: 'live-1', name: 'checkout', file: '' },
@@ -722,4 +738,264 @@ test('live skill loads append as items and search ignores skill items', () => {
     [],
   );
   assert.equal(searched.some((entry) => entry.id.startsWith('skill-')), false);
+});
+
+/** A stored MCP call row, shaped like the conversation detail response. */
+function mcpCall(overrides: Partial<MCPCallDTO> = {}): MCPCallDTO {
+  return {
+    id: 'mcp1',
+    tool_call_id: 'call_mcp',
+    server: 'support',
+    tool: 'ask_agent',
+    arguments: { question: 'Are the pods healthy?' },
+    auto_run: false,
+    status: 'finished',
+    is_error: false,
+    output: 'healthy',
+    output_bytes: 7,
+    reason: '',
+    created_at: '2026-12-20T10:00:02Z',
+    started_at: '2026-12-20T10:00:03Z',
+    finished_at: '2026-12-20T10:00:04Z',
+    ...overrides,
+  };
+}
+
+function liveCall(overrides: Partial<LiveMCPCall> = {}): LiveMCPCall {
+  return {
+    id: 'mcp-live',
+    toolCallID: 'call_live',
+    server: 'monitoring',
+    tool: 'get_alerts',
+    arguments: '{"service":"api"}',
+    status: 'running',
+    isError: false,
+    output: '',
+    reason: '',
+    ...overrides,
+  };
+}
+
+function liveWait(overrides: Partial<LiveWait> = {}): LiveWait {
+  return { toolCallID: 'call-wait', seconds: 4, status: 'finished', ...overrides };
+}
+
+test('a stored MCP call renders as a card after its tool call message', () => {
+  const messages: ConsoleMessage[] = [
+    userTurn({}),
+    {
+      ID: 'a1',
+      Role: 'assistant',
+      Seq: 2,
+      CreatedAt: '2026-12-04T10:00:09Z',
+      Content: [
+        { Type: 'tool_call', ToolCallID: 'call_cmd', ToolName: 'run_command', Input: {} },
+        { Type: 'tool_call', ToolCallID: 'call_mcp', ToolName: 'mcp_support_ask_agent', Input: {} },
+      ],
+    },
+  ];
+  const run = modelRun({ ID: 'r1', ToolCallID: 'call_cmd', CreatedAt: '2026-12-04T10:00:03Z' });
+  const call = mcpCall({ arguments: { question: 'status?', nested: { a: 1 } } });
+  const items = transcriptItems(messages, [run], [], [], [call]);
+  assert.deepEqual(renderedSummary(items), ['user:show the logs', 'run', 'mcp:mcp1']);
+  const mcp = items.find((item) => item.kind === 'mcp');
+  assert.ok(mcp?.kind === 'mcp');
+  assert.deepEqual(mcp.kind === 'mcp' ? mcp.call : null, {
+    id: 'mcp1',
+    toolCallID: 'call_mcp',
+    server: 'support',
+    tool: 'ask_agent',
+    arguments: JSON.stringify({ question: 'status?', nested: { a: 1 } }, null, 2),
+    status: 'finished',
+    isError: false,
+    output: 'healthy',
+    reason: '',
+  });
+});
+
+test('string MCP arguments are kept verbatim and live MCP calls append', () => {
+  const stored = mcpCall({ arguments: '{"question":"raw"}', tool_call_id: '' });
+  const items = transcriptItems(
+    [userMessage()],
+    [],
+    [],
+    [],
+    [stored],
+    [liveCall()],
+  );
+  const cards = items.filter((item) => item.kind === 'mcp');
+  assert.equal(cards.length, 2);
+  assert.equal(cards[0].kind === 'mcp' ? cards[0].call.arguments : '', '{"question":"raw"}');
+  assert.deepEqual(cards[1], {
+    kind: 'mcp',
+    id: 'mcp-live',
+    call: {
+      id: 'mcp-live',
+      toolCallID: 'call_live',
+      server: 'monitoring',
+      tool: 'get_alerts',
+      arguments: '{"service":"api"}',
+      status: 'running',
+      isError: false,
+      output: '',
+      reason: '',
+    },
+  });
+});
+
+test('a live MCP card with the same id as a stored call is not duplicated', () => {
+  const stored = mcpCall();
+  const items = transcriptItems(
+    [userMessage()],
+    [],
+    [],
+    [],
+    [stored],
+    [liveCall({ id: 'mcp1', output: 'live output' })],
+  );
+  const cards = items.filter((item) => item.kind === 'mcp');
+  assert.equal(cards.length, 1);
+  assert.equal(cards[0].kind === 'mcp' ? cards[0].call.output : '', 'healthy');
+});
+
+function waitCallMessage(
+  id: string,
+  callId: string,
+  seq: number,
+  createdAt: string,
+): ConsoleMessage {
+  return {
+    ID: id,
+    Role: 'assistant',
+    Seq: seq,
+    CreatedAt: createdAt,
+    Content: [{ Type: 'tool_call', ToolCallID: callId, ToolName: 'wait', Input: { seconds: 10 } }],
+  };
+}
+
+function waitResultMessage(
+  id: string,
+  callId: string,
+  seq: number,
+  createdAt: string,
+  text: string,
+  isError = false,
+): ConsoleMessage {
+  return {
+    ID: id,
+    Role: 'user',
+    Seq: seq,
+    CreatedAt: createdAt,
+    Content: [{ Type: 'tool_result', ToolCallID: callId, Text: text, IsError: isError }],
+  };
+}
+
+test('a stored wait call and its result become a wait line in tool-call order', () => {
+  const messages: ConsoleMessage[] = [
+    userTurn({}),
+    waitCallMessage('a1', 'call-wait-1', 2, '2026-12-20T10:00:09Z'),
+    waitCallMessage('a2', 'call-wait-2', 3, '2026-12-20T10:00:10Z'),
+    waitResultMessage('r1', 'call-wait-1', 4, '2026-12-20T10:00:11Z', 'waited 10 seconds'),
+    waitResultMessage('r2', 'call-wait-2', 5, '2026-12-20T10:00:12Z', 'wait interrupted', true),
+  ];
+  const waits = transcriptItems(messages, []).filter((item) => item.kind === 'wait');
+  assert.deepEqual(waits, [
+    { kind: 'wait', id: 'wait-call-wait-1', seconds: 10, status: 'finished' },
+    { kind: 'wait', id: 'wait-call-wait-2', seconds: 0, status: 'interrupted' },
+  ]);
+});
+
+test('a stored wait error result becomes an interrupted wait line', () => {
+  const messages: ConsoleMessage[] = [
+    userTurn({}),
+    waitCallMessage('a1', 'call-wait-err', 2, '2026-12-20T10:00:09Z'),
+    waitResultMessage(
+      'r1',
+      'call-wait-err',
+      3,
+      '2026-12-20T10:00:10Z',
+      'wait limit reached for this run (10 waits)',
+      true,
+    ),
+  ];
+  const waits = transcriptItems(messages, []).filter((item) => item.kind === 'wait');
+  assert.deepEqual(waits, [
+    { kind: 'wait', id: 'wait-call-wait-err', seconds: 0, status: 'interrupted' },
+  ]);
+});
+
+test('a live wait is not duplicated once its stored call is in the transcript', () => {
+  const messages = [
+    waitCallMessage('a1', 'call-wait', 2, '2026-12-20T10:00:09Z'),
+    waitResultMessage('r1', 'call-wait', 3, '2026-12-20T10:00:10Z', 'waited 4 seconds'),
+  ];
+  const waits = transcriptItems(messages, [], [], [], [], [], [
+    liveWait({ toolCallID: 'call-wait' }),
+  ]).filter((item) => item.kind === 'wait');
+  assert.deepEqual(waits, [
+    { kind: 'wait', id: 'wait-call-wait', seconds: 4, status: 'finished' },
+  ]);
+});
+
+test('live waits append as wait lines', () => {
+  const items = transcriptItems(
+    [userMessage()],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [liveWait(), liveWait({ toolCallID: 'call-wait-2', seconds: 0, status: 'interrupted' })],
+  );
+  assert.deepEqual(
+    items.filter((item) => item.kind === 'wait'),
+    [
+      { kind: 'wait', id: 'live-wait-call-wait', seconds: 4, status: 'finished' },
+      { kind: 'wait', id: 'live-wait-call-wait-2', seconds: 0, status: 'interrupted' },
+    ],
+  );
+});
+
+test('transcript search includes MCP text and skips wait lines', () => {
+  const messages: ConsoleMessage[] = [
+    userTurn({}),
+    {
+      ID: 'a1',
+      Role: 'assistant',
+      Seq: 2,
+      CreatedAt: '2026-12-20T10:00:09Z',
+      Content: [
+        { Type: 'tool_call', ToolCallID: 'call_mcp', ToolName: 'mcp_support_ask_agent', Input: {} },
+        { Type: 'tool_call', ToolCallID: 'call-wait', ToolName: 'wait', Input: { seconds: 10 } },
+      ],
+    },
+    {
+      ID: 'r1',
+      Role: 'user',
+      Seq: 3,
+      CreatedAt: '2026-12-20T10:00:10Z',
+      Content: [
+        { Type: 'tool_result', ToolCallID: 'call_mcp', Text: 'healthy' },
+        { Type: 'tool_result', ToolCallID: 'call-wait', Text: 'waited 10 seconds' },
+      ],
+    },
+  ];
+  const searches = transcriptSearchItems(messages, [], [], [], [mcpCall()]);
+  const outputs = searches.filter((item) => item.kind === 'output');
+  assert.deepEqual(outputs, [
+    {
+      kind: 'output',
+      id: 'mcp1',
+      text: [
+        'support',
+        'ask_agent',
+        JSON.stringify({ question: 'Are the pods healthy?' }, null, 2),
+        'healthy',
+      ].join('\n'),
+    },
+  ]);
+  assert.equal(
+    searches.some((item) => item.id.startsWith('wait-') || item.text.includes('waited 10')),
+    false,
+  );
 });

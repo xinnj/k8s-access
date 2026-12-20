@@ -11,18 +11,22 @@ import {
   ApiError,
   createConversation,
   deleteConversation,
+  fetchClusterMCP,
   fetchClusterSkills,
   fetchConsoleStatus,
   fetchConversation,
   fetchConversations,
   patchConversation,
+  sendMCPCallDecision,
   sendToolRunDecision,
+  type ClusterMCPServerSummary,
   type ClusterSkillSummary,
   type ConsoleCluster,
   type ConsoleConversation,
   type ConsoleMessage,
   type ConsoleStatus,
   type LogSearchDTO,
+  type MCPCallDTO,
   type ToolRunDTO,
 } from '../api';
 import { useT } from '../i18n';
@@ -36,7 +40,14 @@ import {
   mergeLiveLogSearch,
   type LiveLogSearch,
 } from '../console/liveLogSearch';
+import {
+  applyMCPEvent,
+  applyWaitEvent,
+  type LiveMCPCall,
+  type LiveWait,
+} from '../console/liveMCP';
 import InlineSearch from '../console/InlineSearch';
+import MCPConfirmationCard from '../console/MCPConfirmationCard';
 import Transcript from '../console/Transcript';
 import {
   messageText,
@@ -107,6 +118,8 @@ export default function ConsolePage({
   const [toolRuns, setToolRuns] = useState<ToolRunDTO[]>([]);
   // The conversation's stored log searches, reloaded with the transcript.
   const [logSearches, setLogSearches] = useState<LogSearchDTO[]>([]);
+  // The conversation's stored MCP calls, reloaded with the transcript.
+  const [mcpCalls, setMcpCalls] = useState<MCPCallDTO[]>([]);
   const [streamNotice, setStreamNotice] = useState('');
   const [listVisible, setListVisible] = useState(() => !readListCollapsed());
   const [loading, setLoading] = useState(true);
@@ -146,8 +159,23 @@ export default function ConsolePage({
   const [liveLogSearches, setLiveLogSearches] = useState<LiveLogSearch[]>([]);
   // Effective skills for this cluster, shown in the chip and the composer picker.
   const [skills, setSkills] = useState<ClusterSkillSummary[]>([]);
+  // Effective MCP servers for this cluster, shown in the MCP chip.
+  const [mcpServers, setMcpServers] = useState<ClusterMCPServerSummary[]>([]);
   // Skill loads during the running turn, replaced by stored tool calls on reload.
   const [liveSkills, setLiveSkills] = useState<SkillLoad[]>([]);
+  // MCP calls and wait lines from the running turn, replaced on reload.
+  const [liveMCP, setLiveMCP] = useState<LiveMCPCall[]>([]);
+  const [liveWaits, setLiveWaits] = useState<LiveWait[]>([]);
+  // An MCP tool call the server is holding until the user approves or denies it.
+  const [mcpConfirmation, setMcpConfirmation] = useState<{
+    conversationId: string;
+    callId: string;
+    toolCallID: string;
+    server: string;
+    tool: string;
+    arguments: string;
+  } | null>(null);
+  const [mcpDeciding, setMcpDeciding] = useState(false);
 
   useEffect(() => {
     if (!activeId || !status?.ai_enabled) {
@@ -161,6 +189,24 @@ export default function ConsolePage({
       })
       .catch(() => {
         if (!cancelled) setSkills([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeId, status?.ai_enabled]);
+
+  useEffect(() => {
+    if (!activeId || !status?.ai_enabled) {
+      setMcpServers([]);
+      return;
+    }
+    let cancelled = false;
+    fetchClusterMCP(activeId)
+      .then((response) => {
+        if (!cancelled) setMcpServers(response.enabled ? response.servers : []);
+      })
+      .catch(() => {
+        if (!cancelled) setMcpServers([]);
       });
     return () => {
       cancelled = true;
@@ -342,6 +388,7 @@ export default function ConsolePage({
     setMessages([]);
     setToolRuns([]);
     setLogSearches([]);
+    setMcpCalls([]);
     if (!activeId) return;
     try {
       const list = await fetchConversations(activeId);
@@ -359,6 +406,7 @@ export default function ConsolePage({
       setMessages([]);
       setToolRuns([]);
       setLogSearches([]);
+      setMcpCalls([]);
       return;
     }
     if (freshConversation.current === activeConversation) {
@@ -375,6 +423,7 @@ export default function ConsolePage({
         setMessages(response.messages ?? []);
         setToolRuns(response.tool_runs ?? []);
         setLogSearches(response.log_searches ?? []);
+        setMcpCalls(response.mcp_calls ?? []);
         // The list may predate this conversation (a fresh one opened from the URL), so
         // the title bar and search would see no open conversation. Merge it in.
         const opened = response.conversation;
@@ -411,6 +460,8 @@ export default function ConsolePage({
     setLiveRun(null);
     setLiveLogSearches([]);
     setLiveSkills([]);
+    setLiveMCP([]);
+    setLiveWaits([]);
     setTurnActive(false);
     if (liveFlushTimer.current !== null) {
       window.clearTimeout(liveFlushTimer.current);
@@ -437,6 +488,7 @@ export default function ConsolePage({
         setMessages(response.messages ?? []);
         setToolRuns(response.tool_runs ?? []);
         setLogSearches(response.log_searches ?? []);
+        setMcpCalls(response.mcp_calls ?? []);
         // The server may have named an untitled conversation from this turn. The list
         // row and the title bar read this state, so both update without a reload.
         if (response.conversation?.id) {
@@ -458,6 +510,7 @@ export default function ConsolePage({
       setMessages(response.messages ?? []);
       setToolRuns(response.tool_runs ?? []);
       setLogSearches(response.log_searches ?? []);
+      setMcpCalls(response.mcp_calls ?? []);
     } catch (err) {
       if (err instanceof ApiError && err.status === 404) {
         void dropMissingConversation();
@@ -474,6 +527,8 @@ export default function ConsolePage({
     await refreshAfterRun();
     setLiveLogSearches([]);
     setLiveSkills([]);
+    setLiveMCP([]);
+    setLiveWaits([]);
   }, [refreshAfterRun]);
 
   const onStreamEvent = useCallback(
@@ -483,6 +538,8 @@ export default function ConsolePage({
       // it must not fold the trace while later steps still run.
       if (
         event.type === 'log_search_started' ||
+        event.type === 'mcp_confirmation_required' ||
+        event.type === 'mcp_call_started' ||
         (event.type === 'command_started' && event.initiator === 'assistant')
       ) {
         setTurnActive(true);
@@ -493,6 +550,10 @@ export default function ConsolePage({
       // The reducer ignores unrelated events and marks every still-running search
       // interrupted when the turn ends without a finished event (a Stop, a disconnect).
       setLiveLogSearches((current) => applyLogSearchEvent(current, event));
+      // Both MCP reducers return the same array for unrelated events, so a turn of
+      // commands does not re-render through these states.
+      setLiveMCP((current) => applyMCPEvent(current, event));
+      setLiveWaits((current) => applyWaitEvent(current, event));
       if (event.type === 'skill_loaded' && event.skill) {
         const toolCallID = event.tool_call_id ?? '';
         const load: SkillLoad = {
@@ -544,9 +605,42 @@ export default function ConsolePage({
         });
         return;
       }
+      if (event.type === 'mcp_confirmation_required') {
+        // MCP confirmations carry the conversation the same way command confirmations do.
+        const open = activeConversationRef.current;
+        const conversationId = event.conversation_id || open;
+        if (!conversationId) return;
+        if (event.conversation_id && event.conversation_id !== open) {
+          activateConversation(event.conversation_id);
+          onConversationChange(event.conversation_id);
+        }
+        setMcpConfirmation({
+          conversationId,
+          callId: event.mcp_call_id ?? '',
+          toolCallID: event.tool_call_id ?? '',
+          server: event.server ?? '',
+          tool: event.tool ?? '',
+          arguments: event.arguments ?? '',
+        });
+        return;
+      }
+      if (event.type === 'mcp_call_started' || event.type === 'mcp_call_finished') {
+        // Approved, denied, expired or expired by Stop: the card has done its job.
+        const callId = event.mcp_call_id ?? '';
+        const toolCallID = event.tool_call_id ?? '';
+        setMcpConfirmation((current) => {
+          if (!current) return current;
+          const matches =
+            callId !== '' ? current.callId === callId : current.toolCallID === toolCallID;
+          return matches ? null : current;
+        });
+      }
       if (event.type === 'command_started' || event.type === 'command_denied' || event.type === 'error') {
         // Approved, denied, or expired: the card has done its job.
         setConfirmation(null);
+      }
+      if (event.type === 'run_finished' || event.type === 'error') {
+        setMcpConfirmation(null);
       }
       if (
         event.type === 'run_finished' ||
@@ -584,6 +678,28 @@ export default function ConsolePage({
     [confirmation, handleError],
   );
 
+  const decideMCP = useCallback(
+    async (approved: boolean) => {
+      if (!mcpConfirmation) return;
+      setMcpDeciding(true);
+      try {
+        await sendMCPCallDecision(
+          mcpConfirmation.conversationId,
+          mcpConfirmation.callId,
+          approved ? 'approve' : 'deny',
+        );
+        setMcpConfirmation(null);
+      } catch (err) {
+        // A 409 "no pending confirmation" can race the confirmation event. Keep the card
+        // so the user can retry instead of clearing it silently.
+        handleError(err);
+      } finally {
+        setMcpDeciding(false);
+      }
+    },
+    [mcpConfirmation, handleError],
+  );
+
   const reloadConversations = useCallback(async () => {
     if (!activeId) return;
     const response = await fetchConversations(activeId);
@@ -603,9 +719,13 @@ export default function ConsolePage({
     setMessages([]);
     setToolRuns([]);
     setLogSearches([]);
+    setMcpCalls([]);
     setLiveRun(null);
     setLiveLogSearches([]);
+    setLiveMCP([]);
+    setLiveWaits([]);
     setConfirmation(null);
+    setMcpConfirmation(null);
     setQuotedRun(null);
     setConversations((current) => {
       const next = [conversation, ...current.filter((item) => item.id !== conversation.id)];
@@ -679,8 +799,25 @@ export default function ConsolePage({
   );
 
   const searchItems = useMemo(
-    () => transcriptSearchItems(messages, displayRuns, displayLogSearches),
-    [messages, displayRuns, displayLogSearches],
+    () =>
+      transcriptSearchItems(
+        messages,
+        displayRuns,
+        displayLogSearches,
+        liveSkills,
+        mcpCalls,
+        liveMCP,
+        liveWaits,
+      ),
+    [
+      messages,
+      displayRuns,
+      displayLogSearches,
+      liveSkills,
+      mcpCalls,
+      liveMCP,
+      liveWaits,
+    ],
   );
   const search = useTranscriptSearch(searchItems);
 
@@ -732,6 +869,7 @@ export default function ConsolePage({
               status={status}
               logsAvailable={Boolean(cluster?.logs_available)}
               skills={skills}
+              mcpServers={mcpServers}
               limit={status?.conversation_limit}
               onSelect={openConversation}
               onNew={() => void startConversation()}
@@ -766,6 +904,9 @@ export default function ConsolePage({
                     toolRuns={displayRuns}
                     logSearches={displayLogSearches}
                     liveSkills={liveSkills}
+                    mcpCalls={mcpCalls}
+                    liveMCP={liveMCP}
+                    liveWaits={liveWaits}
                     query={search.query}
                     activeMatch={search.currentMatch}
                     aiEnabled={Boolean(status?.ai_enabled)}
@@ -822,6 +963,15 @@ export default function ConsolePage({
                   reason={confirmation.reason}
                   busy={deciding}
                   onDecision={(approved) => void decide(approved)}
+                />
+              ) : null}
+              {mcpConfirmation ? (
+                <MCPConfirmationCard
+                  server={mcpConfirmation.server}
+                  tool={mcpConfirmation.tool}
+                  arguments={mcpConfirmation.arguments}
+                  busy={mcpDeciding}
+                  onDecision={(approved) => void decideMCP(approved)}
                 />
               ) : null}
               <Composer

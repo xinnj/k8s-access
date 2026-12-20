@@ -294,6 +294,10 @@ func desiredObjects(cluster *store.Cluster, grants []store.ClusterGrant) map[str
 			// Skills is a console-only profile with no backend RBAC.
 			continue
 		}
+		if grant.Profile == store.ProfileMCP {
+			// MCP is a console-only profile with no backend RBAC.
+			continue
+		}
 		profile := string(grant.Profile)
 		if profile == "" {
 			continue

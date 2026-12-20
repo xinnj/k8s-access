@@ -357,6 +357,24 @@ export interface LogSearchDTO {
   finished_at?: string | null;
 }
 
+/** One stored MCP tool call in the conversation transcript. */
+export interface MCPCallDTO {
+  id: string;
+  tool_call_id: string;
+  server: string;
+  tool: string;
+  arguments: unknown;
+  auto_run: boolean;
+  status: string;
+  is_error: boolean;
+  output: string;
+  output_bytes: number;
+  reason: string;
+  created_at: string;
+  started_at?: string;
+  finished_at?: string;
+}
+
 /** The POST body of a chat turn. `timezone` is the browser's IANA zone, so the
  * assistant can phrase log times in the user's clock; an older server ignores it. */
 export interface ChatMessageBody {
@@ -393,6 +411,7 @@ export async function fetchConversation(id: string): Promise<{
   messages: ConsoleMessage[];
   tool_runs: ToolRunDTO[];
   log_searches: LogSearchDTO[];
+  mcp_calls: MCPCallDTO[];
 }> {
   return api(`/api/v1/me/assistant/conversations/${id}`);
 }
@@ -573,6 +592,21 @@ export async function sendToolRunDecision(
   );
 }
 
+/** Approves or denies an MCP tool call that is waiting for the user's click. */
+export async function sendMCPCallDecision(
+  conversationId: string,
+  callId: string,
+  decision: 'approve' | 'deny',
+): Promise<void> {
+  await api<void>(
+    `/api/v1/me/assistant/conversations/${encodeURIComponent(conversationId)}/mcp-calls/${encodeURIComponent(callId)}/decision`,
+    {
+      method: 'POST',
+      body: JSON.stringify({ decision }),
+    },
+  );
+}
+
 // ---- Log sources (admin) ----------------------------------------------------------
 
 /** The admin view of a cluster's log source. The secret is write-only: `has_secret`
@@ -667,6 +701,31 @@ export interface ClusterSkillsResponse {
 export async function fetchClusterSkills(clusterId: string): Promise<ClusterSkillsResponse> {
   return api<ClusterSkillsResponse>(
     `/api/v1/me/assistant/clusters/${encodeURIComponent(clusterId)}/skills`,
+  );
+}
+
+// ---- Assistant MCP servers (user) --------------------------------------------------
+
+export interface ClusterMCPTool {
+  name: string;
+  description: string;
+}
+
+export interface ClusterMCPServerSummary {
+  name: string;
+  description: string;
+  auto_run: boolean;
+  tools: ClusterMCPTool[];
+}
+
+export interface ClusterMCPResponse {
+  enabled: boolean;
+  servers: ClusterMCPServerSummary[];
+}
+
+export async function fetchClusterMCP(clusterId: string): Promise<ClusterMCPResponse> {
+  return api<ClusterMCPResponse>(
+    `/api/v1/me/assistant/clusters/${encodeURIComponent(clusterId)}/mcp-servers`,
   );
 }
 
@@ -800,5 +859,151 @@ export async function saveAdminClusterSkills(
   return api<{ skills: AdminClusterSkill[] }>(
     `/api/v1/admin/clusters/${encodeURIComponent(clusterId)}/skills`,
     { method: 'PUT', body: JSON.stringify({ skills: choices }) },
+  );
+}
+
+// ---- Assistant MCP servers (admin) -------------------------------------------------
+
+export interface AdminMCPHeader {
+  name: string;
+  hint: string;
+}
+
+export interface AdminMCPTool {
+  name: string;
+  provider_name: string;
+  description: string;
+  read_only: boolean;
+}
+
+export interface AdminMCPOverride {
+  id: string;
+  name: string;
+  included: boolean;
+}
+
+export interface AdminMCPServer {
+  id: string;
+  name: string;
+  description: string;
+  url: string;
+  enabled: boolean;
+  global: boolean;
+  auto_run: boolean;
+  headers: AdminMCPHeader[];
+  tools: AdminMCPTool[];
+  overrides: AdminMCPOverride[];
+  created_at: string;
+  updated_at: string;
+}
+
+/** A header write: an empty value keeps the stored value for an existing name. */
+export interface MCPHeaderInput {
+  name: string;
+  value?: string;
+}
+
+export interface MCPServerInput {
+  name: string;
+  description: string;
+  url: string;
+  headers: MCPHeaderInput[];
+  enabled?: boolean;
+  global?: boolean;
+  auto_run?: boolean;
+}
+
+export async function fetchAdminMCPServers(): Promise<{ servers: AdminMCPServer[] }> {
+  return api<{ servers: AdminMCPServer[] }>('/api/v1/admin/mcp-servers');
+}
+
+export async function fetchAdminMCPServer(id: string): Promise<{ server: AdminMCPServer }> {
+  return api<{ server: AdminMCPServer }>(
+    `/api/v1/admin/mcp-servers/${encodeURIComponent(id)}`,
+  );
+}
+
+export async function createAdminMCPServer(
+  input: MCPServerInput,
+): Promise<{ server: AdminMCPServer }> {
+  return api<{ server: AdminMCPServer }>('/api/v1/admin/mcp-servers', {
+    method: 'POST',
+    body: JSON.stringify(input),
+  });
+}
+
+export async function updateAdminMCPServer(
+  id: string,
+  input: MCPServerInput,
+): Promise<{ server: AdminMCPServer }> {
+  return api<{ server: AdminMCPServer }>(
+    `/api/v1/admin/mcp-servers/${encodeURIComponent(id)}`,
+    { method: 'PUT', body: JSON.stringify(input) },
+  );
+}
+
+export async function updateAdminMCPSettings(
+  id: string,
+  settings: { enabled: boolean; global: boolean; auto_run: boolean },
+): Promise<{ server: AdminMCPServer }> {
+  return api<{ server: AdminMCPServer }>(
+    `/api/v1/admin/mcp-servers/${encodeURIComponent(id)}/settings`,
+    { method: 'PUT', body: JSON.stringify(settings) },
+  );
+}
+
+export async function refreshAdminMCPServerTools(
+  id: string,
+): Promise<{ server: AdminMCPServer }> {
+  return api<{ server: AdminMCPServer }>(
+    `/api/v1/admin/mcp-servers/${encodeURIComponent(id)}/refresh-tools`,
+    { method: 'POST' },
+  );
+}
+
+export async function deleteAdminMCPServer(id: string): Promise<void> {
+  await api<void>(`/api/v1/admin/mcp-servers/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+  });
+}
+
+export async function testAdminMCPServer(input: {
+  id?: string;
+  url: string;
+  headers?: MCPHeaderInput[];
+}): Promise<{ tools: AdminMCPTool[] }> {
+  return api<{ tools: AdminMCPTool[] }>('/api/v1/admin/mcp-servers/test', {
+    method: 'POST',
+    body: JSON.stringify(input),
+  });
+}
+
+export interface AdminClusterMCPServer {
+  id: string;
+  name: string;
+  description: string;
+  enabled: boolean;
+  global: boolean;
+  auto_run: boolean;
+  tool_count: number;
+  effective: boolean;
+  overridden: boolean;
+}
+
+export async function fetchAdminClusterMCPServers(
+  clusterId: string,
+): Promise<{ servers: AdminClusterMCPServer[] }> {
+  return api<{ servers: AdminClusterMCPServer[] }>(
+    `/api/v1/admin/clusters/${encodeURIComponent(clusterId)}/mcp-servers`,
+  );
+}
+
+export async function saveAdminClusterMCPServers(
+  clusterId: string,
+  servers: { id: string; included: boolean }[],
+): Promise<{ servers: AdminClusterMCPServer[] }> {
+  return api<{ servers: AdminClusterMCPServer[] }>(
+    `/api/v1/admin/clusters/${encodeURIComponent(clusterId)}/mcp-servers`,
+    { method: 'PUT', body: JSON.stringify({ servers }) },
   );
 }

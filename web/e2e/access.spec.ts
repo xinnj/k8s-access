@@ -1297,7 +1297,7 @@ test('keeps the member select width stable and clears it on close', async ({ pag
   const bizUsers = [
     {
       id: 'user-wei',
-      email: 'wei@bizconf.cn',
+      email: 'wei@example.com',
       display_name: 'Wei Zhang',
       enabled: true,
       is_admin: false,
@@ -1305,7 +1305,7 @@ test('keeps the member select width stable and clears it on close', async ({ pag
     },
     {
       id: 'user-li',
-      email: 'li@bizconf.cn',
+      email: 'li@example.com',
       display_name: 'Li Wang',
       enabled: true,
       is_admin: false,
@@ -1375,8 +1375,8 @@ test('keeps the member select width stable and clears it on close', async ({ pag
   // Selected tags must not resize the select or move the button either.
   const combo = dialog.getByRole('combobox');
   await combo.click();
-  await combo.fill('biz');
-  const wei = page.locator('.ant-select-dropdown').getByText('Wei Zhang · wei@bizconf.cn');
+  await combo.fill('wei');
+  const wei = page.locator('.ant-select-dropdown').getByText('Wei Zhang · wei@example.com');
   await expect(wei).toBeVisible();
   await wei.click();
   await page.waitForTimeout(200);
@@ -1384,7 +1384,7 @@ test('keeps the member select width stable and clears it on close', async ({ pag
 
   await combo.click();
   await combo.fill('li');
-  const li = page.locator('.ant-select-dropdown').getByText('Li Wang · li@bizconf.cn');
+  const li = page.locator('.ant-select-dropdown').getByText('Li Wang · li@example.com');
   await expect(li).toBeVisible();
   await li.click();
   await page.waitForTimeout(200);

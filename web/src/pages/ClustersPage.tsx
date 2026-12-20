@@ -19,6 +19,7 @@ import type { ColumnsType } from 'antd/es/table';
 import PageHeader from '../components/PageHeader';
 import LogSourceModal from './LogSourceModal';
 import ClusterSkillsModal from './ClusterSkillsModal';
+import ClusterMCPModal from './ClusterMCPModal';
 import { ApiError, api, copyText, type Cluster, type Policy } from '../api';
 import { useLanguage, useT } from '../i18n';
 
@@ -58,6 +59,7 @@ export default function ClustersPage({ onSessionExpired }: ClustersPageProps) {
   const [savingDescription, setSavingDescription] = useState(false);
   const [logsFor, setLogsFor] = useState<Cluster | null>(null);
   const [skillsFor, setSkillsFor] = useState<Cluster | null>(null);
+  const [mcpFor, setMcpFor] = useState<Cluster | null>(null);
   const [form] = Form.useForm();
   const [connectionForm] = Form.useForm();
   const [descriptionForm] = Form.useForm();
@@ -358,6 +360,9 @@ export default function ClustersPage({ onSessionExpired }: ClustersPageProps) {
           </Button>
           <Button size="small" onClick={() => setSkillsFor(cluster)}>
             {t.clusters.configureSkills}
+          </Button>
+          <Button size="small" onClick={() => setMcpFor(cluster)}>
+            {t.clusters.configureMcp}
           </Button>
           {cluster.access_mode === 'direct' && cluster.validation_state !== 'Ready' ? (
             <Button size="small" onClick={() => openEditConnection(cluster)}>
@@ -688,6 +693,12 @@ export default function ClustersPage({ onSessionExpired }: ClustersPageProps) {
         cluster={skillsFor}
         onSessionExpired={onSessionExpired}
         onClose={() => setSkillsFor(null)}
+      />
+
+      <ClusterMCPModal
+        cluster={mcpFor}
+        onSessionExpired={onSessionExpired}
+        onClose={() => setMcpFor(null)}
       />
     </>
   );

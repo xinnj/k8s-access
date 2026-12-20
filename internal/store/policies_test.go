@@ -174,6 +174,7 @@ func TestProfileIncludesRead(t *testing.T) {
 		store.ProfileClusterAdmin: true,
 		store.ProfileLogSearch:    false,
 		store.ProfileSkills:       false,
+		store.ProfileMCP:          false,
 		store.Profile("unknown"):  false,
 	}
 	for profile, want := range cases {

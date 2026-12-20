@@ -135,6 +135,9 @@ func runServe(ctx context.Context, getenv func(string) string) error {
 	if _, err := db.MarkRunningLogSearchesInterrupted(ctx); err != nil {
 		logger.Warn("mark interrupted log searches failed", "error", err)
 	}
+	if _, err := db.MarkRunningMCPCallsInterrupted(ctx); err != nil {
+		logger.Warn("mark interrupted MCP calls failed", "error", err)
+	}
 
 	addr := getenv("ADDR")
 	if addr == "" {

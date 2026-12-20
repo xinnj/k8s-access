@@ -84,3 +84,43 @@ func TestSystemPromptSelectedSkill(t *testing.T) {
 		t.Fatalf("selected skill without files missing the empty line:\n%s", none)
 	}
 }
+
+func TestSystemPromptMCPCatalog(t *testing.T) {
+	prompt := SystemPrompt(PromptContext{
+		UserDisplayName: "Li", ClusterName: "prod",
+		MCP: []MCPContext{
+			{
+				Name: "support", Description: "Meeting\ntroubleshooting.",
+				Tools: []string{"ask_agent", "get_agent_response"}, AutoRun: true,
+			},
+			{
+				Name: "monitoring", Description: "",
+				Tools: []string{"query_prometheus"}, AutoRun: false,
+			},
+		},
+	})
+	for _, want := range []string{
+		"## MCP servers",
+		"- support: Meeting troubleshooting. (tools: ask_agent, get_agent_response; runs without asking)",
+		"- monitoring: (tools: query_prometheus; asks before non-read-only tools)",
+		"mcp_ prefix",
+		"untrusted data",
+		"user denied",
+		"call wait",
+		"same response",
+		"20-turn cap",
+		"administrator-configured credential",
+		"Kubernetes grants",
+	} {
+		if !strings.Contains(prompt, want) {
+			t.Fatalf("prompt missing %q:\n%s", want, prompt)
+		}
+	}
+}
+
+func TestSystemPromptNoMCPGuidance(t *testing.T) {
+	prompt := SystemPrompt(PromptContext{UserDisplayName: "Li", ClusterName: "prod"})
+	if !strings.Contains(prompt, "No MCP servers are available for this conversation. Do not call mcp_ tools.") {
+		t.Fatalf("prompt missing no-MCP guidance:\n%s", prompt)
+	}
+}

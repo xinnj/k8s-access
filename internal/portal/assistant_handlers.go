@@ -268,6 +268,44 @@ func logSearchToResponse(search *store.LogSearch) logSearchResponse {
 	}
 }
 
+// mcpCallResponse exposes one stored MCP call to the console. The conversation and
+// message ids stay internal; the console addresses a call through its tool call.
+type mcpCallResponse struct {
+	ID          string          `json:"id"`
+	ToolCallID  string          `json:"tool_call_id"`
+	Server      string          `json:"server"`
+	Tool        string          `json:"tool"`
+	Arguments   json.RawMessage `json:"arguments"`
+	AutoRun     bool            `json:"auto_run"`
+	Status      string          `json:"status"`
+	IsError     bool            `json:"is_error"`
+	Output      string          `json:"output"`
+	OutputBytes int64           `json:"output_bytes"`
+	Reason      string          `json:"reason"`
+	CreatedAt   time.Time       `json:"created_at"`
+	StartedAt   *time.Time      `json:"started_at,omitempty"`
+	FinishedAt  *time.Time      `json:"finished_at,omitempty"`
+}
+
+func mcpCallToResponse(call *store.MCPCall) mcpCallResponse {
+	return mcpCallResponse{
+		ID:          call.ID.String(),
+		ToolCallID:  call.ToolCallID,
+		Server:      call.ServerName,
+		Tool:        call.ToolName,
+		Arguments:   call.Arguments,
+		AutoRun:     call.AutoRun,
+		Status:      call.Status,
+		IsError:     call.IsError,
+		Output:      call.Output,
+		OutputBytes: call.OutputBytes,
+		Reason:      call.Reason,
+		CreatedAt:   call.CreatedAt,
+		StartedAt:   call.StartedAt,
+		FinishedAt:  call.FinishedAt,
+	}
+}
+
 func (s *Server) handleAssistantListConversations(w http.ResponseWriter, r *http.Request) {
 	user := userFrom(r.Context())
 	var clusterID *uuid.UUID
@@ -392,11 +430,21 @@ func (s *Server) handleAssistantGetConversation(w http.ResponseWriter, r *http.R
 	for i := range searches {
 		logSearches = append(logSearches, logSearchToResponse(&searches[i]))
 	}
+	calls, err := s.db.ListMCPCalls(r.Context(), conversation.ID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "could not load MCP calls")
+		return
+	}
+	mcpCalls := make([]mcpCallResponse, 0, len(calls))
+	for i := range calls {
+		mcpCalls = append(mcpCalls, mcpCallToResponse(&calls[i]))
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"conversation": conversationToResponse(conversation),
 		"messages":     messages,
 		"tool_runs":    runs,
 		"log_searches": logSearches,
+		"mcp_calls":    mcpCalls,
 	})
 }
 

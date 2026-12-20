@@ -217,6 +217,7 @@ func (s *Server) routes() {
 	s.mux.Handle("GET "+base+"/api/v1/me/assistant/status", s.requireAuth(s.handleAssistantStatus))
 	s.mux.Handle("GET "+base+"/api/v1/me/assistant/clusters", s.requireAuth(s.handleAssistantClusters))
 	s.mux.Handle("GET "+base+"/api/v1/me/assistant/clusters/{id}/skills", s.requireAuth(s.handleUserClusterSkills))
+	s.mux.Handle("GET "+base+"/api/v1/me/assistant/clusters/{id}/mcp-servers", s.requireAuth(s.handleUserClusterMCP))
 	s.mux.Handle("GET "+base+"/api/v1/me/assistant/conversations", s.requireAuth(s.handleAssistantListConversations))
 	s.mux.Handle("POST "+base+"/api/v1/me/assistant/conversations", s.requireConsole(s.handleAssistantCreateConversation))
 	s.mux.Handle("GET "+base+"/api/v1/me/assistant/conversations/{id}", s.requireAuth(s.handleAssistantGetConversation))
@@ -227,6 +228,7 @@ func (s *Server) routes() {
 	s.mux.Handle("POST "+base+"/api/v1/me/assistant/console/messages", s.requireAuth(s.handleConsoleMessage))
 	s.mux.Handle("GET "+base+"/api/v1/me/assistant/conversations/{id}/stream", s.requireAuth(s.handleAssistantStream))
 	s.mux.Handle("POST "+base+"/api/v1/me/assistant/conversations/{id}/tool-runs/{runID}/decision", s.requireAuth(s.handleAssistantDecision))
+	s.mux.Handle("POST "+base+"/api/v1/me/assistant/conversations/{id}/mcp-calls/{callID}/decision", s.requireAuth(s.handleAssistantMCPDecision))
 	s.mux.Handle("POST "+base+"/api/v1/me/assistant/conversations/{id}/tool-runs/{runID}/analyze", s.requireAuth(s.handleAssistantAnalyze))
 	s.mux.Handle("POST "+base+"/api/v1/me/assistant/conversations/{id}/stop", s.requireAuth(s.handleAssistantStop))
 
@@ -242,6 +244,17 @@ func (s *Server) routes() {
 	s.mux.Handle("DELETE "+base+"/api/v1/admin/skills/{id}", s.requireAdmin(s.handleDeleteSkill))
 	s.mux.Handle("GET "+base+"/api/v1/admin/clusters/{id}/skills", s.requireAdmin(s.handleGetClusterSkills))
 	s.mux.Handle("PUT "+base+"/api/v1/admin/clusters/{id}/skills", s.requireAdmin(s.handlePutClusterSkills))
+
+	s.mux.Handle("GET "+base+"/api/v1/admin/mcp-servers", s.requireAdmin(s.handleListMCPServers))
+	s.mux.Handle("POST "+base+"/api/v1/admin/mcp-servers", s.requireAdmin(s.handleCreateMCPServer))
+	s.mux.Handle("POST "+base+"/api/v1/admin/mcp-servers/test", s.requireAdmin(s.handleTestMCPServer))
+	s.mux.Handle("GET "+base+"/api/v1/admin/mcp-servers/{id}", s.requireAdmin(s.handleGetMCPServer))
+	s.mux.Handle("PUT "+base+"/api/v1/admin/mcp-servers/{id}", s.requireAdmin(s.handleUpdateMCPServerConnection))
+	s.mux.Handle("DELETE "+base+"/api/v1/admin/mcp-servers/{id}", s.requireAdmin(s.handleDeleteMCPServer))
+	s.mux.Handle("PUT "+base+"/api/v1/admin/mcp-servers/{id}/settings", s.requireAdmin(s.handlePutMCPServerSettings))
+	s.mux.Handle("POST "+base+"/api/v1/admin/mcp-servers/{id}/refresh-tools", s.requireAdmin(s.handleRefreshMCPServerTools))
+	s.mux.Handle("GET "+base+"/api/v1/admin/clusters/{id}/mcp-servers", s.requireAdmin(s.handleGetClusterMCPServers))
+	s.mux.Handle("PUT "+base+"/api/v1/admin/clusters/{id}/mcp-servers", s.requireAdmin(s.handlePutClusterMCPServers))
 
 	s.mux.Handle("GET "+base+"/api/v1/admin/assistant/debug", s.requireAdmin(s.handleGetAssistantDebugState))
 	s.mux.Handle("PUT "+base+"/api/v1/admin/assistant/debug", s.requireAdmin(s.handleSetAssistantDebug))

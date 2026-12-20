@@ -182,7 +182,21 @@ func (s *Server) startChatRun(w http.ResponseWriter, r *http.Request,
 		skillTool = nil
 		skillCatalog = nil
 	}
-	systemPrompt := assistant.SystemPrompt(s.promptContext(ctx, user, conversation, logTool, language, skillCatalog, selected))
+	// MCP tools degrade the same way: a resolution failure warns and runs without them.
+	mcpTool, mcpCatalog, err := s.mcpToolFor(ctx, user, conversation)
+	if err != nil {
+		s.logger.Warn("MCP tools unavailable", "cluster", conversation.ClusterName, "error", err)
+		mcpTool = nil
+		mcpCatalog = nil
+	}
+	if mcpTool != nil {
+		mcpTool.Sink = &runMCPSink{s: s, conversationID: conversation.ID, clusterName: conversation.ClusterName}
+		mcpTool.Confirmer = &runMCPConfirmer{handle: handle}
+		if closer, ok := mcpTool.Caller.(interface{ Close() }); ok {
+			defer closer.Close()
+		}
+	}
+	systemPrompt := assistant.SystemPrompt(s.promptContext(ctx, user, conversation, logTool, language, skillCatalog, selected, mcpCatalog))
 	messages, err := s.conversationMessages(ctx, conversation.ID)
 	if err != nil {
 		emit(assistant.Event{Type: "error", Reason: "could not load the conversation"})
@@ -243,6 +257,7 @@ func (s *Server) startChatRun(w http.ResponseWriter, r *http.Request,
 		Tools:         sink,
 		Logs:          logTool,
 		Skills:        skillTool,
+		MCP:           mcpTool,
 		Emit:          emit,
 		MaxTokens:     maxTokens,
 		Timeout:       runLimits.Timeout,
@@ -546,7 +561,7 @@ func (s *Server) resolveSelectedSkill(ctx context.Context, userID, clusterID uui
 
 // promptContext rebuilds the live grant data for the system prompt. logTool is nil
 // when the run has no log search, and the prompt's Logs section stays absent.
-func (s *Server) promptContext(ctx context.Context, user *store.User, conversation *store.Conversation, logTool *assistant.LogTool, language string, skills []assistant.SkillContext, selected *assistant.SelectedSkill) assistant.PromptContext {
+func (s *Server) promptContext(ctx context.Context, user *store.User, conversation *store.Conversation, logTool *assistant.LogTool, language string, skills []assistant.SkillContext, selected *assistant.SelectedSkill, mcp []assistant.MCPContext) assistant.PromptContext {
 	prompt := assistant.PromptContext{
 		UserEmail:       user.Email,
 		UserDisplayName: user.DisplayName,
@@ -554,6 +569,7 @@ func (s *Server) promptContext(ctx context.Context, user *store.User, conversati
 		Language:        language,
 		Skills:          skills,
 		SelectedSkill:   selected,
+		MCP:             mcp,
 	}
 	if logTool != nil {
 		prompt.Logs = &assistant.LogContext{
@@ -616,9 +632,18 @@ var errSkillNotAvailable = errors.New("skill is not available")
 // missingLogSearchMarker stands in for a search_logs result whose stored row is missing.
 const missingLogSearchMarker = "[log search result is not available]"
 
+// missingMCPCallMarker stands in for an MCP tool result whose stored row is missing.
+const missingMCPCallMarker = "[MCP tool result is not available]"
+
+// deniedMCPCallMarker replaces a denied MCP tool call result in the provider history.
+const deniedMCPCallMarker = "[the user denied this MCP tool call]"
+
+// clearedMCPCallMarker replaces an old successful MCP tool result in the provider history.
+const clearedMCPCallMarker = "[earlier MCP tool result omitted from context; the user can still see it in its card]"
+
 // conversationMessages rebuilds the provider history from stored messages. Display-mode
-// and sensitive output never enters it; only the newest analysis outputs and log search
-// results keep their excerpt, and older ones collapse to a marker.
+// and sensitive output never enters it; only the newest analysis outputs, log search
+// results and MCP results keep their excerpt, and older ones collapse to a marker.
 func (s *Server) conversationMessages(ctx context.Context, conversationID uuid.UUID) ([]provider.Message, error) {
 	messages, err := s.db.ListMessages(ctx, conversationID)
 	if err != nil {
@@ -640,6 +665,14 @@ func (s *Server) conversationMessages(ctx context.Context, conversationID uuid.U
 	for _, search := range searches {
 		logsByToolCall[search.ToolCallID] = search
 	}
+	calls, err := s.db.ListMCPCalls(ctx, conversationID)
+	if err != nil {
+		return nil, err
+	}
+	mcpByToolCall := make(map[string]store.MCPCall, len(calls))
+	for _, call := range calls {
+		mcpByToolCall[call.ToolCallID] = call
+	}
 
 	result := make([]provider.Message, 0, len(messages))
 	for _, message := range messages {
@@ -659,7 +692,7 @@ func (s *Server) conversationMessages(ctx context.Context, conversationID uuid.U
 			}
 		}
 	}
-	replayed := recentReplayIDs(result, byToolCall, logsByToolCall, toolNames)
+	replayed := recentReplayIDs(result, byToolCall, logsByToolCall, mcpByToolCall, toolNames)
 
 	for i := range result {
 		for j := range result[i].Content {
@@ -683,6 +716,40 @@ func (s *Server) conversationMessages(ctx context.Context, conversationID uuid.U
 				} else {
 					block.Text = assistant.Excerpt(block.Text, 16*1024, 16*1024)
 				}
+				continue
+			}
+			if toolNames[block.ToolCallID] == assistant.WaitToolName {
+				// Wait results are tiny and stay as stored, whether they finished or not.
+				continue
+			}
+			if call, ok := mcpByToolCall[block.ToolCallID]; ok {
+				switch call.Status {
+				case "denied":
+					block.Text = deniedMCPCallMarker
+				case "failed":
+					if call.Reason != "" {
+						block.Text = "MCP server " + call.ServerName + " failed: " +
+							assistant.Excerpt(call.Reason, 16*1024, 16*1024)
+					} else {
+						block.Text = "[MCP tool call failed]"
+					}
+				case "finished":
+					if call.IsError {
+						// An error result is short and actionable; it is always kept and
+						// never consumes a replay slot.
+						block.Text = assistant.Excerpt(call.Output, 16*1024, 16*1024)
+					} else if !replayed[block.ToolCallID] {
+						block.Text = clearedMCPCallMarker
+					} else {
+						block.Text = assistant.Excerpt(call.Output, 16*1024, 16*1024)
+					}
+				case "awaiting_confirmation", "running", "interrupted":
+					block.Text = fmt.Sprintf("[MCP tool call did not finish: %s]", call.Status)
+				}
+				continue
+			}
+			if strings.HasPrefix(toolNames[block.ToolCallID], assistant.MCPToolPrefix) {
+				block.Text = missingMCPCallMarker
 				continue
 			}
 			if search, ok := logsByToolCall[block.ToolCallID]; ok {
@@ -730,10 +797,12 @@ func (s *Server) conversationMessages(ctx context.Context, conversationID uuid.U
 }
 
 // recentReplayIDs returns the tool call ids whose stored result should be replayed in
-// full: the newest maxReplayedToolOutputs replayable results, commands and log searches
-// sharing one budget. A result that would only replay a marker does not consume a slot.
+// full: the newest maxReplayedToolOutputs replayable results, commands, log searches and
+// MCP calls sharing one budget. A result that would only replay a marker does not consume
+// a slot.
 func recentReplayIDs(messages []provider.Message, byToolCall map[string]store.ToolRun,
-	logsByToolCall map[string]store.LogSearch, toolNames map[string]string) map[string]bool {
+	logsByToolCall map[string]store.LogSearch, mcpByToolCall map[string]store.MCPCall,
+	toolNames map[string]string) map[string]bool {
 	recent := make(map[string]bool, maxReplayedToolOutputs)
 	for i := len(messages) - 1; i >= 0 && len(recent) < maxReplayedToolOutputs; i-- {
 		blocks := messages[i].Content
@@ -744,6 +813,16 @@ func recentReplayIDs(messages []provider.Message, byToolCall map[string]store.To
 			id := blocks[j].ToolCallID
 			if toolNames[id] == assistant.SkillToolName {
 				if !blocks[j].IsError {
+					recent[id] = true
+				}
+				continue
+			}
+			if toolNames[id] == assistant.WaitToolName {
+				// Wait results stay as stored and never count against the budget.
+				continue
+			}
+			if call, ok := mcpByToolCall[id]; ok {
+				if call.Status == "finished" && !call.IsError {
 					recent[id] = true
 				}
 				continue

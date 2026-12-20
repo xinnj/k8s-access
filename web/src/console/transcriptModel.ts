@@ -1,4 +1,5 @@
-import type { ConsoleMessage, LogSearchDTO, ToolRunDTO } from '../api';
+import type { ConsoleMessage, LogSearchDTO, MCPCallDTO, ToolRunDTO } from '../api';
+import type { LiveMCPCall, LiveWait } from './liveMCP';
 import type { SearchItem } from './useTranscriptSearch';
 
 /** The block type, whichever spelling the store used: user text is `{type,text}`,
@@ -57,12 +58,67 @@ export interface SkillLoad {
   file: string;
 }
 
+/** One MCP tool call shown in the transcript: stored row or live card. */
+export interface MCPCallView {
+  id: string;
+  toolCallID: string;
+  server: string;
+  tool: string;
+  arguments: string;
+  status: string;
+  isError: boolean;
+  output: string;
+  reason: string;
+}
+
+function mcpArgumentsText(value: unknown): string {
+  if (typeof value === 'string') return value;
+  if (value === null || value === undefined) return '';
+  try {
+    return JSON.stringify(value, null, 2) ?? '';
+  } catch {
+    return '';
+  }
+}
+
+/** The transcript shape of a stored MCP call; object arguments render as pretty JSON. */
+export function mcpCallFromDTO(dto: MCPCallDTO): MCPCallView {
+  return {
+    id: dto.id,
+    toolCallID: dto.tool_call_id,
+    server: dto.server,
+    tool: dto.tool,
+    arguments: mcpArgumentsText(dto.arguments),
+    status: dto.status,
+    isError: dto.is_error === true,
+    output: dto.output,
+    reason: dto.reason,
+  };
+}
+
+/** The transcript shape of a live MCP call; arguments are already JSON text. */
+export function liveMCPToView(call: LiveMCPCall): MCPCallView {
+  return {
+    id: call.id,
+    toolCallID: call.toolCallID,
+    server: call.server,
+    tool: call.tool,
+    arguments: call.arguments,
+    status: call.status,
+    isError: call.isError,
+    output: call.output,
+    reason: call.reason,
+  };
+}
+
 export type ThreadItem =
   | { kind: 'message'; message: ConsoleMessage }
   | { kind: 'trace'; id: string; steps: TraceStep[] }
   | { kind: 'run'; run: ToolRunDTO }
   | { kind: 'log'; search: LogSearchDTO }
-  | { kind: 'skill'; id: string; name: string; file: string };
+  | { kind: 'skill'; id: string; name: string; file: string }
+  | { kind: 'mcp'; id: string; call: MCPCallView }
+  | { kind: 'wait'; id: string; seconds: number; status: 'finished' | 'interrupted' };
 
 /**
  * Marks the runs whose card must not render. A card belongs to the user-visible result:
@@ -195,6 +251,48 @@ function toolResultErrors(messages: ConsoleMessage[]): Map<string, boolean> {
   return states;
 }
 
+interface ToolResultInfo {
+  text: string;
+  isError: boolean;
+}
+
+/** The stored tool_result text and error flag by tool call id. */
+function toolResultInfo(messages: ConsoleMessage[]): Map<string, ToolResultInfo> {
+  const results = new Map<string, ToolResultInfo>();
+  for (const message of messages) {
+    if (!Array.isArray(message.Content)) continue;
+    for (const block of message.Content) {
+      if (!block || typeof block !== 'object') continue;
+      const record = block as Record<string, unknown>;
+      if (blockType(record) !== 'tool_result') continue;
+      const id = String(record.ToolCallID ?? record.tool_call_id ?? '');
+      if (id === '') continue;
+      const text = String(record.Text ?? record.text ?? '');
+      const isError = record.IsError === true || record.is_error === true;
+      const previous = results.get(id);
+      results.set(id, {
+        text: text !== '' ? text : previous?.text ?? '',
+        isError: isError || (previous?.isError ?? false),
+      });
+    }
+  }
+  return results;
+}
+
+/** The wait line a stored wait tool call and its result produce; none without a result. */
+function storedWaitLine(
+  callID: string,
+  result: ToolResultInfo | undefined,
+): ThreadItem | null {
+  if (!result) return null;
+  const text = result.text.trim();
+  const match = /^waited (\d+) seconds$/.exec(text);
+  if (!result.isError && match) {
+    return { kind: 'wait', id: `wait-${callID}`, seconds: Number(match[1]), status: 'finished' };
+  }
+  return { kind: 'wait', id: `wait-${callID}`, seconds: 0, status: 'interrupted' };
+}
+
 /** The step sentence the run announced, then its card unless it is an intermediate step. */
 type RawItem = ThreadItem | { kind: 'step'; id: string; text: string };
 
@@ -303,15 +401,22 @@ export function transcriptItems(
   toolRuns: ToolRunDTO[],
   logSearches: LogSearchDTO[] = [],
   liveSkills: SkillLoad[] = [],
+  mcpCalls: MCPCallDTO[] = [],
+  liveMCP: LiveMCPCall[] = [],
+  liveWaits: LiveWait[] = [],
 ): ThreadItem[] {
   const sortedMessages = [...messages].sort((left, right) => left.Seq - right.Seq);
   const resultErrors = toolResultErrors(sortedMessages);
+  const results = toolResultInfo(sortedMessages);
   // A denied run was canceled at the confirmation card and never executed. The row stays
   // in the database for history, but a card here would read as if the command ran.
   const sortedRuns = toolRuns
     .filter((run) => run.Status !== 'denied')
     .sort((left, right) => createdAt(left.CreatedAt) - createdAt(right.CreatedAt));
   const sortedLogs = [...logSearches].sort(
+    (left, right) => createdAt(left.created_at) - createdAt(right.created_at),
+  );
+  const sortedMCP = [...mcpCalls].sort(
     (left, right) => createdAt(left.created_at) - createdAt(right.created_at),
   );
 
@@ -329,20 +434,44 @@ export function transcriptItems(
     if (searches) searches.push(search);
     else logsByToolCall.set(search.tool_call_id, [search]);
   }
+  const mcpByToolCall = new Map<string, MCPCallDTO[]>();
+  for (const call of sortedMCP) {
+    if (!call.tool_call_id) continue;
+    const calls = mcpByToolCall.get(call.tool_call_id);
+    if (calls) calls.push(call);
+    else mcpByToolCall.set(call.tool_call_id, [call]);
+  }
   const groupedRuns = new Set<string>();
   const groupedLogs = new Set<string>();
+  // A live skill or wait stays in state until finishRun clears it; by then the reloaded
+  // transcript may already contain its stored copy, so skip the duplicate.
+  const storedSkillIDs = new Set<string>();
+  const storedWaitIDs = new Set<string>();
+  const groupedMCP = new Set<string>();
   for (const message of sortedMessages) {
     for (const call of toolCalls(message.Content)) {
       for (const run of byToolCall.get(call.id) ?? []) groupedRuns.add(run.ID);
       for (const search of logsByToolCall.get(call.id) ?? []) groupedLogs.add(search.id);
+      for (const mcp of mcpByToolCall.get(call.id) ?? []) groupedMCP.add(mcp.id);
     }
   }
 
-  // The unclaimed cards form one time-ordered stream, so a log search can sit between
-  // two commands rather than in a separate pass after them.
-  type Card = { kind: 'run'; run: ToolRunDTO } | { kind: 'log'; search: LogSearchDTO };
-  const cardTime = (card: Card): number =>
-    card.kind === 'run' ? createdAt(card.run.CreatedAt) : createdAt(card.search.created_at);
+  // The unclaimed cards form one time-ordered stream, so a log search or an MCP call can
+  // sit between two commands rather than in a separate pass after them.
+  type Card =
+    | { kind: 'run'; run: ToolRunDTO }
+    | { kind: 'log'; search: LogSearchDTO }
+    | { kind: 'mcp'; call: MCPCallDTO };
+  const cardTime = (card: Card): number => {
+    if (card.kind === 'run') return createdAt(card.run.CreatedAt);
+    if (card.kind === 'log') return createdAt(card.search.created_at);
+    return createdAt(card.call.created_at);
+  };
+  const cardItems = (card: Card): RawItem[] => {
+    if (card.kind === 'run') return runItems(card.run);
+    if (card.kind === 'log') return logItems(card.search, '');
+    return [{ kind: 'mcp', id: card.call.id, call: mcpCallFromDTO(card.call) }];
+  };
   const cards: Card[] = [];
   for (const run of sortedRuns) {
     if (!groupedRuns.has(run.ID)) cards.push({ kind: 'run', run });
@@ -350,18 +479,22 @@ export function transcriptItems(
   for (const search of sortedLogs) {
     if (!groupedLogs.has(search.id)) cards.push({ kind: 'log', search });
   }
+  for (const call of sortedMCP) {
+    if (!groupedMCP.has(call.id)) cards.push({ kind: 'mcp', call });
+  }
   cards.sort((left, right) => cardTime(left) - cardTime(right));
 
   const items: RawItem[] = [];
   const placedRuns = new Set<string>();
   const placedLogs = new Set<string>();
+  const placedMCP = new Set<string>();
   let cardIndex = 0;
   for (const message of sortedMessages) {
     while (cardIndex < cards.length) {
       const card = cards[cardIndex];
       // A grouped card is placed after the message that announced it, not by time.
       if (cardTime(card) >= createdAt(message.CreatedAt)) break;
-      items.push(...(card.kind === 'run' ? runItems(card.run) : logItems(card.search, '')));
+      items.push(...cardItems(card));
       cardIndex += 1;
     }
     // A tool call's announcing message is narration. The console shows the step sentence
@@ -382,6 +515,18 @@ export function transcriptItems(
         items.push(...logItems(search, call.purpose));
         placedLogs.add(search.id);
       }
+      for (const mcp of mcpByToolCall.get(call.id) ?? []) {
+        if (placedMCP.has(mcp.id)) continue;
+        items.push({ kind: 'mcp', id: mcp.id, call: mcpCallFromDTO(mcp) });
+        placedMCP.add(mcp.id);
+      }
+      if (call.toolName === 'wait') {
+        const line = storedWaitLine(call.id, results.get(call.id));
+        if (line) {
+          items.push(line);
+          storedWaitIDs.add(call.id);
+        }
+      }
       if (call.toolName === 'load_skill' && call.skillName !== '') {
         if (resultErrors.get(call.id) === false) {
           items.push({
@@ -390,22 +535,37 @@ export function transcriptItems(
             name: call.skillName,
             file: call.skillFile,
           });
+          storedSkillIDs.add(call.id);
         }
       }
     }
   }
   while (cardIndex < cards.length) {
-    const card = cards[cardIndex];
-    items.push(...(card.kind === 'run' ? runItems(card.run) : logItems(card.search, '')));
+    items.push(...cardItems(cards[cardIndex]));
     cardIndex += 1;
   }
   for (const live of liveSkills) {
     if (live.name.trim() === '') continue;
+    if (storedSkillIDs.has(live.toolCallID)) continue;
     items.push({
       kind: 'skill',
       id: `live-skill-${live.toolCallID}`,
       name: live.name,
       file: live.file,
+    });
+  }
+  const storedMCPIds = new Set(mcpCalls.map((call) => call.id));
+  for (const live of liveMCP) {
+    if (storedMCPIds.has(live.id)) continue;
+    items.push({ kind: 'mcp', id: live.id, call: liveMCPToView(live) });
+  }
+  for (const wait of liveWaits) {
+    if (storedWaitIDs.has(wait.toolCallID)) continue;
+    items.push({
+      kind: 'wait',
+      id: `live-wait-${wait.toolCallID}`,
+      seconds: wait.seconds,
+      status: wait.status,
     });
   }
   return groupSteps(hideEarlierLogCards(items));
@@ -422,14 +582,31 @@ export function logSearchText(search: LogSearchDTO): string {
   return `${search.summary}\n${search.output}`;
 }
 
+/** The text an MCP call card contributes to search: server, tool, arguments and output. */
+export function mcpCallText(call: MCPCallView): string {
+  return `${call.server}\n${call.tool}\n${call.arguments}\n${call.output}`;
+}
+
 /** The searchable items in the same order they appear in the transcript. */
 export function transcriptSearchItems(
   messages: ConsoleMessage[],
   toolRuns: ToolRunDTO[],
   logSearches: LogSearchDTO[] = [],
+  liveSkills: SkillLoad[] = [],
+  mcpCalls: MCPCallDTO[] = [],
+  liveMCP: LiveMCPCall[] = [],
+  liveWaits: LiveWait[] = [],
 ): SearchItem[] {
   const items: SearchItem[] = [];
-  for (const item of transcriptItems(messages, toolRuns, logSearches)) {
+  for (const item of transcriptItems(
+    messages,
+    toolRuns,
+    logSearches,
+    liveSkills,
+    mcpCalls,
+    liveMCP,
+    liveWaits,
+  )) {
     if (item.kind === 'message') {
       if (item.message.Role === 'tool') continue;
       const text = messageText(item.message.Content);
@@ -448,7 +625,11 @@ export function transcriptSearchItems(
       items.push({ kind: 'output', id: item.search.id, text: logSearchText(item.search) });
       continue;
     }
-    if (item.kind === 'skill') continue;
+    if (item.kind === 'skill' || item.kind === 'wait') continue;
+    if (item.kind === 'mcp') {
+      items.push({ kind: 'output', id: item.call.id, text: mcpCallText(item.call) });
+      continue;
+    }
     items.push({ kind: 'output', id: item.run.ID, text: runSearchText(item.run) });
   }
   return items;

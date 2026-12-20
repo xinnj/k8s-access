@@ -1,7 +1,12 @@
 import { useState } from 'react';
 import { Button, Dropdown, Input, Modal, Popover, Tooltip, message } from 'antd';
 import { DeleteOutlined, EditOutlined, MoreOutlined, PlusOutlined } from '@ant-design/icons';
-import type { ClusterSkillSummary, ConsoleConversation, ConsoleStatus } from '../api';
+import type {
+  ClusterMCPServerSummary,
+  ClusterSkillSummary,
+  ConsoleConversation,
+  ConsoleStatus,
+} from '../api';
 import AIFlag from './AIFlag';
 import { formatDateTime } from './formatTime';
 import { useLanguage, useT } from '../i18n';
@@ -15,6 +20,8 @@ interface ConversationListProps {
   logsAvailable?: boolean;
   /** Effective skills the user may use on this cluster; empty hides the chip. */
   skills?: ClusterSkillSummary[];
+  /** Effective MCP servers on this cluster; empty hides the chip. */
+  mcpServers?: ClusterMCPServerSummary[];
   /** Conversations kept per user per cluster from Settings → Retention; 0 or absent
    * means no cap. The count is the list length because retention counts rows, including
    * conversations whose only content is a canceled command. */
@@ -36,6 +43,7 @@ export default function ConversationList({
   status,
   logsAvailable = false,
   skills = [],
+  mcpServers = [],
   limit,
   onSelect,
   onNew,
@@ -101,6 +109,28 @@ export default function ConversationList({
                 <span aria-hidden="true">✦</span>
                 {t.conversationList.skills}
                 <span className="console-skills-count">{skills.length}</span>
+              </span>
+            </Tooltip>
+          ) : null}
+          {mcpServers.length > 0 ? (
+            <Tooltip
+              title={
+                <span className="console-mcp-tip">
+                  {mcpServers.map((server) => (
+                    <span key={server.name} className="console-mcp-tip-row">
+                      <b>{server.name}</b>{' '}
+                      {t.conversationList.mcpTools(server.tools.length)} ·{' '}
+                      {server.auto_run
+                        ? t.conversationList.mcpAutoRun
+                        : t.conversationList.mcpAsksFirst}
+                    </span>
+                  ))}
+                </span>
+              }
+            >
+              <span className="console-mcp-chip" role="status">
+                {t.conversationList.mcp}
+                <span className="console-mcp-count">{mcpServers.length}</span>
               </span>
             </Tooltip>
           ) : null}
