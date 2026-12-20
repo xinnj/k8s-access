@@ -183,3 +183,63 @@ test('the Logs chip stays inside the conversation list header', async ({ page })
   const countCenter = countBox!.y + countBox!.height / 2;
   expect(Math.abs(titleCenter - countCenter)).toBeLessThanOrEqual(3);
 });
+
+test('the AI, Logs, Skills and MCP chips share one shape', async ({ page }) => {
+  await signedIn(page);
+  await page.route('**/k8s-access/api/v1/me/assistant/clusters/c1/skills', (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        enabled: true,
+        skills: [{ name: 'checkout', description: 'Troubleshoot checkout.' }],
+      }),
+    }),
+  );
+  await page.route('**/k8s-access/api/v1/me/assistant/clusters/c1/mcp-servers', (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        enabled: true,
+        servers: [
+          {
+            name: 'support',
+            description: 'Support agent',
+            auto_run: true,
+            tools: [{ name: 'ask_agent', description: 'Ask the agent' }],
+          },
+        ],
+      }),
+    }),
+  );
+  await page.goto('/#/cluster/c1/console?conversation=conv1');
+
+  const selectors = ['.ai-flag', '.console-logs-chip', '.console-skills-chip', '.console-mcp-chip'];
+  for (const selector of selectors) {
+    await expect(page.locator(selector)).toBeVisible();
+  }
+  const styles = await page.evaluate((sels) => {
+    return sels.map((selector) => {
+      const el = document.querySelector(selector)!;
+      const cs = getComputedStyle(el);
+      return {
+        selector,
+        height: Math.round(el.getBoundingClientRect().height),
+        padding: `${cs.paddingTop} ${cs.paddingRight} ${cs.paddingBottom} ${cs.paddingLeft}`,
+        lineHeight: cs.lineHeight,
+        gap: cs.gap,
+      };
+    });
+  }, selectors);
+  const [ai, , skills, mcp] = styles;
+  for (const style of styles) {
+    expect(style.height, style.selector).toBe(ai.height);
+    expect(style.padding, style.selector).toBe(ai.padding);
+    expect(style.lineHeight, style.selector).toBe(ai.lineHeight);
+  }
+  // The AI, Skills and MCP chips have an icon and a label, so their inner gap is shared too.
+  expect(ai.gap).toBe('5px');
+  expect(skills.gap).toBe(ai.gap);
+  expect(mcp.gap).toBe(ai.gap);
+});
