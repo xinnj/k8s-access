@@ -280,16 +280,14 @@ func (c *runMCPConfirmer) Confirm(ctx context.Context, req assistant.MCPConfirmR
 	channel := c.handle.registerPending(req.ToolCallID)
 	defer c.handle.unregisterPending(req.ToolCallID)
 
-	timer := time.NewTimer(confirmationTimeout)
-	defer timer.Stop()
+	// No timer: like a command approval, the call waits until the user decides, clicks
+	// Stop, or closes the tab.
 	select {
 	case approved := <-channel:
 		if approved {
 			return true, "approved", nil
 		}
 		return false, "denied", nil
-	case <-timer.C:
-		return false, "expired", nil
 	case <-ctx.Done():
 		return false, "", ctx.Err()
 	}

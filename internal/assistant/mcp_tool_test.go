@@ -422,7 +422,6 @@ func TestRunAgentMCPConfirmationApproveDenyExpire(t *testing.T) {
 		reason string
 	}{
 		{name: "deny", reason: "denied"},
-		{name: "expire", reason: "expired"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			caller := &fakeMCPCaller{result: MCPResult{Text: "should not run"}}

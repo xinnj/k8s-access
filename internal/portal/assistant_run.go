@@ -9,15 +9,13 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"github.com/xinnj/k8s-access/internal/assistant"
 	"github.com/xinnj/k8s-access/internal/assistant/provider"
 	"github.com/xinnj/k8s-access/internal/store"
 )
-
-// confirmationTimeout bounds how long a mutation waits for the user's click.
-var confirmationTimeout = 10 * time.Minute
 
 // runLimits is the per-command budget; tests override it.
 var runLimits = assistantLimits{
@@ -37,6 +35,8 @@ const (
 	assistantMaxOutputBytes   = 1 << 20
 	assistantHeartbeat        = 15 * time.Second
 	assistantDefaultMaxTokens = 4096
+	// assistantMaxAnswerRunes caps one ask_user answer, like the analyze question cap.
+	assistantMaxAnswerRunes = 2000
 )
 
 // assistantLimits is the per-command budget, overridable in tests.
@@ -235,7 +235,7 @@ func (s *Server) startChatRun(w http.ResponseWriter, r *http.Request,
 
 	sink := &runToolSink{s: s, conversationID: conversation.ID, userID: user.ID, clusterName: conversation.ClusterName, emit: emit}
 	confirmer := &runConfirmer{s: s, handle: handle, conversationID: conversation.ID, clusterName: conversation.ClusterName, emit: emit}
-
+	asker := &runAsker{handle: handle}
 	heartbeatStop := make(chan struct{})
 	heartbeatDone := make(chan struct{})
 	go s.heartbeat(w, flusher, &writeMu, heartbeatStop, heartbeatDone)
@@ -258,6 +258,7 @@ func (s *Server) startChatRun(w http.ResponseWriter, r *http.Request,
 		Logs:          logTool,
 		Skills:        skillTool,
 		MCP:           mcpTool,
+		Ask:           &assistant.AskUserTool{Asker: asker, ConversationID: conversation.ID.String()},
 		Emit:          emit,
 		MaxTokens:     maxTokens,
 		Timeout:       runLimits.Timeout,
@@ -722,6 +723,11 @@ func (s *Server) conversationMessages(ctx context.Context, conversationID uuid.U
 				// Wait results are tiny and stay as stored, whether they finished or not.
 				continue
 			}
+			if toolNames[block.ToolCallID] == assistant.AskUserToolName {
+				// An ask_user result is the user's answer: short, and meaningful to the
+				// model exactly as stored ("user answered: …" or "the user did not answer").
+				continue
+			}
 			if call, ok := mcpByToolCall[block.ToolCallID]; ok {
 				switch call.Status {
 				case "denied":
@@ -819,6 +825,10 @@ func recentReplayIDs(messages []provider.Message, byToolCall map[string]store.To
 			}
 			if toolNames[id] == assistant.WaitToolName {
 				// Wait results stay as stored and never count against the budget.
+				continue
+			}
+			if toolNames[id] == assistant.AskUserToolName {
+				// Question answers stay as stored and never count against the budget.
 				continue
 			}
 			if call, ok := mcpByToolCall[id]; ok {
@@ -1137,8 +1147,8 @@ func (c *runConfirmer) Confirm(ctx context.Context, req assistant.ConfirmRequest
 	channel := c.handle.registerPending(req.ToolCallID)
 	defer c.handle.unregisterPending(req.ToolCallID)
 
-	timer := time.NewTimer(confirmationTimeout)
-	defer timer.Stop()
+	// No timer: a pending approval waits until the user approves, denies, clicks Stop,
+	// or closes the tab (the run context ends and the row becomes interrupted).
 	select {
 	case approved := <-channel:
 		if !approved {
@@ -1159,18 +1169,73 @@ func (c *runConfirmer) Confirm(ctx context.Context, req assistant.ConfirmRequest
 			ReadOutput: req.Mode == "analysis",
 		})
 		return toolRunID, true, nil
-	case <-timer.C:
-		status := "denied"
-		_ = c.s.db.UpdateToolRun(ctx, run.ID, store.ToolRunUpdate{Status: status})
-		c.emit(assistant.Event{
-			Type: "command_denied", ToolRunID: toolRunID, Command: req.Command, Reason: "expired",
-		})
-		return toolRunID, false, nil
 	case <-ctx.Done():
 		status := "interrupted"
 		_ = c.s.db.UpdateToolRun(context.WithoutCancel(ctx), run.ID, store.ToolRunUpdate{Status: status})
 		return toolRunID, false, ctx.Err()
 	}
+}
+
+// runAsker waits for the user's answer to one ask_user call. The agent emits the
+// question_required and question_answered events; this type only parks the run until the
+// answer arrives on the POST .../questions/{toolCallID}/answer route. There is no timer:
+// Stop or a dropped connection cancels ctx and ends the run instead.
+type runAsker struct {
+	handle *runHandle
+}
+
+func (a *runAsker) Ask(ctx context.Context, req assistant.AskRequest) (string, bool, error) {
+	channel := a.handle.registerQuestion(req.ToolCallID)
+	defer a.handle.unregisterQuestion(req.ToolCallID)
+	select {
+	case answer := <-channel:
+		return answer, true, nil
+	case <-ctx.Done():
+		return "", false, ctx.Err()
+	}
+}
+
+// handleAssistantQuestionAnswer delivers the user's answer to a pending ask_user call.
+func (s *Server) handleAssistantQuestionAnswer(w http.ResponseWriter, r *http.Request) {
+	conversationID, ok := parseUUID(w, r, "id")
+	if !ok {
+		return
+	}
+	toolCallID := r.PathValue("toolCallID")
+	if toolCallID == "" {
+		writeError(w, http.StatusBadRequest, "tool call id is required")
+		return
+	}
+	var request struct {
+		Answer string `json:"answer"`
+	}
+	if !readJSON(w, r, &request) {
+		return
+	}
+	answer := strings.TrimSpace(request.Answer)
+	if answer == "" {
+		writeError(w, http.StatusBadRequest, "answer is required")
+		return
+	}
+	if utf8.RuneCountInString(answer) > assistantMaxAnswerRunes {
+		writeError(w, http.StatusBadRequest, "answer is too long")
+		return
+	}
+	user := userFrom(r.Context())
+	if _, err := s.db.GetConversationForUser(r.Context(), conversationID, user.ID); err != nil {
+		writeError(w, http.StatusNotFound, "conversation not found")
+		return
+	}
+	handle, ok := s.runs.handle(conversationID)
+	if !ok {
+		writeError(w, http.StatusConflict, "no active run")
+		return
+	}
+	if !handle.answerQuestion(toolCallID, answer) {
+		writeError(w, http.StatusConflict, "no pending question")
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func classificationName(kind assistant.Kind) string {

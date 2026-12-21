@@ -203,7 +203,10 @@ test('the slash picker pins a skill, sends it, and the transcript shows skill li
   const skillLine = page.locator('.console-skill-line');
   await expect(skillLine).toContainText('Skill loaded: checkout');
   const userChip = page.locator('.console-user-skill');
-  await expect(userChip).toContainText('Skill: checkout');
+  // The chip shows the name only; the tooltip says "Used skill: checkout".
+  await expect(userChip).toContainText('checkout');
+  await expect(userChip).not.toContainText('Skill:');
+  await expect(userChip).toHaveAttribute('aria-label', 'Used skill: checkout');
   // After the stream reloads the stored transcript, the user chip and one skill line remain.
   await expect(skillLine).toHaveCount(1);
   await expect(userChip).toHaveCount(1);

@@ -124,3 +124,18 @@ func TestSystemPromptNoMCPGuidance(t *testing.T) {
 		t.Fatalf("prompt missing no-MCP guidance:\n%s", prompt)
 	}
 }
+
+func TestSystemPromptDescribesAskUser(t *testing.T) {
+	prompt := SystemPrompt(PromptContext{UserDisplayName: "Li", ClusterName: "prod"})
+	for _, want := range []string{
+		"## ask_user tool",
+		"Use ask_user only when the request is ambiguous",
+		"do not use it to ask permission",
+		"user answered: <text>",
+		"the user did not answer",
+	} {
+		if !strings.Contains(prompt, want) {
+			t.Fatalf("prompt missing %q:\n%s", want, prompt)
+		}
+	}
+}

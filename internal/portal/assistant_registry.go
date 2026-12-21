@@ -26,6 +26,11 @@ type runHandle struct {
 	stopFollow func()
 	pendingMu  sync.Mutex
 	pending    map[string]chan bool
+	// questions holds the answer channel of each pending ask_user call, keyed by tool
+	// call id. Only one tool call runs at a time, so a question and a confirmation are
+	// never pending together, but the two use separate maps so their answer types stay
+	// clear.
+	questions map[string]chan string
 }
 
 // setFollowStop registers the cancel for the running display follow, or clears it.
@@ -79,6 +84,9 @@ func (r *runRegistry) start(conversationID, userID uuid.UUID, handle *runHandle)
 	if handle.pending == nil {
 		handle.pending = make(map[string]chan bool)
 	}
+	if handle.questions == nil {
+		handle.questions = make(map[string]chan string)
+	}
 	r.runs[conversationID] = handle
 	return nil
 }
@@ -127,5 +135,41 @@ func (h *runHandle) registerPending(toolCallID string) chan bool {
 func (h *runHandle) unregisterPending(toolCallID string) {
 	h.pendingMu.Lock()
 	delete(h.pending, toolCallID)
+	h.pendingMu.Unlock()
+}
+
+// registerQuestion creates the answer channel for one ask_user tool call.
+func (h *runHandle) registerQuestion(toolCallID string) chan string {
+	channel := make(chan string, 1)
+	h.pendingMu.Lock()
+	if h.questions == nil {
+		h.questions = make(map[string]chan string)
+	}
+	h.questions[toolCallID] = channel
+	h.pendingMu.Unlock()
+	return channel
+}
+
+// answerQuestion delivers the user's answer to a pending ask_user call. It returns
+// false when no question with that tool call id is waiting, or it was already answered.
+func (h *runHandle) answerQuestion(toolCallID, answer string) bool {
+	h.pendingMu.Lock()
+	channel, ok := h.questions[toolCallID]
+	h.pendingMu.Unlock()
+	if !ok {
+		return false
+	}
+	select {
+	case channel <- answer:
+		return true
+	default:
+		return false
+	}
+}
+
+// unregisterQuestion removes an answer channel.
+func (h *runHandle) unregisterQuestion(toolCallID string) {
+	h.pendingMu.Lock()
+	delete(h.questions, toolCallID)
 	h.pendingMu.Unlock()
 }

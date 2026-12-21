@@ -16,6 +16,7 @@ import MarkedText from './MarkedText';
 import Markdown from './MarkdownView';
 import TraceSteps from './TraceSteps';
 import { formatDateTime } from './formatTime';
+import type { LiveAsk } from './liveAsk';
 import type { LiveMCPCall, LiveWait } from './liveMCP';
 import {
   logSearchText,
@@ -80,6 +81,8 @@ interface TranscriptProps {
   liveMCP?: LiveMCPCall[];
   /** Wait lines that happened during the running turn, before the reload. */
   liveWaits?: LiveWait[];
+  /** ask_user question and answer items from the running turn, before the reload. */
+  liveAsks?: LiveAsk[];
   /** Lower-case search text; a card that contains it is forced open. */
   query?: string;
   /** The occurrence the search arrows are pointing at, so it can be focused. */
@@ -103,6 +106,7 @@ export default function Transcript({
   mcpCalls = [],
   liveMCP = [],
   liveWaits = [],
+  liveAsks = [],
   query = '',
   activeMatch = null,
   aiEnabled = false,
@@ -119,6 +123,7 @@ export default function Transcript({
     mcpCalls,
     liveMCP,
     liveWaits,
+    liveAsks,
   );
   const lastTraceId = [...items].reverse().find((item) => item.kind === 'trace')?.id ?? '';
   const needle = query.trim();
@@ -229,6 +234,23 @@ export default function Transcript({
           );
         }
 
+        if (item.kind === 'ask') {
+          return (
+            <div
+              key={item.id}
+              className={`console-ask-line${item.status === 'interrupted' ? ' interrupted' : ''}`}
+              role="note"
+            >
+              <span className="console-ask-question">{t.transcript.asked(item.question)}</span>
+              {item.status === 'answered' ? (
+                <span className="console-ask-answer">{t.transcript.answered(item.answer)}</span>
+              ) : item.status === 'interrupted' ? (
+                <span className="console-ask-answer">{t.transcript.notAnswered}</span>
+              ) : null}
+            </div>
+          );
+        }
+
         const message = item.message;
         if (message.Role === 'tool') return null;
         const text = messageText(message.Content);
@@ -247,9 +269,15 @@ export default function Transcript({
             {isUser ? (
               <>
                 {pinnedSkill !== '' ? (
-                  <span className="console-user-skill">
-                    <span aria-hidden="true">✦</span> {t.transcript.userSkill(pinnedSkill)}
-                  </span>
+                  <Tooltip title={t.transcript.userSkillTooltip(pinnedSkill)}>
+                    <span
+                      className="console-user-skill"
+                      aria-label={t.transcript.userSkillTooltip(pinnedSkill)}
+                    >
+                      <span aria-hidden="true">✦</span>
+                      <span className="console-user-skill-name">{pinnedSkill}</span>
+                    </span>
+                  </Tooltip>
                 ) : null}
                 <div className={`console-bubble${hasMatch ? ' search-hit' : ''}`}>
                   <span className="console-who sr-only">{t.transcript.you}</span>

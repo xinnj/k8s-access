@@ -18,6 +18,7 @@ import {
   fetchConversations,
   patchConversation,
   sendMCPCallDecision,
+  sendQuestionAnswer,
   sendToolRunDecision,
   type ClusterMCPServerSummary,
   type ClusterSkillSummary,
@@ -48,6 +49,8 @@ import {
 } from '../console/liveMCP';
 import InlineSearch from '../console/InlineSearch';
 import MCPConfirmationCard from '../console/MCPConfirmationCard';
+import QuestionCard from '../console/QuestionCard';
+import { applyAskEvent, type LiveAsk } from '../console/liveAsk';
 import Transcript from '../console/Transcript';
 import {
   messageText,
@@ -166,6 +169,16 @@ export default function ConsolePage({
   // MCP calls and wait lines from the running turn, replaced on reload.
   const [liveMCP, setLiveMCP] = useState<LiveMCPCall[]>([]);
   const [liveWaits, setLiveWaits] = useState<LiveWait[]>([]);
+  // ask_user items from the running turn, replaced on reload.
+  const [liveAsks, setLiveAsks] = useState<LiveAsk[]>([]);
+  // An ask_user question the server is holding until the user answers it.
+  const [question, setQuestion] = useState<{
+    conversationId: string;
+    toolCallID: string;
+    question: string;
+    options: string[];
+  } | null>(null);
+  const [answering, setAnswering] = useState(false);
   // An MCP tool call the server is holding until the user approves or denies it.
   const [mcpConfirmation, setMcpConfirmation] = useState<{
     conversationId: string;
@@ -279,6 +292,7 @@ export default function ConsolePage({
     liveSkills,
     liveMCP,
     liveWaits,
+    liveAsks,
     turnActive,
     loading,
     cluster?.id,
@@ -490,6 +504,8 @@ export default function ConsolePage({
     setLiveSkills([]);
     setLiveMCP([]);
     setLiveWaits([]);
+    setLiveAsks([]);
+    setQuestion(null);
     setTurnActive(false);
     if (liveFlushTimer.current !== null) {
       window.clearTimeout(liveFlushTimer.current);
@@ -557,6 +573,7 @@ export default function ConsolePage({
     setLiveSkills([]);
     setLiveMCP([]);
     setLiveWaits([]);
+    setLiveAsks([]);
   }, [refreshAfterRun]);
 
   const onStreamEvent = useCallback(
@@ -582,6 +599,7 @@ export default function ConsolePage({
       // commands does not re-render through these states.
       setLiveMCP((current) => applyMCPEvent(current, event));
       setLiveWaits((current) => applyWaitEvent(current, event));
+      setLiveAsks((current) => applyAskEvent(current, event));
       if (event.type === 'skill_loaded' && event.skill) {
         const toolCallID = event.tool_call_id ?? '';
         const load: SkillLoad = {
@@ -614,6 +632,23 @@ export default function ConsolePage({
             flush();
           }, 100);
         }
+      }
+      if (event.type === 'question_required') {
+        // The question may have auto-created the conversation; the event carries its id.
+        const open = activeConversationRef.current;
+        const conversationId = event.conversation_id || open;
+        if (!conversationId) return;
+        if (event.conversation_id && event.conversation_id !== open) {
+          activateConversation(event.conversation_id);
+          onConversationChange(event.conversation_id);
+        }
+        setQuestion({
+          conversationId,
+          toolCallID: event.tool_call_id ?? '',
+          question: event.question ?? '',
+          options: event.options ?? [],
+        });
+        return;
       }
       if (event.type === 'confirmation_required') {
         // The command may have auto-created the conversation (D32), so the event carries
@@ -653,7 +688,7 @@ export default function ConsolePage({
         return;
       }
       if (event.type === 'mcp_call_started' || event.type === 'mcp_call_finished') {
-        // Approved, denied, expired or expired by Stop: the card has done its job.
+        // Approved, denied or ended by Stop: the card has done its job.
         const callId = event.mcp_call_id ?? '';
         const toolCallID = event.tool_call_id ?? '';
         setMcpConfirmation((current) => {
@@ -664,11 +699,17 @@ export default function ConsolePage({
         });
       }
       if (event.type === 'command_started' || event.type === 'command_denied' || event.type === 'error') {
-        // Approved, denied, or expired: the card has done its job.
+        // Approved, denied or ended by Stop: the card has done its job.
         setConfirmation(null);
       }
       if (event.type === 'run_finished' || event.type === 'error') {
         setMcpConfirmation(null);
+        setQuestion(null);
+      }
+      if (event.type === 'question_answered') {
+        setQuestion((current) =>
+          current && current.toolCallID === (event.tool_call_id ?? '') ? null : current,
+        );
       }
       if (
         event.type === 'run_finished' ||
@@ -728,6 +769,24 @@ export default function ConsolePage({
     [mcpConfirmation, handleError],
   );
 
+  const answerQuestion = useCallback(
+    async (text: string) => {
+      if (!question) return;
+      setAnswering(true);
+      try {
+        await sendQuestionAnswer(question.conversationId, question.toolCallID, text);
+        setQuestion(null);
+      } catch (err) {
+        // A 409 "no pending question" can race the question event. Keep the card so the
+        // user can retry instead of clearing it silently.
+        handleError(err);
+      } finally {
+        setAnswering(false);
+      }
+    },
+    [question, handleError],
+  );
+
   const reloadConversations = useCallback(async () => {
     if (!activeId) return;
     const response = await fetchConversations(activeId);
@@ -752,8 +811,10 @@ export default function ConsolePage({
     setLiveLogSearches([]);
     setLiveMCP([]);
     setLiveWaits([]);
+    setLiveAsks([]);
     setConfirmation(null);
     setMcpConfirmation(null);
+    setQuestion(null);
     setQuotedRun(null);
     setConversations((current) => {
       const next = [conversation, ...current.filter((item) => item.id !== conversation.id)];
@@ -836,6 +897,7 @@ export default function ConsolePage({
         mcpCalls,
         liveMCP,
         liveWaits,
+        liveAsks,
       ),
     [
       messages,
@@ -845,6 +907,7 @@ export default function ConsolePage({
       mcpCalls,
       liveMCP,
       liveWaits,
+      liveAsks,
     ],
   );
   const search = useTranscriptSearch(searchItems);
@@ -935,6 +998,7 @@ export default function ConsolePage({
                     mcpCalls={mcpCalls}
                     liveMCP={liveMCP}
                     liveWaits={liveWaits}
+                    liveAsks={liveAsks}
                     query={search.query}
                     activeMatch={search.currentMatch}
                     aiEnabled={Boolean(status?.ai_enabled)}
@@ -991,6 +1055,15 @@ export default function ConsolePage({
                   reason={confirmation.reason}
                   busy={deciding}
                   onDecision={(approved) => void decide(approved)}
+                />
+              ) : null}
+              {question ? (
+                <QuestionCard
+                  key={question.toolCallID}
+                  question={question.question}
+                  options={question.options}
+                  busy={answering}
+                  onAnswer={(text) => void answerQuestion(text)}
                 />
               ) : null}
               {mcpConfirmation ? (

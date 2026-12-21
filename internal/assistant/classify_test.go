@@ -261,3 +261,29 @@ func TestParseCommandAuthSubcommands(t *testing.T) {
 		t.Fatalf("auth reconcile = %+v, %v", parsed, err)
 	}
 }
+
+// A verb the console knows changes the cluster says so; only a verb in neither list is
+// "unknown verb". Both stay mutations that ask for confirmation.
+func TestParseCommandMutationReasons(t *testing.T) {
+	for _, tc := range []struct {
+		command string
+		reason  string
+	}{
+		{"kubectl scale deployment gitea --replicas=0", "changes the cluster"},
+		{"kubectl -n my delete pod web-0", "changes the cluster"},
+		{"kubectl apply -f deployment.yaml", "changes the cluster"},
+		{"kubectl annotate pod web-0 a=b", "changes the cluster"},
+		{"helm upgrade web ./chart", "changes the cluster"},
+		{"helm rollback web 1", "changes the cluster"},
+		{"kubectl frobnicate pods", "unknown verb"},
+		{"helm frobnicate", "unknown verb"},
+	} {
+		parsed, err := ParseCommand(tc.command)
+		if err != nil {
+			t.Fatalf("ParseCommand(%q): %v", tc.command, err)
+		}
+		if parsed.Verdict.Kind != KindMutation || parsed.Verdict.Reason != tc.reason {
+			t.Fatalf("%q verdict = %+v, want mutation reason %q", tc.command, parsed.Verdict, tc.reason)
+		}
+	}
+}

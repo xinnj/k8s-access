@@ -70,7 +70,7 @@ type MCPConfirmRequest struct {
 	Arguments  json.RawMessage
 }
 
-// MCPConfirmer waits for the user's decision; reason is "approved", "denied" or "expired".
+// MCPConfirmer waits for the user's decision; reason is "approved" or "denied".
 type MCPConfirmer interface {
 	Confirm(ctx context.Context, req MCPConfirmRequest) (approved bool, reason string, err error)
 }

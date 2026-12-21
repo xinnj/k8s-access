@@ -44,6 +44,11 @@ export type ConsoleEvent = {
   is_error?: boolean;
   /** `wait_finished` elapsed seconds; omitted when zero. */
   seconds?: number;
+  /** `question_required` carries the model's question and its optional choices. */
+  question?: string;
+  options?: string[];
+  /** `question_answered` carries the user's answer. */
+  answer?: string;
 };
 
 /**

@@ -23,7 +23,10 @@ type scriptedProvider struct {
 	calls     int
 }
 
-func (s *scriptedProvider) Stream(_ context.Context, req provider.Request, onText func(string)) (*provider.Response, error) {
+func (s *scriptedProvider) Stream(ctx context.Context, req provider.Request, onText func(string)) (*provider.Response, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	index := s.calls
@@ -358,36 +361,6 @@ func TestRunCancelledByDisconnect(t *testing.T) {
 	t.Fatalf("no interrupted tool run after disconnect; executor calls = %d, runs = %+v", executorFake.count(), runs)
 }
 
-func TestConfirmationExpires(t *testing.T) {
-	previous := confirmationTimeout
-	confirmationTimeout = 80 * time.Millisecond
-	t.Cleanup(func() { confirmationTimeout = previous })
-
-	ts, login, _, executorFake, conversationID := setupAssistantRun(t,
-		[]provider.Response{toolTurn("kubectl delete pod web-0"), textTurn("not done")},
-		[]assistant.ExecResult{{ExitCode: 0}})
-	resp := startAssistantRun(t, ts, login, conversationID, "delete it")
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("status = %d", resp.StatusCode)
-	}
-	body := readBody(t, resp)
-	if !strings.Contains(body, "confirmation_required") || !strings.Contains(body, "command_denied") {
-		t.Fatalf("sse = %s", body)
-	}
-	// The UI must be able to post the decision even when the command auto-created the
-	// conversation, so the event has to name the conversation it belongs to.
-	if !strings.Contains(body, `"conversation_id":"`+conversationID+`"`) {
-		t.Fatalf("confirmation event is missing the conversation id: %s", body)
-	}
-	if executorFake.count() != 0 {
-		t.Fatalf("executed %d commands, want 0", executorFake.count())
-	}
-	runs, err := ts.db.ListToolRuns(context.Background(), mustUUID(t, conversationID))
-	if err != nil || len(runs) != 1 || runs[0].Status != "denied" {
-		t.Fatalf("runs = %+v, err = %v", runs, err)
-	}
-}
-
 func hasInterruptedRun(t *testing.T, ts *apiTestServer, conversationID string) bool {
 	t.Helper()
 	runs, err := ts.db.ListToolRuns(context.Background(), mustUUID(t, conversationID))
@@ -418,10 +391,6 @@ func readBody(t *testing.T, resp *http.Response) string {
 }
 
 func TestApprovedMutationReusesTheConfirmationRow(t *testing.T) {
-	previous := confirmationTimeout
-	confirmationTimeout = 30 * time.Second
-	t.Cleanup(func() { confirmationTimeout = previous })
-
 	ts, login, _, executorFake, conversationID := setupAssistantRun(t,
 		[]provider.Response{toolTurn("kubectl delete pod web-0"), textTurn("deleted")},
 		[]assistant.ExecResult{{ExitCode: 0}})

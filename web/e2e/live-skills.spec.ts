@@ -179,7 +179,7 @@ test('live skills: upload a skill, pin it in the console, and the model answers 
 
     await box.fill('Use the skill and answer as instructed.');
     await page.getByRole('button', { name: 'Send' }).click();
-    await expect(page.locator('.console-user-skill')).toContainText(`Skill: ${skillName}`, {
+    await expect(page.locator('.console-user-skill')).toContainText(skillName, {
       timeout: 30_000,
     });
     const stop = page.getByRole('button', { name: /^stop$/i });

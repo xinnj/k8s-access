@@ -1,4 +1,5 @@
 import type { ConsoleMessage, LogSearchDTO, MCPCallDTO, ToolRunDTO } from '../api';
+import type { LiveAsk } from './liveAsk';
 import type { LiveMCPCall, LiveWait } from './liveMCP';
 import type { SearchItem } from './useTranscriptSearch';
 
@@ -118,7 +119,15 @@ export type ThreadItem =
   | { kind: 'log'; search: LogSearchDTO }
   | { kind: 'skill'; id: string; name: string; file: string }
   | { kind: 'mcp'; id: string; call: MCPCallView }
-  | { kind: 'wait'; id: string; seconds: number; status: 'finished' | 'interrupted' };
+  | { kind: 'wait'; id: string; seconds: number; status: 'finished' | 'interrupted' }
+  | {
+      kind: 'ask';
+      id: string;
+      question: string;
+      options: string[];
+      answer: string;
+      status: 'answered' | 'interrupted' | 'pending';
+    };
 
 /**
  * Marks the runs whose card must not render. A card belongs to the user-visible result:
@@ -186,6 +195,9 @@ interface ToolCall {
   toolName: string;
   skillName: string;
   skillFile: string;
+  /** ask_user arguments: the question and its optional short choices. */
+  question: string;
+  options: string[];
 }
 
 /** The parsed arguments of a stored tool call block, as an object when readable. */
@@ -222,12 +234,22 @@ function toolCalls(content: unknown): ToolCall[] {
     const input = toolCallInput(record);
     const rawName = input?.name;
     const rawFile = input?.file;
+    const rawQuestion = input?.question;
+    const rawOptions = input?.options;
+    const options = Array.isArray(rawOptions)
+      ? rawOptions
+          .filter((option): option is string => typeof option === 'string')
+          .map((option) => option.trim())
+          .filter((option) => option !== '')
+      : [];
     calls.push({
       id,
       purpose: toolCallPurpose(record),
       toolName: String(record.ToolName ?? record.tool_name ?? ''),
       skillName: typeof rawName === 'string' ? rawName.trim() : '',
       skillFile: typeof rawFile === 'string' ? rawFile.trim() : '',
+      question: typeof rawQuestion === 'string' ? rawQuestion.trim() : '',
+      options,
     });
   }
   return calls;
@@ -291,6 +313,34 @@ function storedWaitLine(
     return { kind: 'wait', id: `wait-${callID}`, seconds: Number(match[1]), status: 'finished' };
   }
   return { kind: 'wait', id: `wait-${callID}`, seconds: 0, status: 'interrupted' };
+}
+
+/** The ask item a stored ask_user tool call and its result produce; none without a result. */
+function storedAskItem(
+  call: ToolCall,
+  result: ToolResultInfo | undefined,
+): ThreadItem | null {
+  if (result === undefined || call.question === '') return null;
+  const text = result.text.trim();
+  const prefix = 'user answered: ';
+  if (!result.isError && text.startsWith(prefix)) {
+    return {
+      kind: 'ask',
+      id: `ask-${call.id}`,
+      question: call.question,
+      options: call.options,
+      answer: text.slice(prefix.length),
+      status: 'answered',
+    };
+  }
+  return {
+    kind: 'ask',
+    id: `ask-${call.id}`,
+    question: call.question,
+    options: call.options,
+    answer: '',
+    status: 'interrupted',
+  };
 }
 
 /** The step sentence the run announced, then its card unless it is an intermediate step. */
@@ -404,6 +454,7 @@ export function transcriptItems(
   mcpCalls: MCPCallDTO[] = [],
   liveMCP: LiveMCPCall[] = [],
   liveWaits: LiveWait[] = [],
+  liveAsks: LiveAsk[] = [],
 ): ThreadItem[] {
   const sortedMessages = [...messages].sort((left, right) => left.Seq - right.Seq);
   const resultErrors = toolResultErrors(sortedMessages);
@@ -447,6 +498,7 @@ export function transcriptItems(
   // transcript may already contain its stored copy, so skip the duplicate.
   const storedSkillIDs = new Set<string>();
   const storedWaitIDs = new Set<string>();
+  const storedAskIDs = new Set<string>();
   const groupedMCP = new Set<string>();
   for (const message of sortedMessages) {
     for (const call of toolCalls(message.Content)) {
@@ -527,6 +579,13 @@ export function transcriptItems(
           storedWaitIDs.add(call.id);
         }
       }
+      if (call.toolName === 'ask_user') {
+        const item = storedAskItem(call, results.get(call.id));
+        if (item) {
+          items.push(item);
+          storedAskIDs.add(call.id);
+        }
+      }
       if (call.toolName === 'load_skill' && call.skillName !== '') {
         if (resultErrors.get(call.id) === false) {
           items.push({
@@ -568,6 +627,17 @@ export function transcriptItems(
       status: wait.status,
     });
   }
+  for (const live of liveAsks) {
+    if (storedAskIDs.has(live.toolCallID)) continue;
+    items.push({
+      kind: 'ask',
+      id: `live-ask-${live.toolCallID}`,
+      question: live.question,
+      options: live.options,
+      answer: live.answer,
+      status: live.status,
+    });
+  }
   return groupSteps(hideEarlierLogCards(items));
 }
 
@@ -596,6 +666,7 @@ export function transcriptSearchItems(
   mcpCalls: MCPCallDTO[] = [],
   liveMCP: LiveMCPCall[] = [],
   liveWaits: LiveWait[] = [],
+  liveAsks: LiveAsk[] = [],
 ): SearchItem[] {
   const items: SearchItem[] = [];
   for (const item of transcriptItems(
@@ -606,6 +677,7 @@ export function transcriptSearchItems(
     mcpCalls,
     liveMCP,
     liveWaits,
+    liveAsks,
   )) {
     if (item.kind === 'message') {
       if (item.message.Role === 'tool') continue;
@@ -626,6 +698,11 @@ export function transcriptSearchItems(
       continue;
     }
     if (item.kind === 'skill' || item.kind === 'wait') continue;
+    if (item.kind === 'ask') {
+      const text = `${item.question}\n${item.options.join('\n')}\n${item.answer}`;
+      items.push({ kind: 'output', id: item.id, text });
+      continue;
+    }
     if (item.kind === 'mcp') {
       items.push({ kind: 'output', id: item.call.id, text: mcpCallText(item.call) });
       continue;

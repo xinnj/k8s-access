@@ -65,6 +65,21 @@ var helmReadOnly = map[string]bool{
 	"template": true, "lint": true, "search": true, "dependency": true,
 }
 
+// kubectlMutating and helmMutating name the verbs the console knows change the cluster.
+// A verb in neither list is still a mutation (it asks for confirmation) but says
+// "unknown verb" so the card does not call a known mutation unknown.
+var kubectlMutating = map[string]bool{
+	"apply": true, "create": true, "delete": true, "patch": true, "replace": true,
+	"scale": true, "label": true, "annotate": true, "set": true,
+}
+
+var helmMutating = map[string]bool{
+	"install": true, "upgrade": true, "uninstall": true, "rollback": true, "test": true,
+}
+
+// mutationReason is the card's short reason for a known mutating verb.
+const mutationReason = "changes the cluster"
+
 // helmTemplateForbiddenFlags would let a read-only-classified template change the
 // cluster or run another binary: server-side apply writes, --post-renderer executes
 // an arbitrary path, and --output-dir writes files. Helm defaults --server-side to
@@ -270,6 +285,9 @@ func kubectlVerdict(verb string, rest []string) Verdict {
 		return Verdict{Kind: KindMutation, Reason: "mutating auth subcommand"}
 	}
 	if !kubectlReadOnly[verb] {
+		if kubectlMutating[verb] {
+			return Verdict{Kind: KindMutation, Reason: mutationReason}
+		}
 		return Verdict{Kind: KindMutation, Reason: "unknown verb"}
 	}
 	if verb == "get" && rawPathMayReadSecrets(rest) {
@@ -310,6 +328,9 @@ func helmVerdict(verb string, rest []string) (Verdict, error) {
 		}
 	}
 	if !helmReadOnly[verb] {
+		if helmMutating[verb] {
+			return Verdict{Kind: KindMutation, Reason: mutationReason}, nil
+		}
 		return Verdict{Kind: KindMutation, Reason: "unknown verb"}, nil
 	}
 	return Verdict{Kind: KindReadOnly}, nil

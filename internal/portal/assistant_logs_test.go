@@ -628,8 +628,8 @@ func TestAssistantRunWithLogSearchStoresRowAndAudits(t *testing.T) {
 	if got := strings.Join(fake.queries[0].Namespaces, ","); got != "my" {
 		t.Fatalf("query namespaces = %q, want the injected scope my", got)
 	}
-	if len(fakeProvider.requests) == 0 || len(fakeProvider.requests[0].Tools) != 2 {
-		t.Fatalf("provider tools = %+v, want run_command and search_logs", fakeProvider.requests[0].Tools)
+	if len(fakeProvider.requests) == 0 || providerToolNames(fakeProvider.requests[0].Tools) != "run_command,search_logs,ask_user" {
+		t.Fatalf("provider tools = %+v, want run_command, search_logs and ask_user", fakeProvider.requests[0].Tools)
 	}
 	if !strings.Contains(fakeProvider.requests[0].System, "## Logs") {
 		t.Fatalf("system prompt has no Logs section:\n%s", fakeProvider.requests[0].System)
@@ -858,8 +858,8 @@ func TestAssistantRunLogToolSetupFailureContinues(t *testing.T) {
 		t.Fatalf("the run did not continue after the log tool setup failure:\n%s", body)
 	}
 	request := fakeProvider.requests[0]
-	if len(request.Tools) != 1 || request.Tools[0].Name != "run_command" {
-		t.Fatalf("tools = %+v, want only run_command after a source failure", request.Tools)
+	if got := providerToolNames(request.Tools); got != "run_command,ask_user" {
+		t.Fatalf("tools = %s, want run_command and ask_user after a source failure", got)
 	}
 	if strings.Contains(request.System, "## Logs") {
 		t.Fatalf("the prompt has a Logs section after a source failure:\n%s", request.System)
@@ -888,8 +888,8 @@ func TestAssistantRunWithoutLogGrantFallsBackFromLogSearch(t *testing.T) {
 		t.Fatal("the provider was never called")
 	}
 	request := fakeProvider.requests[0]
-	if len(request.Tools) != 1 || request.Tools[0].Name != "run_command" {
-		t.Fatalf("tools = %+v, want only run_command without a log-search grant", request.Tools)
+	if got := providerToolNames(request.Tools); got != "run_command,ask_user" {
+		t.Fatalf("tools = %s, want run_command and ask_user without a log-search grant", got)
 	}
 	if !strings.Contains(request.System, "Log search is not available") {
 		t.Fatalf("the prompt does not tell the model log search is unavailable:\n%s", request.System)
@@ -925,8 +925,8 @@ func TestAssistantRunWithoutLogSourceHasNoTool(t *testing.T) {
 		t.Fatal("the provider was never called")
 	}
 	request := fakeProvider.requests[0]
-	if len(request.Tools) != 1 || request.Tools[0].Name != "run_command" {
-		t.Fatalf("tools = %+v, want only run_command without a log source", request.Tools)
+	if got := providerToolNames(request.Tools); got != "run_command,ask_user" {
+		t.Fatalf("tools = %s, want run_command and ask_user without a log source", got)
 	}
 	if strings.Contains(request.System, "## Logs") {
 		t.Fatalf("the prompt has a Logs section without a log source:\n%s", request.System)
@@ -1007,4 +1007,12 @@ func TestSourceForVictoriaLogsAPIProxyUsesTheProvisionerClient(t *testing.T) {
 		!strings.Contains(err.Error(), "unsupported log source kind") {
 		t.Fatalf("unknown kind error = %v", err)
 	}
+}
+
+func providerToolNames(tools []provider.Tool) string {
+	names := make([]string, len(tools))
+	for i, tool := range tools {
+		names[i] = tool.Name
+	}
+	return strings.Join(names, ",")
 }

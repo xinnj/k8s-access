@@ -526,26 +526,35 @@ func TestTypedCommandRunsWithAIDisabled(t *testing.T) {
 }
 
 func TestTypedMutationWaitsForDecision(t *testing.T) {
-	previous := confirmationTimeout
-	confirmationTimeout = 300 * time.Millisecond
-	t.Cleanup(func() { confirmationTimeout = previous })
-
 	ts, login, _, fakeExecutor, cluster := setupTypedConsole(t, nil)
 	resp := ts.doJSON(t, http.MethodPost, "/api/v1/me/assistant/console/messages", map[string]any{
 		"cluster_id": cluster.ID.String(), "content": "kubectl delete pod api-7f9 -n default",
 	}, login.CSRFToken)
-	stream := readBody(t, resp)
 	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("status = %d, body = %s", resp.StatusCode, stream)
+		t.Fatalf("status = %d, body = %s", resp.StatusCode, readBody(t, resp))
 	}
-	if !strings.Contains(stream, "confirmation_required") {
-		t.Fatalf("stream missing confirmation_required:\n%s", stream)
-	}
-	if strings.Contains(stream, "command_started") {
-		t.Fatalf("mutation ran without a decision:\n%s", stream)
+	stream := newSSEStream(t, resp)
+	confirmation, seen := stream.waitFor(t, "confirmation_required", 5*time.Second)
+	for _, event := range seen {
+		if event.Type == "command_started" {
+			t.Fatalf("mutation ran without a decision: %+v", seen)
+		}
 	}
 	if fakeExecutor.count() != 0 {
 		t.Fatalf("executor calls = %d, want 0", fakeExecutor.count())
+	}
+	// No timeout ends the pending confirmation, so Stop is what releases the stream.
+	stop := ts.doJSON(t, http.MethodPost,
+		"/api/v1/me/assistant/conversations/"+confirmation.ConversationID+"/stop", nil, login.CSRFToken)
+	_ = readBody(t, stop)
+	if stop.StatusCode != http.StatusNoContent {
+		t.Fatalf("stop status = %d, want 204", stop.StatusCode)
+	}
+	events := stream.collect(t)
+	for _, event := range events {
+		if event.Type == "command_started" {
+			t.Fatalf("mutation ran after stop: %+v", events)
+		}
 	}
 }
 

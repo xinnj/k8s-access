@@ -3517,18 +3517,31 @@ mark.search-hit.search-current {
   margin-right: 4px;
 }
 
+/* The skill the user pinned to this message: a compact chip above the bubble. It shows
+   the name only (the ✦ and the purple pill say "skill", like the composer tag); the
+   tooltip spells it out, and a long name is cut by the same 78% width as the bubble. */
 .console-user-skill {
   display: inline-flex;
   align-items: center;
   gap: 4px;
   align-self: flex-end;
+  max-width: 78%;
+  margin-bottom: 5px;
   padding: 1px 8px;
   border: 1px solid #d3adf7;
   border-radius: 999px;
   background: #f9f0ff;
   color: #531dab;
-  font-size: 11px;
+  font-size: 10.5px;
   font-weight: 600;
+  line-height: 16px;
+}
+
+.console-user-skill-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .console-skill-line {
@@ -4727,4 +4740,133 @@ mark.search-hit.search-current {
   display: flex;
   gap: 8px;
   margin-left: auto;
+}
+
+/* ---- ask_user question card: footer slot above the composer (D177+) ---- */
+.console-question {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: min(100%, 960px);
+  margin-inline: auto;
+  padding: 12px 14px;
+  border: 1px solid #91caff;
+  border-radius: 10px;
+  background: #e6f4ff;
+}
+
+.console-question:focus {
+  outline: none;
+}
+
+.console-question-title {
+  font-size: 13px;
+  font-weight: 700;
+  color: #0958d9;
+}
+
+.console-question-text {
+  font-size: 13.5px;
+  color: #0f172a;
+}
+
+.console-question-options {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 2px;
+}
+
+.console-question-option {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 7px 10px;
+  border: 1px solid #d6e8ff;
+  border-radius: 8px;
+  background: #ffffff;
+  cursor: pointer;
+  font-size: 13px;
+}
+
+.console-question-option:hover {
+  border-color: #91caff;
+  background: #f5faff;
+}
+
+.console-question-option.selected {
+  border-color: #91caff;
+  background: #f5faff;
+}
+
+.console-question-option input[type='radio'] {
+  margin: 0;
+  accent-color: #1677ff;
+  width: 14px;
+  height: 14px;
+  flex: none;
+}
+
+.console-question-option-label {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12.5px;
+}
+
+.console-question-option-label.other {
+  font-family: inherit;
+  font-size: 13px;
+  color: #64748b;
+  flex: none;
+}
+
+.console-question-other-input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  font-size: 13px;
+  padding: 0 2px;
+}
+
+.console-question-other-input::placeholder {
+  color: #94a3b8;
+}
+
+.console-question-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+/* A finished ask_user item in the transcript: the question, then the answer. */
+.console-ask-line {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: min(100%, 960px);
+  margin: 0 auto;
+  padding: 8px 11px;
+  border: 1px solid #d6e8ff;
+  border-left: 3px solid #91caff;
+  border-radius: 8px;
+  background: #f5faff;
+  font-size: 12.5px;
+  color: #334155;
+}
+
+.console-ask-line.interrupted {
+  border-color: #fde68a;
+  border-left-color: #f59e0b;
+  background: #fffbeb;
+  color: #92400e;
+}
+
+.console-ask-question {
+  font-weight: 600;
+}
+
+.console-ask-answer {
+  color: #0f172a;
 }

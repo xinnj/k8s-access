@@ -639,41 +639,6 @@ func TestChatRunMCPConfirmationApproveDenyExpire(t *testing.T) {
 		}
 	})
 
-	t.Run("expire", func(t *testing.T) {
-		previous := confirmationTimeout
-		confirmationTimeout = 50 * time.Millisecond
-		t.Cleanup(func() { confirmationTimeout = previous })
-
-		ts, login, fakeProvider, fake, _, conversation := setupMCPRun(t, []provider.Response{
-			mcpToolTurn("mcp-call-1", "mcp_support_ask_agent", `{"sessionId":"s1","text":"hi"}`),
-			textTurn("done"),
-		}, false, false)
-		resp := startAssistantRun(t, ts, login, conversation.ID.String(), "ask support")
-		body := readBody(t, resp)
-		if resp.StatusCode != http.StatusOK {
-			t.Fatalf("chat status = %d, body = %s", resp.StatusCode, body)
-		}
-		events := parseSSEEvents(t, body)
-		_ = firstMCPEvent(t, events, "mcp_confirmation_required")
-		finished := firstMCPEvent(t, events, "mcp_call_finished")
-		if finished.Status != "denied" || finished.Reason != "expired" {
-			t.Fatalf("mcp_call_finished = %+v", finished)
-		}
-		if fake.toolsCallCount() != 0 {
-			t.Fatalf("MCP server called after expiry")
-		}
-		if len(fakeProvider.requests) != 2 || !strings.Contains(messageTextOf(fakeProvider.requests[1]), "user denied") {
-			t.Fatalf("second provider request missing user denied result: %+v", fakeProvider.requests)
-		}
-		calls, err := ts.db.ListMCPCalls(context.Background(), conversation.ID)
-		if err != nil || len(calls) != 1 {
-			t.Fatalf("mcp calls = %+v, err = %v", calls, err)
-		}
-		if calls[0].Status != "denied" || calls[0].Reason != "expired" || calls[0].FinishedAt == nil {
-			t.Fatalf("expired row = %+v", calls[0])
-		}
-	})
-
 	t.Run("decision endpoint errors", func(t *testing.T) {
 		ts, login, fakeProvider, _, _, conversation := setupMCPRun(t, []provider.Response{
 			mcpToolTurn("mcp-call-1", "mcp_support_ask_agent", `{"sessionId":"s1","text":"hi"}`),

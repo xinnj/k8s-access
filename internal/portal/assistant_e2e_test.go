@@ -314,10 +314,6 @@ func TestRunSendsEachUserMessageOnce(t *testing.T) {
 }
 
 func TestConfirmationCannotStartWhenAnotherRunIsActive(t *testing.T) {
-	previous := confirmationTimeout
-	confirmationTimeout = 30 * time.Second
-	t.Cleanup(func() { confirmationTimeout = previous })
-
 	ts, login, _, executorFake, conversationID := setupAssistantRun(t,
 		[]provider.Response{toolTurn("kubectl delete pod web-0"), textTurn("not done")},
 		[]assistant.ExecResult{{ExitCode: 0}})

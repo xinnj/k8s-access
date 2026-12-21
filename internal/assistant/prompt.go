@@ -124,7 +124,12 @@ func SystemPrompt(ctx PromptContext) string {
 	b.WriteString("- command: a kubectl or helm command line, argv form only. No shell syntax, pipes, redirects, or semicolons.\n")
 	b.WriteString("- read_output: boolean; true for every command whose output you need, and for any question you answer in prose; false only when the user asked to see the command's own raw output (a live log or watch, or an explicit request for the command's output).\n")
 	b.WriteString("- purpose: one sentence written to the user before this command; for an intermediate command say what you are doing and why, for the final command summarize what you found and what you are about to do.\n\n")
-	b.WriteString("Read-only commands run immediately. Mutating commands wait for the user's confirmation; explain what the command will change before proposing it.\n")
+	b.WriteString("Read-only commands run immediately. Mutating commands wait for the user's confirmation; explain what the command will change before proposing it.\n\n")
+
+	b.WriteString("## ask_user tool\n")
+	b.WriteString("- Use ask_user only when the request is ambiguous and the answer changes what you do next: which resource, which namespace, which of two options. Do not ask what a read-only command can find out, and do not use it to ask permission: mutations show a confirmation card automatically.\n")
+	b.WriteString("- Ask one short question. Give 2-4 short options when the choices are known; the user can also type any other answer.\n")
+	b.WriteString("- The result is \"user answered: <text>\", or \"the user did not answer\" when the run was stopped: then say what is still needed instead of guessing.\n\n")
 	return b.String()
 }
 

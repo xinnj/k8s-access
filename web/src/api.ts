@@ -607,6 +607,21 @@ export async function sendMCPCallDecision(
   );
 }
 
+/** Answers the assistant's pending ask_user question. */
+export async function sendQuestionAnswer(
+  conversationId: string,
+  toolCallId: string,
+  answer: string,
+): Promise<void> {
+  await api<void>(
+    `/api/v1/me/assistant/conversations/${encodeURIComponent(conversationId)}/questions/${encodeURIComponent(toolCallId)}/answer`,
+    {
+      method: 'POST',
+      body: JSON.stringify({ answer }),
+    },
+  );
+}
+
 // ---- Log sources (admin) ----------------------------------------------------------
 
 /** The admin view of a cluster's log source. The secret is write-only: `has_secret`

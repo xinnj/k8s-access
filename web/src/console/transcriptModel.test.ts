@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { ConsoleMessage, LogSearchDTO, MCPCallDTO, ToolRunDTO } from '../api';
+import type { LiveAsk } from './liveAsk.ts';
 import type { LiveMCPCall, LiveWait } from './liveMCP.ts';
 import { messageSkill, messageText, transcriptItems, transcriptSearchItems, visibleRuns } from './transcriptModel.ts';
 
@@ -68,6 +69,7 @@ function renderedSummary(items: ReturnType<typeof transcriptItems>): string[] {
       if (item.kind === 'skill') return `skill:${item.name}`;
       if (item.kind === 'mcp') return `mcp:${item.call.id}`;
       if (item.kind === 'wait') return `wait:${item.seconds}:${item.status}`;
+      if (item.kind === 'ask') return `ask:${item.question}:${item.answer}:${item.status}`;
       return `${item.message.Role}:${messageText(item.message.Content)}`;
     });
 }
@@ -997,5 +999,158 @@ test('transcript search includes MCP text and skips wait lines', () => {
   assert.equal(
     searches.some((item) => item.id.startsWith('wait-') || item.text.includes('waited 10')),
     false,
+  );
+});
+
+
+function askCallMessage(
+  id: string,
+  callId: string,
+  seq: number,
+  createdAt: string,
+  input: Record<string, unknown>,
+): ConsoleMessage {
+  return {
+    ID: id,
+    Role: 'assistant',
+    Seq: seq,
+    CreatedAt: createdAt,
+    Content: [{ Type: 'tool_call', ToolCallID: callId, ToolName: 'ask_user', Input: input }],
+  };
+}
+
+function askResultMessage(
+  id: string,
+  callId: string,
+  seq: number,
+  createdAt: string,
+  text: string,
+  isError = false,
+): ConsoleMessage {
+  return {
+    ID: id,
+    Role: 'user',
+    Seq: seq,
+    CreatedAt: createdAt,
+    Content: [{ Type: 'tool_result', ToolCallID: callId, Text: text, IsError: isError }],
+  };
+}
+
+function liveAsk(overrides: Partial<LiveAsk> = {}): LiveAsk {
+  return {
+    toolCallID: 'ask-1',
+    question: 'Which pod should I delete?',
+    options: ['web-0', 'web-1'],
+    answer: '',
+    status: 'pending',
+    ...overrides,
+  };
+}
+
+test('a stored ask_user call and its answer become an ask item', () => {
+  const messages: ConsoleMessage[] = [
+    userTurn({}),
+    askCallMessage('a1', 'call-ask-1', 2, '2026-12-22T10:00:09Z', {
+      question: 'Which pod should I delete?',
+      options: ['web-0', 'web-1'],
+    }),
+    askResultMessage('r1', 'call-ask-1', 3, '2026-12-22T10:00:10Z', 'user answered: web-0'),
+  ];
+  const asks = transcriptItems(messages, []).filter((item) => item.kind === 'ask');
+  assert.deepEqual(asks, [
+    {
+      kind: 'ask',
+      id: 'ask-call-ask-1',
+      question: 'Which pod should I delete?',
+      options: ['web-0', 'web-1'],
+      answer: 'web-0',
+      status: 'answered',
+    },
+  ]);
+});
+
+test('a stored ask_user error result becomes interrupted', () => {
+  const messages: ConsoleMessage[] = [
+    userTurn({}),
+    askCallMessage('a1', 'call-ask-2', 2, '2026-12-22T10:00:09Z', { question: 'Which pod?' }),
+    askResultMessage('r1', 'call-ask-2', 3, '2026-12-22T10:00:10Z', 'the user did not answer', true),
+  ];
+  const asks = transcriptItems(messages, []).filter((item) => item.kind === 'ask');
+  assert.deepEqual(asks, [
+    {
+      kind: 'ask',
+      id: 'ask-call-ask-2',
+      question: 'Which pod?',
+      options: [],
+      answer: '',
+      status: 'interrupted',
+    },
+  ]);
+});
+
+test('an ask_user call with no result yet has no stored ask item', () => {
+  const messages: ConsoleMessage[] = [
+    userTurn({}),
+    askCallMessage('a1', 'call-ask-3', 2, '2026-12-22T10:00:09Z', { question: 'Which pod?' }),
+  ];
+  assert.equal(transcriptItems(messages, []).filter((item) => item.kind === 'ask').length, 0);
+});
+
+test('live asks append as ask items and are not duplicated by stored calls', () => {
+  const items = transcriptItems([userMessage()], [], [], [], [], [], [], [liveAsk()]);
+  assert.deepEqual(
+    items.filter((item) => item.kind === 'ask'),
+    [
+      {
+        kind: 'ask',
+        id: 'live-ask-ask-1',
+        question: 'Which pod should I delete?',
+        options: ['web-0', 'web-1'],
+        answer: '',
+        status: 'pending',
+      },
+    ],
+  );
+  const stored: ConsoleMessage[] = [
+    askCallMessage('a1', 'ask-1', 2, '2026-12-22T10:00:09Z', { question: 'Which pod should I delete?' }),
+    askResultMessage('r1', 'ask-1', 3, '2026-12-22T10:00:10Z', 'user answered: web-0'),
+  ];
+  const deduped = transcriptItems(stored, [], [], [], [], [], [], [
+    liveAsk({ answer: 'web-0', status: 'answered' }),
+  ]);
+  assert.deepEqual(
+    deduped.filter((item) => item.kind === 'ask'),
+    [
+      {
+        kind: 'ask',
+        id: 'ask-ask-1',
+        question: 'Which pod should I delete?',
+        options: [],
+        answer: 'web-0',
+        status: 'answered',
+      },
+    ],
+  );
+});
+
+test('transcript search includes the ask question, options and answer', () => {
+  const messages: ConsoleMessage[] = [
+    userTurn({}),
+    askCallMessage('a1', 'call-ask-4', 2, '2026-12-22T10:00:09Z', {
+      question: 'Which pod should I delete?',
+      options: ['web-0', 'web-1'],
+    }),
+    askResultMessage('r1', 'call-ask-4', 3, '2026-12-22T10:00:10Z', 'user answered: web-0'),
+  ];
+  const searches = transcriptSearchItems(messages, []);
+  assert.deepEqual(
+    searches.filter((item) => item.kind === 'output' && item.id === 'ask-call-ask-4'),
+    [
+      {
+        kind: 'output',
+        id: 'ask-call-ask-4',
+        text: 'Which pod should I delete?\nweb-0\nweb-1\nweb-0',
+      },
+    ],
   );
 });

@@ -70,6 +70,11 @@ type Event struct {
 	Arguments string `json:"arguments,omitempty"`
 	IsError   bool   `json:"is_error,omitempty"`
 	Seconds   int    `json:"seconds,omitempty"`
+	// Question, Options and Answer belong to the ask_user events: question_required
+	// carries the question and its optional choices, question_answered the user's answer.
+	Question string   `json:"question,omitempty"`
+	Options  []string `json:"options,omitempty"`
+	Answer   string   `json:"answer,omitempty"`
 }
 
 // ConfirmRequest is a mutation awaiting the user's decision.
@@ -111,7 +116,9 @@ type AgentConfig struct {
 	// Skills enables the load_skill tool. Nil keeps the tool list unchanged.
 	Skills *SkillTool
 	// MCP enables the configured MCP server tools. Nil keeps the tool list unchanged.
-	MCP      *MCPTool
+	MCP *MCPTool
+	// Ask enables the ask_user tool. Nil keeps the tool list unchanged.
+	Ask      *AskUserTool
 	Emit     func(Event)
 	MaxTurns int
 	// MaxTokens is the per-response output cap; zero means 4096.
@@ -154,6 +161,9 @@ func RunAgent(ctx context.Context, cfg AgentConfig) ([]provider.Message, error) 
 	if cfg.Skills != nil && len(cfg.Skills.Skills) > 0 {
 		tools = append(tools, skillToolDefinition())
 	}
+	if cfg.Ask != nil && cfg.Ask.Asker != nil {
+		tools = append(tools, askUserToolDefinition())
+	}
 	mcpTools, offeredMCP := offerMCPTools(cfg.MCP)
 	mcpOfferedCount := len(offeredMCP)
 	if mcpOfferedCount > 0 {
@@ -172,6 +182,7 @@ func RunAgent(ctx context.Context, cfg AgentConfig) ([]provider.Message, error) 
 	mcpCalls := 0
 	var skillState skillLoadState
 	var waits waitState
+	var questions questionState
 	logSearchUnavailable := false
 
 	for turn := 0; turn < maxTurns; turn++ {
@@ -225,6 +236,10 @@ func RunAgent(ctx context.Context, cfg AgentConfig) ([]provider.Message, error) 
 			}
 			if call.ToolName == SkillToolName {
 				results = append(results, runLoadSkill(ctx, cfg, call, &skillState, emit))
+				continue
+			}
+			if call.ToolName == AskUserToolName {
+				results = append(results, runAskUser(ctx, cfg, call, &questions, emit))
 				continue
 			}
 			if call.ToolName == logToolName {
