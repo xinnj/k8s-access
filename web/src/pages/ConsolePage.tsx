@@ -245,17 +245,45 @@ export default function ConsolePage({
     setShowJump(!atBottom && thread.scrollHeight > thread.clientHeight);
   }, []);
 
+  // Another conversation opens at its newest turn even when the reader had scrolled up
+  // in the previous one; the jump button belongs to the previous transcript. Declared
+  // first so the follow effect below sees the reset on the same render.
+  useEffect(() => {
+    stuckToBottom.current = true;
+    setShowJump(false);
+  }, [activeConversation]);
+
   // A conversation opens at its latest message, and new turns follow while the user is
   // reading the bottom. Scrolling up turns that off until they jump back. `loading` and
   // the cluster list are dependencies because they gate whether the thread is mounted:
   // messages can arrive before either gate opens, leaving the ref null when this first
-  // runs — and a missing ref must not lose the initial scroll. `liveRun` is a dependency
-  // because a streaming command grows its card between transcript reloads.
+  // runs — and a missing ref must not lose the initial scroll. Every live state is a
+  // dependency because a live card (command output, log search, MCP call, wait, skill or
+  // the turn trace) grows the transcript between transcript reloads.
   useEffect(() => {
     const thread = threadRef.current;
-    if (!thread || !stuckToBottom.current) return;
-    thread.scrollTop = thread.scrollHeight;
-  }, [messages, toolRuns, loading, cluster?.id, liveRun]);
+    if (!thread) return;
+    if (stuckToBottom.current) {
+      thread.scrollTop = thread.scrollHeight;
+    }
+    // Content can grow while the reader is scrolled up, or while scrollTop stays at 0:
+    // no scroll event fires that would tell the jump button to appear.
+    updateJump();
+  }, [
+    messages,
+    toolRuns,
+    logSearches,
+    mcpCalls,
+    liveRun,
+    liveLogSearches,
+    liveSkills,
+    liveMCP,
+    liveWaits,
+    turnActive,
+    loading,
+    cluster?.id,
+    updateJump,
+  ]);
 
   // The transcript's scrollbar takes width from the thread but not from the composer
   // below it, so their right edges step apart. Mirror that width as a CSS variable and
