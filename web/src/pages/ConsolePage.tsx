@@ -957,10 +957,6 @@ export default function ConsolePage({
             <ConversationList
               conversations={conversations}
               activeId={activeConversation}
-              status={status}
-              logsAvailable={Boolean(cluster?.logs_available)}
-              skills={skills}
-              mcpServers={mcpServers}
               limit={status?.conversation_limit}
               onSelect={openConversation}
               onNew={() => void startConversation()}
@@ -1079,7 +1075,10 @@ export default function ConsolePage({
                 clusterId={activeId}
                 conversationId={activeConversation || null}
                 aiEnabled={Boolean(status?.ai_enabled)}
+                status={status}
                 skills={skills}
+                logsAvailable={Boolean(cluster?.logs_available)}
+                mcpServers={mcpServers}
                 userInputs={userInputs}
                 predictionKey={predictionKey}
                 quotedRun={quotedRun}

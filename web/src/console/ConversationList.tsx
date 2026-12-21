@@ -1,27 +1,13 @@
 import { useState } from 'react';
 import { Button, Dropdown, Input, Modal, Popover, Tooltip, message } from 'antd';
 import { DeleteOutlined, EditOutlined, MoreOutlined, PlusOutlined } from '@ant-design/icons';
-import type {
-  ClusterMCPServerSummary,
-  ClusterSkillSummary,
-  ConsoleConversation,
-  ConsoleStatus,
-} from '../api';
-import AIFlag from './AIFlag';
+import type { ConsoleConversation } from '../api';
 import { formatDateTime } from './formatTime';
 import { useLanguage, useT } from '../i18n';
 
 interface ConversationListProps {
   conversations: ConsoleConversation[];
   activeId: string;
-  /** AI availability for this cluster. */
-  status: ConsoleStatus | null;
-  /** True when this cluster has a log source the user may search through AI. */
-  logsAvailable?: boolean;
-  /** Effective skills the user may use on this cluster; empty hides the chip. */
-  skills?: ClusterSkillSummary[];
-  /** Effective MCP servers on this cluster; empty hides the chip. */
-  mcpServers?: ClusterMCPServerSummary[];
   /** Conversations kept per user per cluster from Settings → Retention; 0 or absent
    * means no cap. The count is the list length because retention counts rows, including
    * conversations whose only content is a canceled command. */
@@ -40,10 +26,6 @@ interface ConversationListProps {
 export default function ConversationList({
   conversations,
   activeId,
-  status,
-  logsAvailable = false,
-  skills = [],
-  mcpServers = [],
   limit,
   onSelect,
   onNew,
@@ -86,55 +68,6 @@ export default function ConversationList({
   return (
     <aside className="console-list" aria-label={t.conversationList.ariaConversations}>
       <div className="console-list-label">
-        <span className="console-list-flags">
-          <AIFlag status={status} />
-          {logsAvailable ? (
-            <Tooltip title={t.conversationList.logsTooltip}>
-              <span className="console-logs-chip">{t.conversationList.logs}</span>
-            </Tooltip>
-          ) : null}
-          {skills.length > 0 ? (
-            <Tooltip
-              title={
-                <span className="console-skills-tip">
-                  {skills.map((skill) => (
-                    <span key={skill.name} className="console-skills-tip-row">
-                      <b>{skill.name}</b> {skill.description}
-                    </span>
-                  ))}
-                </span>
-              }
-            >
-              <span className="console-skills-chip" role="status">
-                <span aria-hidden="true">✦</span>
-                {t.conversationList.skills}
-                <span className="console-skills-count">{skills.length}</span>
-              </span>
-            </Tooltip>
-          ) : null}
-          {mcpServers.length > 0 ? (
-            <Tooltip
-              title={
-                <span className="console-mcp-tip">
-                  {mcpServers.map((server) => (
-                    <span key={server.name} className="console-mcp-tip-row">
-                      <b>{server.name}</b>{' '}
-                      {t.conversationList.mcpTools(server.tools.length)} ·{' '}
-                      {server.auto_run
-                        ? t.conversationList.mcpAutoRun
-                        : t.conversationList.mcpAsksFirst}
-                    </span>
-                  ))}
-                </span>
-              }
-            >
-              <span className="console-mcp-chip" role="status">
-                {t.conversationList.mcp}
-                <span className="console-mcp-count">{mcpServers.length}</span>
-              </span>
-            </Tooltip>
-          ) : null}
-        </span>
         <span className="console-list-title-row">
           <span className="console-list-title">{t.conversationList.title}</span>
           <Tooltip title={limitNote}>

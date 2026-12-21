@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { flushSync } from 'react-dom';
 import { Alert, Button, Input } from 'antd';
 import type { TextAreaRef } from 'antd/es/input/TextArea';
+import { Tooltip } from 'antd';
 import {
   ApiError,
   BASE_PATH,
@@ -9,10 +10,13 @@ import {
   isTypedCommand,
   stopConversation,
   type ChatMessageBody,
+  type ClusterMCPServerSummary,
   type ClusterSkillSummary,
+  type ConsoleStatus,
   type ToolRunDTO,
 } from '../api';
 import { useLanguage, useT } from '../i18n';
+import { useAIOffReason } from './aiStatus';
 import { commandPhase } from './composerPhase';
 import { filterSkills, slashQuery, stepHighlight } from './skillMenu';
 import { streamAssistant, type ConsoleEvent } from './sse';
@@ -30,6 +34,12 @@ interface ComposerProps {
   onClearQuote?: (runId: string) => void;
   /** Effective skills for this cluster; empty when unavailable or not allowed. */
   skills?: ClusterSkillSummary[];
+  /** True when this cluster has a log source the user may search through AI. */
+  logsAvailable?: boolean;
+  /** Effective MCP servers on this cluster; empty hides the chip. */
+  mcpServers?: ClusterMCPServerSummary[];
+  /** The console status, for the AI-off reason on the mode chip. */
+  status?: ConsoleStatus | null;
   /** True when the transcript holds a run still marked running (another tab, or before
    * a reload). Stop must stay reachable even though this tab has no stream to end. */
   hasRunningRun?: boolean;
@@ -73,6 +83,9 @@ export default function Composer({
   quotedRun = null,
   onClearQuote,
   skills = [],
+  logsAvailable = false,
+  mcpServers = [],
+  status = null,
   hasRunningRun = false,
   commandRunning = false,
   onSent,
@@ -83,6 +96,9 @@ export default function Composer({
 }: ComposerProps) {
   const t = useT();
   const { language } = useLanguage();
+  // The AI-off reason for the mode chip's tooltip (no group access, provider off, or no
+  // provider). Null while AI is available.
+  const aiOffReason = useAIOffReason(status);
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
   const [starting, setStarting] = useState(false);
@@ -513,7 +529,60 @@ export default function Composer({
       {notice ? <Alert type="info" showIcon message={notice} /> : null}
       <div className="console-composer-row">
         <div className="console-mode-group">
-          <span className={`console-mode${command ? ' cmd' : ''}`}>{modeLabel}</span>
+          {aiOffReason && !commandMode && quotedRun === null ? (
+            <Tooltip title={aiOffReason.text}>
+              <span className="console-mode" data-reason={aiOffReason.key}>
+                {modeLabel}
+              </span>
+            </Tooltip>
+          ) : (
+            <span className={`console-mode${command ? ' cmd' : ''}`}>{modeLabel}</span>
+          )}
+          {logsAvailable ? (
+            <Tooltip title={t.conversationList.logsTooltip}>
+              <span className="console-logs-chip">{t.conversationList.logs}</span>
+            </Tooltip>
+          ) : null}
+          {skills.length > 0 ? (
+            <Tooltip
+              title={
+                <span className="console-skills-tip">
+                  {skills.map((skill) => (
+                    <span key={skill.name} className="console-skills-tip-row">
+                      <b>{skill.name}</b> {skill.description}
+                    </span>
+                  ))}
+                </span>
+              }
+            >
+              <span className="console-skills-chip" role="status">
+                {t.conversationList.skills}
+                <span className="console-skills-count">{skills.length}</span>
+              </span>
+            </Tooltip>
+          ) : null}
+          {mcpServers.length > 0 ? (
+            <Tooltip
+              title={
+                <span className="console-mcp-tip">
+                  {mcpServers.map((server) => (
+                    <span key={server.name} className="console-mcp-tip-row">
+                      <b>{server.name}</b>{' '}
+                      {t.conversationList.mcpTools(server.tools.length)} ·{' '}
+                      {server.auto_run
+                        ? t.conversationList.mcpAutoRun
+                        : t.conversationList.mcpAsksFirst}
+                    </span>
+                  ))}
+                </span>
+              }
+            >
+              <span className="console-mcp-chip" role="status">
+                {t.conversationList.mcp}
+                <span className="console-mcp-count">{mcpServers.length}</span>
+              </span>
+            </Tooltip>
+          ) : null}
           {pinnedSkill !== '' && !command ? (
             <span className="composer-pinned-tag">
               <span aria-hidden="true">✦</span> {pinnedSkill}

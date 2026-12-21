@@ -1305,47 +1305,7 @@ body {
   margin-left: auto;
 }
 
-.ai-flag {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 2px 10px;
-  border: 1px solid transparent;
-  border-radius: 999px;
-  font-size: 11px;
-  font-weight: 600;
-  letter-spacing: 0.02em;
-  line-height: 16px;
-  white-space: nowrap;
-}
-
-.ai-flag-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-}
-
-.ai-flag.on {
-  border-color: #ddd0fb;
-  background: #f1ebfe;
-  color: #7c3aed;
-}
-
-.ai-flag.on .ai-flag-dot {
-  background: #7c3aed;
-}
-
-.ai-flag.off {
-  border-color: #cbd5e1;
-  background: #f7f9fc;
-  color: #64748b;
-}
-
-.ai-flag.off .ai-flag-dot {
-  background: #94a3b8;
-}
-
-/* The Logs chip: an availability hint beside the AI flag, in the log card's teal. */
+/* The feature chips sit beside the composer's mode chip: what this conversation can use. */
 .console-logs-chip {
   display: inline-flex;
   align-items: center;
@@ -2342,16 +2302,6 @@ mark.search-hit.search-current {
 .console-list-toggle.ant-btn:focus-visible {
   outline: 2px solid #1677ff;
   outline-offset: 2px;
-}
-
-.console-list-flags {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: flex-start;
-  gap: 6px;
-  text-transform: none;
-  letter-spacing: normal;
 }
 
 .console-list-title-row {

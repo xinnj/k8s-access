@@ -103,13 +103,19 @@ async function signedIn(page: Page) {
   });
 }
 
-test('AI and Logs live in the list header and search is the top-right icon', async ({ page }) => {
+test('AI and Logs live in the composer and search is the top-right icon', async ({ page }) => {
   await signedIn(page);
   await page.goto('/#/cluster/c1/console?conversation=conv1');
 
+  // D184: the list header carries no chips; the composer names the AI state and the
+  // features this conversation can use.
   const listHeader = page.locator('.console-list-label');
-  await expect(listHeader.getByText(/AI/)).toBeVisible();
-  await expect(listHeader.getByText('Logs')).toBeVisible();
+  await expect(listHeader.locator('.console-logs-chip')).toHaveCount(0);
+  await expect(listHeader.locator('.console-skills-chip')).toHaveCount(0);
+  await expect(listHeader.locator('.console-mcp-chip')).toHaveCount(0);
+  const composer = page.locator('.console-composer');
+  await expect(composer.locator('.console-mode')).toHaveText('Ask the AI');
+  await expect(composer.locator('.console-logs-chip')).toHaveText('Logs');
 
   const search = page.getByRole('button', { name: 'Search in conversation' });
   await expect(search).toBeVisible();
@@ -154,37 +160,38 @@ test('the search floats on the conversation and the list toggle lives in the lis
   await expect(page.locator('.console-list')).toBeVisible();
 });
 
-test('the Logs chip stays inside the conversation list header', async ({ page }) => {
+test('the feature chips stay inside the composer row', async ({ page }) => {
   await signedIn(page);
   await page.goto('/#/cluster/c1/console?conversation=conv1');
 
-  const listBox = await page.locator('.console-list').boundingBox();
-  const logsBox = await page.locator('.console-logs-chip').boundingBox();
-  expect(listBox && logsBox).toBeTruthy();
-  expect(logsBox!.x + logsBox!.width).toBeLessThanOrEqual(listBox!.x + listBox!.width);
-  const overflow = await page
+  // The list header is only the title row: nothing chips-like may reappear above it.
+  const listOverflow = await page
     .locator('.console-list-label')
     .evaluate((element) => element.scrollWidth - element.clientWidth);
-  expect(overflow).toBeLessThanOrEqual(0);
+  expect(listOverflow).toBeLessThanOrEqual(0);
 
-  // The AI and Logs chips sit above the panel title.
-  const flagsBox = await page.locator('.console-list-flags').boundingBox();
+  const composerBox = await page.locator('.console-composer').boundingBox();
+  const logsBox = await page.locator('.console-logs-chip').boundingBox();
+  expect(composerBox && logsBox).toBeTruthy();
+  expect(logsBox!.x + logsBox!.width).toBeLessThanOrEqual(composerBox!.x + composerBox!.width);
+  expect(logsBox!.y).toBeGreaterThanOrEqual(composerBox!.y);
+  // The mode chip and the Logs chip share the row, so neither wraps under the other.
+  const modeBox = await page.locator('.console-mode').boundingBox();
+  expect(modeBox && logsBox).toBeTruthy();
+  expect(Math.abs(modeBox!.y - logsBox!.y)).toBeLessThanOrEqual(6);
+  // The count still sits on the title line.
   const titleBox = await page
     .locator('.console-list-label')
     .getByText('Conversations', { exact: true })
     .boundingBox();
-  expect(flagsBox && titleBox).toBeTruthy();
-  expect(flagsBox!.y + flagsBox!.height).toBeLessThanOrEqual(titleBox!.y + 1);
-  // The two chips align left with the title, and the count moves onto the title line.
-  expect(Math.abs(flagsBox!.x - titleBox!.x)).toBeLessThanOrEqual(1);
   const countBox = await page.locator('.console-count').boundingBox();
-  expect(countBox).toBeTruthy();
+  expect(titleBox && countBox).toBeTruthy();
   const titleCenter = titleBox!.y + titleBox!.height / 2;
   const countCenter = countBox!.y + countBox!.height / 2;
   expect(Math.abs(titleCenter - countCenter)).toBeLessThanOrEqual(3);
 });
 
-test('the AI, Logs, Skills and MCP chips share one shape', async ({ page }) => {
+test('the Logs, Skills and MCP chips share one shape', async ({ page }) => {
   await signedIn(page);
   await page.route('**/k8s-access/api/v1/me/assistant/clusters/c1/skills', (route) =>
     route.fulfill({
@@ -215,9 +222,9 @@ test('the AI, Logs, Skills and MCP chips share one shape', async ({ page }) => {
   );
   await page.goto('/#/cluster/c1/console?conversation=conv1');
 
-  const selectors = ['.ai-flag', '.console-logs-chip', '.console-skills-chip', '.console-mcp-chip'];
+  const selectors = ['.console-logs-chip', '.console-skills-chip', '.console-mcp-chip'];
   for (const selector of selectors) {
-    await expect(page.locator(selector)).toBeVisible();
+    await expect(page.locator('.console-composer ' + selector)).toBeVisible();
   }
   const styles = await page.evaluate((sels) => {
     return sels.map((selector) => {
@@ -232,14 +239,13 @@ test('the AI, Logs, Skills and MCP chips share one shape', async ({ page }) => {
       };
     });
   }, selectors);
-  const [ai, , skills, mcp] = styles;
+  const [logs, skills, mcp] = styles;
   for (const style of styles) {
-    expect(style.height, style.selector).toBe(ai.height);
-    expect(style.padding, style.selector).toBe(ai.padding);
-    expect(style.lineHeight, style.selector).toBe(ai.lineHeight);
+    expect(style.height, style.selector).toBe(logs.height);
+    expect(style.padding, style.selector).toBe(logs.padding);
+    expect(style.lineHeight, style.selector).toBe(logs.lineHeight);
   }
-  // The AI, Skills and MCP chips have an icon and a label, so their inner gap is shared too.
-  expect(ai.gap).toBe('5px');
-  expect(skills.gap).toBe(ai.gap);
-  expect(mcp.gap).toBe(ai.gap);
+  // The Skills and MCP chips hold a label and a count, so their inner gap is shared too.
+  expect(skills.gap).toBe('5px');
+  expect(mcp.gap).toBe(skills.gap);
 });

@@ -69,10 +69,10 @@ async function signedIn(page: Page, fixtures: Fixtures = {}) {
   }
 }
 
-test('shows AI on when the provider is enabled', async ({ page }) => {
+test('the composer mode chip says Ask the AI when the provider is enabled', async ({ page }) => {
   await signedIn(page);
   await page.goto('/#/console?cluster=c1');
-  await expect(page.getByText('AI on')).toBeVisible();
+  await expect(page.locator('.console-mode')).toHaveText('Ask the AI');
 });
 
 test('shows AI off with the disabled cause', async ({ page }) => {
@@ -85,8 +85,8 @@ test('shows AI off with the disabled cause', async ({ page }) => {
     },
   });
   await page.goto('/#/console?cluster=c1');
-  const chip = page.getByText('AI off').first();
-  await expect(chip).toBeVisible();
+  const chip = page.locator('.console-mode');
+  await expect(chip).toHaveText('AI off — commands only');
   await chip.hover();
   await expect(page.getByText(/AI provider is switched off/i)).toBeVisible();
 });
@@ -102,14 +102,14 @@ test('shows AI off with the group-permission cause', async ({ page }) => {
     },
   });
   await page.goto('/#/console?cluster=c1');
-  const chip = page.getByText('AI off').first();
-  await expect(chip).toBeVisible();
+  const chip = page.locator('.console-mode');
+  await expect(chip).toHaveText('AI off — commands only');
   await chip.hover();
   await expect(page.getByText(/AI is not enabled for your groups/i)).toBeVisible();
 
   const box = page.getByRole('textbox', { name: /command or question/i });
   await box.fill('why is it crashing?');
-  // The flag tooltip gives the cause; the composer does not repeat it.
+  // The chip tooltip gives the cause; the composer does not repeat it.
   await expect(page.locator('.console-composer .ant-alert')).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Send' })).toBeDisabled();
 
@@ -127,8 +127,8 @@ test('shows AI off with the not-configured cause and never blames a person', asy
     },
   });
   await page.goto('/#/console?cluster=c1');
-  const chip = page.getByText('AI off').first();
-  await expect(chip).toBeVisible();
+  const chip = page.locator('.console-mode');
+  await expect(chip).toHaveText('AI off — commands only');
   await chip.hover();
   await expect(page.getByText(/No AI provider is configured/i)).toBeVisible();
   // The tooltip describes the state, not a person's decision; the composer stays quiet.

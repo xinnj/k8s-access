@@ -182,7 +182,7 @@ test('live sidebar: the rail footer fits and Settings submenus open', async ({ p
 test('live console: the workspace names the cluster and the AI state', async ({ page }) => {
   await openConsole(page);
   await expect(page.locator('.cluster-strip')).toContainText('Ready');
-  await expect(page.locator('.console-list-label').getByText(/AI (on|off)/)).toBeVisible();
+  await expect(page.locator('.console-mode')).toHaveText(/Ask the AI|AI off/);
 });
 
 test('live console: a typed command runs and appears in the transcript', async ({ page }) => {
@@ -201,8 +201,8 @@ test('live console: a typed command runs and appears in the transcript', async (
 
 test('live console: a question is refused while AI is off, commands still run', async ({ page }) => {
   await openConsole(page);
-  const chip = (await page.locator('.ai-flag').innerText()).trim();
-  test.skip(chip === 'AI on', 'AI is enabled on this deployment; the off state is not exercised');
+  const mode = (await page.locator('.console-mode').innerText()).trim();
+  test.skip(mode === 'Ask the AI', 'AI is enabled on this deployment; the off state is not exercised');
 
   const box = page.getByRole('textbox', { name: /command or question/i });
   await expect(page.locator('.console-mode')).toHaveText('AI off — commands only');
@@ -219,8 +219,8 @@ test('live console: a question is refused while AI is off, commands still run', 
 test('live console: a question reaches the model and the answer is stored', async ({ page }) => {
   test.setTimeout(180_000);
   await openConsole(page);
-  const chip = (await page.locator('.ai-flag').innerText()).trim();
-  test.skip(chip === 'AI off', 'AI is disabled on this deployment; chat is refused by design');
+  const mode = (await page.locator('.console-mode').innerText()).trim();
+  test.skip(mode === 'AI off — commands only', 'AI is disabled on this deployment; chat is refused by design');
 
   const assistantTurns = page.locator('.console-who', { hasText: 'Assistant' });
   const before = await assistantTurns.count();
@@ -476,8 +476,8 @@ test('live console: exec and identity flags are rejected before running', async 
 test('live console: Ask the AI about this analyzes one run without changing its mode', async ({ page }) => {
   test.setTimeout(180_000);
   await openConsole(page);
-  const chip = (await page.locator('.ai-flag').innerText()).trim();
-  test.skip(chip === 'AI off', 'AI is disabled on this deployment; the offer is hidden by design');
+  const mode = (await page.locator('.console-mode').innerText()).trim();
+  test.skip(mode === 'AI off — commands only', 'AI is disabled on this deployment; the offer is hidden by design');
 
   const card = await runCommand(page, 'kubectl version');
   await expect(card).toContainText('exit 0', { timeout: 60_000 });

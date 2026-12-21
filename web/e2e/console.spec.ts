@@ -462,12 +462,18 @@ test('the mode chip follows the input', async ({ page }) => {
   await expect(page.getByRole('button', { name: 'Send' })).toBeVisible();
 });
 
-// ---- the list header carries AI, the cluster strip carries the cluster name ----
+// ---- the composer mode chip carries AI, the list header stays clean ----
 
-test('the AI flag lives in the conversation list header', async ({ page }) => {
+test('the composer mode chip carries the AI state and the list header has no chips', async ({
+  page,
+}) => {
   await signedIn(page);
   await page.goto('/#/console?cluster=c1');
-  await expect(page.locator('.console-list-label').getByText('AI on')).toBeVisible();
+  await expect(page.locator('.console-mode')).toHaveText('Ask the AI');
+  // The list header holds only the title row: AI, Logs, Skills and MCP are composer chips.
+  await expect(page.locator('.console-list-label .console-logs-chip')).toHaveCount(0);
+  await expect(page.locator('.console-list-label .console-skills-chip')).toHaveCount(0);
+  await expect(page.locator('.console-list-label .console-mcp-chip')).toHaveCount(0);
   await expect(page.locator('.cluster-strip')).toContainText('prod');
 });
 
