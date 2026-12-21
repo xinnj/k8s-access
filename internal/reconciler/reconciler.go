@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/xinnj/k8s-access/internal/bootstrap"
 	"github.com/xinnj/k8s-access/internal/store"
 )
 
@@ -64,12 +65,49 @@ type BackendFactory interface {
 	ForCluster(ctx context.Context, cluster *store.Cluster) (Backend, error)
 }
 
-// Options controls retries.
+// LocalNaming identifies the local-cluster RBAC objects of one installation.
+// The host cluster may also be bootstrapped by another k8s-access platform, so
+// local names and labels are per release and never share the remote ones.
+type LocalNaming struct {
+	// RolePrefix is prefixed to profile role names, e.g. "k8s-access-local:".
+	RolePrefix string
+	// BindingPrefix is prefixed to binding names, e.g. "k8s-access-local-".
+	BindingPrefix string
+	// Owner and Namespace are the Helm release fullname and its namespace. They
+	// form the owner selector, so same-named releases in different namespaces do
+	// not see each other's bindings.
+	Owner     string
+	Namespace string
+}
+
+// LocalSelector returns the label selector that lists only this installation's
+// local bindings.
+func (n LocalNaming) LocalSelector() string {
+	return managedByLabel + "=" + bootstrap.LocalManagedBy + "," +
+		bootstrap.LocalOwnerLabel + "=" + n.Owner + "," +
+		bootstrap.LocalNamespaceLabel + "=" + n.Namespace
+}
+
+func localNamingFor(cluster *store.Cluster, opts Options) (LocalNaming, bool) {
+	if cluster.AccessMode != store.AccessModeLocal {
+		return LocalNaming{}, false
+	}
+	return opts.Local, true
+}
+
+// Options controls retries and the local cluster naming.
 type Options struct {
 	RetryDelay      time.Duration
 	MaxRetryDelay   time.Duration
 	ConflictRetries int
 	Logger          *slog.Logger
+	// Local names the local-cluster objects. Ignored for other clusters.
+	Local LocalNaming
+	// ResyncInterval is the maximum time between full reconciles even without a
+	// database notification. It heals status written by a stale process during a
+	// rolling update, where the new pod never saw the row's change event.
+	// Zero means the default (5 minutes); negative disables the resync.
+	ResyncInterval time.Duration
 }
 
 func defaultOptions() Options {
@@ -78,6 +116,7 @@ func defaultOptions() Options {
 		MaxRetryDelay:   2 * time.Minute,
 		ConflictRetries: 3,
 		Logger:          slog.Default(),
+		ResyncInterval:  5 * time.Minute,
 	}
 }
 
@@ -102,6 +141,9 @@ func New(db *store.DB, factory BackendFactory, opts Options) *Reconciler {
 	}
 	if opts.Logger == nil {
 		opts.Logger = defaults.Logger
+	}
+	if opts.ResyncInterval == 0 {
+		opts.ResyncInterval = defaults.ResyncInterval
 	}
 	return &Reconciler{db: db, factory: factory, opts: opts}
 }
@@ -144,6 +186,12 @@ func (r *Reconciler) ReconcileCluster(ctx context.Context, id uuid.UUID) error {
 	if cluster.Disabled {
 		grants = nil
 	}
+	if cluster.AccessMode == store.AccessModeLocal && r.opts.Local.RolePrefix == "" {
+		// Without the chart's local names the reconciler would write to the shared
+		// k8s-access:* roles another platform may own. Refuse instead.
+		r.setStatus(ctx, cluster.ID, store.RBACDegraded, "local cluster naming is not configured")
+		return errors.New("local cluster naming is not configured")
+	}
 
 	backend, err := r.factory.ForCluster(ctx, cluster)
 	if err != nil {
@@ -157,7 +205,7 @@ func (r *Reconciler) ReconcileCluster(ctx context.Context, id uuid.UUID) error {
 		}
 	}
 
-	desired := desiredObjects(cluster, grants)
+	desired := desiredObjects(cluster, grants, r.opts.Local)
 	if err := r.apply(ctx, backend, desired); err != nil {
 		r.setStatus(ctx, cluster.ID, store.RBACDegraded, err.Error())
 		return err
@@ -287,8 +335,9 @@ func (r *Reconciler) put(ctx context.Context, backend Backend, want Object, exis
 	return err
 }
 
-func desiredObjects(cluster *store.Cluster, grants []store.ClusterGrant) map[string]Object {
+func desiredObjects(cluster *store.Cluster, grants []store.ClusterGrant, local LocalNaming) map[string]Object {
 	desired := make(map[string]Object)
+	naming, isLocal := localNamingFor(cluster, Options{Local: local})
 	for _, grant := range grants {
 		if grant.Profile == store.ProfileSkills {
 			// Skills is a console-only profile with no backend RBAC.
@@ -304,7 +353,7 @@ func desiredObjects(cluster *store.Cluster, grants []store.ClusterGrant) map[str
 		}
 		clusterWide := grant.Profile == store.ProfileClusterAdmin || contains(grant.Namespaces, "*")
 		if clusterWide {
-			object := bindingObject(cluster, grant, "", "ClusterRoleBinding")
+			object := bindingObject(cluster, grant, "", "ClusterRoleBinding", naming, isLocal)
 			desired[objectKey(object)] = object
 			continue
 		}
@@ -312,20 +361,35 @@ func desiredObjects(cluster *store.Cluster, grants []store.ClusterGrant) map[str
 			if strings.TrimSpace(namespace) == "" {
 				continue
 			}
-			object := bindingObject(cluster, grant, namespace, "RoleBinding")
+			object := bindingObject(cluster, grant, namespace, "RoleBinding", naming, isLocal)
 			desired[objectKey(object)] = object
 		}
 	}
 	return desired
 }
 
-func bindingObject(cluster *store.Cluster, grant store.ClusterGrant, namespace, kind string) Object {
+// bindingObject builds one grant binding. Remote clusters keep the shared
+// k8s-access names and the "k8s-access" managed-by label. Local clusters use the
+// installation's own prefix and the local managed-by value plus owner labels,
+// so another platform on the same host cluster never lists or deletes them.
+func bindingObject(cluster *store.Cluster, grant store.ClusterGrant, namespace, kind string, local LocalNaming, isLocal bool) Object {
 	hash := groupHash(grant.GroupName)
-	name := "k8s-access-" + hash + "-" + string(grant.Profile)
+	profile := string(grant.Profile)
+	var name, roleName string
 	labels := map[string]string{
-		managedByLabel:             "k8s-access",
 		"k8s-access.io/group-hash": hash,
-		"k8s-access.io/profile":    string(grant.Profile),
+		"k8s-access.io/profile":    profile,
+	}
+	if isLocal {
+		name = local.BindingPrefix + hash + "-" + profile
+		roleName = local.RolePrefix + profile
+		labels[managedByLabel] = bootstrap.LocalManagedBy
+		labels[bootstrap.LocalOwnerLabel] = local.Owner
+		labels[bootstrap.LocalNamespaceLabel] = local.Namespace
+	} else {
+		name = "k8s-access-" + hash + "-" + profile
+		roleName = "k8s-access:" + profile
+		labels[managedByLabel] = "k8s-access"
 	}
 	return Object{
 		Kind:      kind,
@@ -335,7 +399,7 @@ func bindingObject(cluster *store.Cluster, grant store.ClusterGrant, namespace, 
 		RoleRef: RoleRef{
 			APIGroup: "rbac.authorization.k8s.io",
 			Kind:     "ClusterRole",
-			Name:     "k8s-access:" + string(grant.Profile),
+			Name:     roleName,
 		},
 		Subjects: []Subject{{
 			Kind:     "Group",
@@ -430,11 +494,17 @@ func (r *Reconciler) Run(ctx context.Context) error {
 			retry = time.After(delay)
 			delay = nextDelay(delay, r.opts.MaxRetryDelay)
 		}
+		var resync <-chan time.Time
+		if r.opts.ResyncInterval > 0 {
+			resync = time.After(r.opts.ResyncInterval)
+		}
 		select {
 		case <-ctx.Done():
 			return nil
 		case <-events:
 		case <-retry:
+		case <-resync:
+			r.opts.Logger.Debug("RBAC periodic resync")
 		}
 	}
 }

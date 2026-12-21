@@ -100,6 +100,10 @@ func (s *Server) handleCreateCluster(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	if strings.ToLower(strings.TrimSpace(request.Name)) == store.LocalClusterName {
+		writeError(w, http.StatusBadRequest, "the name local is reserved for the cluster where the platform is installed")
+		return
+	}
 
 	params, err := s.clusterParams(request)
 	if err != nil {
@@ -252,6 +256,10 @@ func (s *Server) handleDeleteCluster(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		writeError(w, http.StatusInternalServerError, "could not load cluster")
+		return
+	}
+	if cluster.AccessMode == store.AccessModeLocal {
+		writeError(w, http.StatusBadRequest, "the local cluster is managed by the platform chart and cannot be deleted")
 		return
 	}
 	if cluster.ValidationState == store.ValidationReady {
@@ -414,6 +422,10 @@ func (s *Server) clusterForScript(w http.ResponseWriter, r *http.Request) (*stor
 		writeError(w, http.StatusInternalServerError, "could not load cluster")
 		return nil, false
 	}
+	if cluster.AccessMode == store.AccessModeLocal {
+		writeError(w, http.StatusBadRequest, "the local cluster is managed by the platform chart; bootstrap, rotate and cleanup scripts are not available for it")
+		return nil, false
+	}
 	return cluster, true
 }
 
@@ -444,6 +456,10 @@ func (s *Server) handleBootstrapResult(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		writeError(w, http.StatusInternalServerError, "could not load cluster")
+		return
+	}
+	if cluster.AccessMode == store.AccessModeLocal {
+		writeError(w, http.StatusBadRequest, "the local cluster is managed by the platform chart; bootstrap results are not accepted for it")
 		return
 	}
 	creds, err := s.bootstrap.Validate(r.Context(), cluster, result)

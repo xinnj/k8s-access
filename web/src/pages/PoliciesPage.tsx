@@ -197,7 +197,11 @@ export default function PoliciesPage({ onSessionExpired }: PoliciesPageProps) {
     'cluster-admin': 6,
   };
   const clusterGroups = [...clusters]
-    .sort((left, right) => left.name.localeCompare(right.name))
+    .sort(
+      (left, right) =>
+        Number(right.access_mode === 'local') - Number(left.access_mode === 'local') ||
+        left.name.localeCompare(right.name),
+    )
     .map((cluster) => ({
       cluster,
       policies: policies
@@ -263,7 +267,7 @@ export default function PoliciesPage({ onSessionExpired }: PoliciesPageProps) {
               title={
                 <div className="cluster-title">
                   <span className="strong">{cluster.name}</span>
-                  <Tag color={cluster.access_mode === 'tunnel' ? 'cyan' : 'blue'}>
+                  <Tag color={cluster.access_mode === 'tunnel' ? 'cyan' : cluster.access_mode === 'local' ? 'purple' : 'blue'}>
                     {cluster.access_mode}
                   </Tag>
                   <Tag

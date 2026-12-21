@@ -43,6 +43,16 @@ type meAccessResponse struct {
 	OrphanedClusters []clusterAccessResponse `json:"orphaned_clusters"`
 }
 
+// clusterAccessBefore orders the local cluster first, then by name.
+func clusterAccessBefore(left, right clusterAccessResponse) bool {
+	leftLocal := left.AccessMode == string(store.AccessModeLocal)
+	rightLocal := right.AccessMode == string(store.AccessModeLocal)
+	if leftLocal != rightLocal {
+		return leftLocal
+	}
+	return left.Name < right.Name
+}
+
 func kubeconfigStatus(config *store.Kubeconfig, now time.Time) string {
 	if config.ExpiresAt != nil && !config.ExpiresAt.After(now) {
 		return "Expired"
@@ -135,8 +145,12 @@ func (s *Server) handleAccess(w http.ResponseWriter, r *http.Request) {
 			result.OrphanedClusters = append(result.OrphanedClusters, *cluster)
 		}
 	}
-	sort.Slice(result.Clusters, func(i, j int) bool { return result.Clusters[i].Name < result.Clusters[j].Name })
-	sort.Slice(result.OrphanedClusters, func(i, j int) bool { return result.OrphanedClusters[i].Name < result.OrphanedClusters[j].Name })
+	sort.Slice(result.Clusters, func(i, j int) bool {
+		return clusterAccessBefore(result.Clusters[i], result.Clusters[j])
+	})
+	sort.Slice(result.OrphanedClusters, func(i, j int) bool {
+		return clusterAccessBefore(result.OrphanedClusters[i], result.OrphanedClusters[j])
+	})
 
 	writeJSON(w, http.StatusOK, result)
 }

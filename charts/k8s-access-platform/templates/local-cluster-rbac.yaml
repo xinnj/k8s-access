@@ -1,0 +1,81 @@
+{{- if .Values.localCluster.enabled -}}
+{{- $fullname := include "k8s-access-platform.fullname" . -}}
+{{- $prefix := printf "%s-local:" $fullname -}}
+{{- $bindingPrefix := printf "%s-local-" $fullname -}}
+{{- $owner := $fullname -}}
+{{- $ownerNamespace := .Release.Namespace -}}
+{{- /* Fail fast when another installation with the same fullname already owns the
+       local objects on this host cluster. The owner label pair distinguishes
+       same-named releases in different namespaces, which share object names. */ -}}
+{{- $existingRole := lookup "rbac.authorization.k8s.io/v1" "ClusterRole" "" (printf "%sread" $prefix) -}}
+{{- if $existingRole -}}
+{{- $labels := $existingRole.metadata.labels | default dict -}}
+{{- if or (ne (index $labels "k8s-access.io/local-owner" | default "") $owner) (ne (index $labels "k8s-access.io/local-namespace" | default "") $ownerNamespace) -}}
+{{- fail (printf "local cluster objects for %s already exist on this cluster and belong to %s/%s; use a different release name or namespace" $fullname (index $labels "k8s-access.io/local-namespace" | default "unknown") (index $labels "k8s-access.io/local-owner" | default "unknown")) -}}
+{{- end -}}
+{{- end -}}
+{{- $existingBinding := lookup "rbac.authorization.k8s.io/v1" "ClusterRoleBinding" "" (printf "%sprovisioner" $bindingPrefix) -}}
+{{- if $existingBinding -}}
+{{- $labels := $existingBinding.metadata.labels | default dict -}}
+{{- if or (ne (index $labels "k8s-access.io/local-owner" | default "") $owner) (ne (index $labels "k8s-access.io/local-namespace" | default "") $ownerNamespace) -}}
+{{- fail (printf "local cluster objects for %s already exist on this cluster and belong to %s/%s; use a different release name or namespace" $fullname (index $labels "k8s-access.io/local-namespace" | default "unknown") (index $labels "k8s-access.io/local-owner" | default "unknown")) -}}
+{{- end -}}
+{{- end -}}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ include "k8s-access-platform.portalName" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "k8s-access-platform.labels" . | nindent 4 }}
+    app.kubernetes.io/component: portal
+    k8s-access.io/local-owner: {{ $owner | quote }}
+    k8s-access.io/local-namespace: {{ $ownerNamespace | quote }}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ include "k8s-access-platform.gatewayName" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "k8s-access-platform.labels" . | nindent 4 }}
+    app.kubernetes.io/component: gateway
+    k8s-access.io/local-owner: {{ $owner | quote }}
+    k8s-access.io/local-namespace: {{ $ownerNamespace | quote }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ printf "%sprovisioner" $bindingPrefix }}
+  labels:
+    {{- include "k8s-access-platform.labels" . | nindent 4 }}
+    k8s-access.io/local-owner: {{ $owner | quote }}
+    k8s-access.io/local-namespace: {{ $ownerNamespace | quote }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ printf "%sprovisioner" $prefix }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "k8s-access-platform.portalName" . }}
+    namespace: {{ .Release.Namespace }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ printf "%simpersonator" $bindingPrefix }}
+  labels:
+    {{- include "k8s-access-platform.labels" . | nindent 4 }}
+    k8s-access.io/local-owner: {{ $owner | quote }}
+    k8s-access.io/local-namespace: {{ $ownerNamespace | quote }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ printf "%simpersonator" $prefix }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "k8s-access-platform.gatewayName" . }}
+    namespace: {{ .Release.Namespace }}
+---
+{{ .Files.Get "files/local-cluster-roles.yaml" | replace "__PREFIX__" $prefix | replace "__OWNER_NAMESPACE__" $ownerNamespace | replace "__OWNER__" $owner }}
+{{- end }}

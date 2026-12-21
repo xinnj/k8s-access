@@ -26,6 +26,9 @@ spec:
         {{- end }}
     spec:
       automountServiceAccountToken: false
+      {{- if .Values.localCluster.enabled }}
+      serviceAccountName: {{ include "k8s-access-platform.portalName" . }}
+      {{- end }}
       {{- with .Values.imagePullSecrets }}
       imagePullSecrets:
         {{- toYaml . | nindent 8 }}
@@ -84,6 +87,26 @@ spec:
               value: {{ .Values.loginRateWindow | quote }}
             - name: WSTUNNEL_PATH
               value: {{ .Values.tunnel.wstunnelPath | quote }}
+            {{- if .Values.localCluster.enabled }}
+            - name: LOCAL_CLUSTER_ENABLED
+              value: "true"
+            - name: LOCAL_CLUSTER_CA_FILE
+              value: /var/run/k8s-access-local/ca.crt
+            - name: LOCAL_CLUSTER_TOKEN_FILE
+              value: /var/run/k8s-access-local/token
+            - name: LOCAL_CLUSTER_ROLE_PREFIX
+              value: {{ include "k8s-access-platform.localRolePrefix" . | quote }}
+            - name: LOCAL_CLUSTER_BINDING_PREFIX
+              value: {{ include "k8s-access-platform.localBindingPrefix" . | quote }}
+            - name: LOCAL_CLUSTER_OWNER
+              value: {{ include "k8s-access-platform.fullname" . | quote }}
+            - name: LOCAL_CLUSTER_PROVISIONER_SA
+              value: {{ include "k8s-access-platform.portalName" . | quote }}
+            - name: LOCAL_CLUSTER_SA_NAMESPACE
+              value: {{ .Release.Namespace | quote }}
+            - name: LOCAL_CLUSTER_LOG_READER_ROLE
+              value: {{ include "k8s-access-platform.localLogReaderRole" . | quote }}
+            {{- end }}
             {{- if .Values.tunnel.transportDest }}
             - name: TRANSPORT_DEST
               value: {{ .Values.tunnel.transportDest | quote }}
@@ -157,6 +180,11 @@ spec:
           volumeMounts:
             - name: tmp
               mountPath: /tmp
+            {{- if .Values.localCluster.enabled }}
+            - name: local-cluster-token
+              mountPath: /var/run/k8s-access-local
+              readOnly: true
+            {{- end }}
             - name: executor-socket
               mountPath: {{ .Values.assistant.executorDir | quote }}
             {{- if .Values.manage.enabled }}
@@ -258,6 +286,20 @@ spec:
       volumes:
         - name: tmp
           emptyDir: {}
+        {{- if .Values.localCluster.enabled }}
+        - name: local-cluster-token
+          projected:
+            defaultMode: 0400
+            sources:
+              - serviceAccountToken:
+                  path: token
+                  expirationSeconds: 3600
+              - configMap:
+                  name: kube-root-ca.crt
+                  items:
+                    - key: ca.crt
+                      path: ca.crt
+        {{- end }}
         - name: executor-socket
           emptyDir: {}
         {{- if .Values.manage.enabled }}

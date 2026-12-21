@@ -29,6 +29,7 @@ import (
 
 const (
 	defaultDest         = "kubernetes.default.svc:443"
+	defaultLocalURL     = "https://kubernetes.default.svc"
 	defaultReadyTimeout = 5 * time.Second
 	defaultStopTimeout  = 5 * time.Second
 	defaultRestartDelay = time.Second
@@ -42,6 +43,12 @@ var ErrClosed = errors.New("transport manager is closed")
 type Options struct {
 	WstunnelPath string
 	Dest         string
+	// LocalURL is the in-cluster kube-apiserver address of a local cluster.
+	// Empty means https://kubernetes.default.svc.
+	LocalURL string
+	// LocalCAFile is the CA bundle mounted for the local cluster. A local cluster
+	// entry is only produced when it is set and readable.
+	LocalCAFile  string
 	ReadyTimeout time.Duration
 	StopTimeout  time.Duration
 	RestartDelay time.Duration
@@ -52,6 +59,7 @@ type Options struct {
 func DefaultOptions() Options {
 	return Options{
 		Dest:         defaultDest,
+		LocalURL:     defaultLocalURL,
 		ReadyTimeout: defaultReadyTimeout,
 		StopTimeout:  defaultStopTimeout,
 		RestartDelay: defaultRestartDelay,
@@ -107,6 +115,9 @@ func NewManager(db *store.DB, cipher *secret.Cipher, opts Options) *Manager {
 	defaults := DefaultOptions()
 	if opts.Dest == "" {
 		opts.Dest = defaults.Dest
+	}
+	if opts.LocalURL == "" {
+		opts.LocalURL = defaults.LocalURL
 	}
 	if opts.ReadyTimeout == 0 {
 		opts.ReadyTimeout = defaults.ReadyTimeout
@@ -206,6 +217,8 @@ func (m *Manager) reconcileClusterLocked(ctx context.Context, cluster *store.Clu
 		next, err = m.startTunnelLocked(ctx, cluster, hash)
 	case store.AccessModeDirect:
 		next, err = m.directEntry(cluster, hash)
+	case store.AccessModeLocal:
+		next, err = m.localEntry(cluster, hash)
 	default:
 		err = fmt.Errorf("unsupported access mode %q", cluster.AccessMode)
 	}
@@ -352,6 +365,43 @@ func (m *Manager) directEntry(cluster *store.Cluster, hash string) (*entry, erro
 			TLSConfig: &tls.Config{
 				RootCAs:    pool,
 				ServerName: serverName,
+				MinVersion: tls.VersionTLS12,
+			},
+		},
+	}, nil
+}
+
+// localEntry returns the in-cluster endpoint for the host cluster. There is no
+// subprocess to supervise: the API server address and CA bundle are supplied by
+// the chart, and credentials are read from the projected token file at request
+// time by the gateway and reconciler.
+func (m *Manager) localEntry(cluster *store.Cluster, hash string) (*entry, error) {
+	if m.opts.LocalCAFile == "" {
+		return nil, errors.New("local cluster CA file is not configured")
+	}
+	caPEM, err := os.ReadFile(m.opts.LocalCAFile)
+	if err != nil {
+		return nil, fmt.Errorf("read local cluster CA: %w", err)
+	}
+	pool := x509.NewCertPool()
+	if !pool.AppendCertsFromPEM(caPEM) {
+		return nil, errors.New("local cluster CA contains no certificates")
+	}
+	localURL, err := bootstrap.NormalizeServerURL(m.opts.LocalURL)
+	if err != nil {
+		return nil, fmt.Errorf("local cluster URL: %w", err)
+	}
+	return &entry{
+		id:   cluster.ID,
+		name: cluster.Name,
+		hash: hash,
+		mode: store.AccessModeLocal,
+		endpoint: Endpoint{
+			URL:  localURL,
+			Mode: store.AccessModeLocal,
+			TLSConfig: &tls.Config{
+				RootCAs:    pool,
+				ServerName: "kubernetes.default.svc",
 				MinVersion: tls.VersionTLS12,
 			},
 		},

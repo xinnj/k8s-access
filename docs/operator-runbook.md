@@ -119,7 +119,33 @@ OIDC restores local login; restart the portal after the Helm change.
 To recover new logins during an outage, disable OIDC in values, run the upgrade, and
 restart the portal. Re-enable it after the IdP recovers.
 
-## 4. Add a backend cluster
+## 4. The local cluster
+
+When `localCluster.enabled` is true (the default), the chart creates the RBAC objects
+for the host cluster and the portal adds a cluster named **local** at startup. It is
+managed by the chart:
+
+- It needs no bootstrap, rotate or cleanup script; those actions are hidden in the
+  UI and rejected by the API, and the cluster cannot be deleted. Description, log
+  source, skills, MCP and disable/enable remain available.
+- No grant is created automatically. Add a policy for a group to open it.
+- Its credentials are two ServiceAccounts (`<fullname>-portal`, `<fullname>-gateway`)
+  in the release namespace with projected tokens mounted only into the portal and
+  gateway containers. No credential is stored in the database.
+- Its objects use `<fullname>-local:*` role names and the
+  `k8s-access.io/local-owner` / `k8s-access.io/local-namespace` labels, so another
+  k8s-access platform that bootstrapped the same host cluster is unaffected.
+- A second install with the same release name in another namespace on the same host
+  cluster is refused at render time with an "already exist ... belong to" message.
+- Set `localCluster.enabled=false` when the install user cannot create ClusterRoles.
+  The local cluster is then not created.
+- Log search: apply the generated log-reader manifest as usual; for the local cluster
+  it names the local provisioner ServiceAccount and the `<fullname>-local:log-reader`
+  Role.
+- After uninstalling the release, remove the reconciler-created bindings:
+  `kubectl delete rolebinding,clusterrolebinding -A -l app.kubernetes.io/managed-by=k8s-access-local,k8s-access.io/local-owner=<fullname>`.
+
+## 5. Add a backend cluster
 
 Use **Clusters → Add cluster**.
 
@@ -174,7 +200,7 @@ short maintenance window for the affected cluster. Other clusters are unaffected
   before uninstalling the platform. It does not delete the cluster row in the portal.
   Do not run it if another k8s-access installation shares the same backend cluster.
 
-## 5. Grants and kubeconfigs
+## 6. Grants and kubeconfigs
 
 A grant binds a local group to a cluster, profile and namespace set. Profiles:
 
@@ -214,7 +240,7 @@ Kubeconfig lifecycle:
 Kubeconfigs for a cluster the user can no longer access remain under **No current
 access** with Delete only.
 
-## 6. Backup, restore and upgrades
+## 7. Backup, restore and upgrades
 
 Back up PostgreSQL and the encryption key together. A database backup without the key
 cannot decrypt backend credentials or re-download tokens; a key without the database
@@ -247,7 +273,7 @@ cluster's Bootstrap script. The portal reports the cluster as `Degraded` and sto
 bindings until the new rules hashes validate. A Cleanup script also removes the legacy
 `k8s-access:execute-cluster` role left by the earlier role split.
 
-## 7. Uninstall and decommission
+## 8. Uninstall and decommission
 
 1. For every Ready cluster, run its **Cleanup** script in the backend cluster.
 2. Disable any remaining tunnel or direct access path.
@@ -264,7 +290,7 @@ bindings until the new rules hashes validate. A Cleanup script also removes the 
 6. Remove the old direct-access path only with explicit approval. Uninstalling the legacy
    `k8s-tunnel-client` release and closing NodePorts are separate cutover steps.
 
-## 8. Troubleshooting
+## 9. Troubleshooting
 
 | Symptom | Check |
 |---|---|

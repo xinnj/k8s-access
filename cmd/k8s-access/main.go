@@ -101,21 +101,14 @@ func runServe(ctx context.Context, getenv func(string) string) error {
 	if dest := getenv("TRANSPORT_DEST"); dest != "" {
 		transportOpts.Dest = dest
 	}
+	transportOpts.LocalCAFile = getenv("LOCAL_CLUSTER_CA_FILE")
+	localNaming := localNamingFromEnv(getenv)
 	manager := transport.NewManager(db, cipher, transportOpts)
 	defer manager.Close()
-	go func() {
-		if err := manager.Run(ctx); err != nil {
-			logger.Error("transport manager stopped", "error", err)
-		}
-	}()
 
 	factory := reconciler.NewBackendFactory(db, cipher, manager)
-	reconcilerWorker := reconciler.New(db, factory, reconciler.Options{Logger: logger})
-	go func() {
-		if err := reconcilerWorker.Run(ctx); err != nil {
-			logger.Error("RBAC reconciler stopped", "error", err)
-		}
-	}()
+	factory.ConfigureLocal(getenv("LOCAL_CLUSTER_TOKEN_FILE"), localNaming)
+	reconcilerWorker := reconciler.New(db, factory, reconciler.Options{Logger: logger, Local: localNaming})
 
 	server := portal.NewWithDependencies(db, cfg, portal.Dependencies{
 		Cipher:      cipher,
@@ -123,11 +116,27 @@ func runServe(ctx context.Context, getenv func(string) string) error {
 		Cleaner:     reconcilerWorker,
 		LogBackends: factory,
 	})
-	if cfg.ManageEnabled {
-		go server.StartHeadlampConfigLoop(ctx)
-	}
 	if err := server.BootstrapDefaultAdmin(ctx); err != nil {
 		return fmt.Errorf("bootstrap default admin: %w", err)
+	}
+	// Seed the local cluster before the transport manager and reconciler start:
+	// on a fresh install their first pass would otherwise run before the row
+	// exists and miss the insert notification.
+	if err := server.BootstrapLocalCluster(ctx); err != nil {
+		return fmt.Errorf("bootstrap local cluster: %w", err)
+	}
+	go func() {
+		if err := manager.Run(ctx); err != nil {
+			logger.Error("transport manager stopped", "error", err)
+		}
+	}()
+	go func() {
+		if err := reconcilerWorker.Run(ctx); err != nil {
+			logger.Error("RBAC reconciler stopped", "error", err)
+		}
+	}()
+	if cfg.ManageEnabled {
+		go server.StartHeadlampConfigLoop(ctx)
 	}
 	if _, err := db.MarkRunningToolRunsInterrupted(ctx); err != nil {
 		logger.Warn("mark interrupted assistant runs failed", "error", err)
@@ -200,6 +209,7 @@ func runGateway(ctx context.Context, getenv func(string) string) error {
 	if dest := getenv("TRANSPORT_DEST"); dest != "" {
 		opts.Dest = dest
 	}
+	opts.LocalCAFile = getenv("LOCAL_CLUSTER_CA_FILE")
 	manager := transport.NewManager(db, cipher, opts)
 	defer manager.Close()
 	go func() {
@@ -212,7 +222,10 @@ func runGateway(ctx context.Context, getenv func(string) string) error {
 	if basePath == "" {
 		basePath = "/k8s-access"
 	}
-	server := gateway.New(db, cipher, manager, gateway.Config{BasePath: basePath}, logger)
+	server := gateway.New(db, cipher, manager, gateway.Config{
+		BasePath:       basePath,
+		LocalTokenFile: getenv("LOCAL_CLUSTER_GATEWAY_TOKEN_FILE"),
+	}, logger)
 	go func() {
 		if err := server.Run(ctx); err != nil {
 			logger.Error("gateway cache stopped", "error", err)
@@ -262,4 +275,20 @@ func encryptionKey(value string) ([]byte, error) {
 		return nil, fmt.Errorf("K8S_ACCESS_ENCRYPTION_KEY must decode to 32 bytes, got %d", len(key))
 	}
 	return key, nil
+}
+
+// localNamingFromEnv builds the local-cluster object names from the chart env.
+// Without a role prefix the local cluster has no naming and cannot reconcile.
+func localNamingFromEnv(getenv func(string) string) reconciler.LocalNaming {
+	prefix := getenv("LOCAL_CLUSTER_ROLE_PREFIX")
+	if prefix == "" {
+		return reconciler.LocalNaming{}
+	}
+	fullname := getenv("LOCAL_CLUSTER_OWNER")
+	return reconciler.LocalNaming{
+		RolePrefix:    prefix,
+		BindingPrefix: getenv("LOCAL_CLUSTER_BINDING_PREFIX"),
+		Owner:         fullname,
+		Namespace:     getenv("LOCAL_CLUSTER_SA_NAMESPACE"),
+	}
 }

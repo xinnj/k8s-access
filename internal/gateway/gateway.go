@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/http/httputil"
 	"net/url"
+	"os"
 	"sort"
 	"strings"
 	"sync"
@@ -41,6 +42,9 @@ var (
 // Config is the gateway runtime configuration.
 type Config struct {
 	BasePath string
+	// LocalTokenFile is the projected impersonator ServiceAccount token of the
+	// host cluster. When empty the local cluster is unavailable.
+	LocalTokenFile string
 }
 
 // Metrics are process-local counters with no user or token labels.
@@ -81,7 +85,7 @@ func New(db *store.DB, cipher *secret.Cipher, endpoints transport.EndpointProvid
 		db:        db,
 		cipher:    cipher,
 		endpoints: endpoints,
-		cfg:       Config{BasePath: basePath},
+		cfg:       Config{BasePath: basePath, LocalTokenFile: strings.TrimSpace(cfg.LocalTokenFile)},
 		logger:    logger,
 		cache:     newAuthCache(defaultCacheMax),
 		appName:   "k8s-access-gateway-" + uuid.NewString(),
@@ -165,6 +169,16 @@ func (s *Server) serveHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	groups := intersectGroups(tokenState.groups, clusterState.grants)
+	backendToken := clusterState.token
+	if clusterState.local {
+		raw, err := os.ReadFile(s.cfg.LocalTokenFile)
+		if err != nil {
+			s.logger.Warn("local cluster token read failed", "error", err)
+			http.Error(w, "cluster is unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		backendToken = strings.TrimSpace(string(raw))
+	}
 	proxy := &httputil.ReverseProxy{
 		Transport:     clusterState.transport,
 		FlushInterval: -1,
@@ -178,7 +192,7 @@ func (s *Server) serveHTTP(w http.ResponseWriter, r *http.Request) {
 
 			stripImpersonationHeaders(request.Header)
 			request.Header.Del("Authorization")
-			request.Header.Set("Authorization", "Bearer "+clusterState.token)
+			request.Header.Set("Authorization", "Bearer "+backendToken)
 			request.Header.Set("Impersonate-User", tokenState.user.Email)
 			for _, group := range groups {
 				request.Header.Add("Impersonate-Group", "k8s-access:"+group)
@@ -305,6 +319,7 @@ type clusterState struct {
 	name      string
 	host      string
 	token     string
+	local     bool
 	grants    map[string]struct{}
 	transport *http.Transport
 }
@@ -382,17 +397,27 @@ func (s *Server) loadCluster(ctx context.Context, name string) (*clusterState, e
 		return nil, ErrClusterUnavailable
 	}
 
-	creds, err := s.db.GetImpersonatorCreds(ctx, cluster.ID)
-	if err != nil {
-		return nil, ErrClusterUnavailable
-	}
-	backendToken, err := s.cipher.Decrypt(creds.TokenEnc)
-	if err != nil {
-		return nil, ErrClusterUnavailable
-	}
-	backendCA, err := s.cipher.Decrypt(creds.CAEnc)
-	if err != nil {
-		return nil, ErrClusterUnavailable
+	var backendToken, backendCA []byte
+	if cluster.AccessMode == store.AccessModeLocal {
+		// The local cluster uses the chart's projected ServiceAccount token; no
+		// credential is stored in the database. The token file is read per
+		// request (see serveHTTP) so kubelet rotation takes effect.
+		if s.cfg.LocalTokenFile == "" {
+			return nil, ErrClusterUnavailable
+		}
+	} else {
+		creds, err := s.db.GetImpersonatorCreds(ctx, cluster.ID)
+		if err != nil {
+			return nil, ErrClusterUnavailable
+		}
+		backendToken, err = s.cipher.Decrypt(creds.TokenEnc)
+		if err != nil {
+			return nil, ErrClusterUnavailable
+		}
+		backendCA, err = s.cipher.Decrypt(creds.CAEnc)
+		if err != nil {
+			return nil, ErrClusterUnavailable
+		}
 	}
 	endpoint, ok := s.endpoints.Endpoint(cluster.ID)
 	if !ok {
@@ -432,6 +457,7 @@ func (s *Server) loadCluster(ctx context.Context, name string) (*clusterState, e
 		name:   cluster.Name,
 		host:   parsed.Host,
 		token:  string(backendToken),
+		local:  cluster.AccessMode == store.AccessModeLocal,
 		grants: grantSet,
 		transport: &http.Transport{
 			TLSClientConfig:       tlsConfig,

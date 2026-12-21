@@ -271,9 +271,11 @@ export default function ClustersPage({ onSessionExpired }: ClustersPageProps) {
           {cluster.description ? (
             <span className="muted small">{cluster.description}</span>
           ) : null}
-          <span className="muted small">
-            {cluster.access_mode === 'direct' ? cluster.direct_url : cluster.tunnel_host}
-          </span>
+          {cluster.access_mode !== 'local' ? (
+            <span className="muted small">
+              {cluster.access_mode === 'direct' ? cluster.direct_url : cluster.tunnel_host}
+            </span>
+          ) : null}
         </div>
       ),
     },
@@ -281,7 +283,9 @@ export default function ClustersPage({ onSessionExpired }: ClustersPageProps) {
       title: t.clusters.columnMode,
       dataIndex: 'access_mode',
       render: (value: string) => (
-        <Tag color={value === 'tunnel' ? 'cyan' : 'blue'}>{value}</Tag>
+        <Tag color={value === 'tunnel' ? 'cyan' : value === 'local' ? 'purple' : 'blue'}>
+          {value}
+        </Tag>
       ),
     },
     {
@@ -352,9 +356,11 @@ export default function ClustersPage({ onSessionExpired }: ClustersPageProps) {
       align: 'right',
       render: (_: unknown, cluster) => (
         <Space size={4} wrap>
-          <Button size="small" onClick={() => void openScript(cluster, 'bootstrap')}>
-            {cluster.validation_state === 'Ready' ? t.clusters.rebootstrap : t.clusters.bootstrap}
-          </Button>
+          {cluster.access_mode !== 'local' ? (
+            <Button size="small" onClick={() => void openScript(cluster, 'bootstrap')}>
+              {cluster.validation_state === 'Ready' ? t.clusters.rebootstrap : t.clusters.bootstrap}
+            </Button>
+          ) : null}
           <Button size="small" onClick={() => setLogsFor(cluster)}>
             {t.clusters.configureLogs}
           </Button>
@@ -372,36 +378,40 @@ export default function ClustersPage({ onSessionExpired }: ClustersPageProps) {
           <Button size="small" onClick={() => openEditDescription(cluster)}>
             {t.clusters.editDescription}
           </Button>
-          {cluster.validation_state === 'Ready' ? (
+          {cluster.access_mode !== 'local' && cluster.validation_state === 'Ready' ? (
             <Button size="small" onClick={() => void openScript(cluster, 'rotate')}>
               {t.clusters.rotate}
             </Button>
           ) : null}
-          <Button size="small" onClick={() => void openScript(cluster, 'cleanup')}>
-            {t.clusters.cleanup}
-          </Button>
+          {cluster.access_mode !== 'local' ? (
+            <Button size="small" onClick={() => void openScript(cluster, 'cleanup')}>
+              {t.clusters.cleanup}
+            </Button>
+          ) : null}
           <Button size="small" onClick={() => void toggleCluster(cluster)}>
             {cluster.disabled ? t.clusters.enable : t.clusters.disable}
           </Button>
-          <Popconfirm
-            title={t.clusters.deleteCluster}
-            description={t.clusters.deleteDescription}
-            okText={t.common.delete}
-            okButtonProps={{ danger: true }}
-            onConfirm={async () => {
-              try {
-                await api<void>(`/api/v1/admin/clusters/${cluster.id}`, { method: 'DELETE' });
-                message.success(t.clusters.deleted);
-                await load();
-              } catch (err) {
-                handleError(err);
-              }
-            }}
-          >
-            <Button size="small" danger>
-              {t.common.delete}
-            </Button>
-          </Popconfirm>
+          {cluster.access_mode !== 'local' ? (
+            <Popconfirm
+              title={t.clusters.deleteCluster}
+              description={t.clusters.deleteDescription}
+              okText={t.common.delete}
+              okButtonProps={{ danger: true }}
+              onConfirm={async () => {
+                try {
+                  await api<void>(`/api/v1/admin/clusters/${cluster.id}`, { method: 'DELETE' });
+                  message.success(t.clusters.deleted);
+                  await load();
+                } catch (err) {
+                  handleError(err);
+                }
+              }}
+            >
+              <Button size="small" danger>
+                {t.common.delete}
+              </Button>
+            </Popconfirm>
+          ) : null}
         </Space>
       ),
     },

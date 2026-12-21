@@ -248,7 +248,7 @@ func (s *Server) clusterForLogSource(w http.ResponseWriter, r *http.Request) (*s
 	return cluster, true
 }
 
-func (s *Server) logSourceToResponse(source *store.LogSource) logSourceResponse {
+func (s *Server) logSourceToResponse(cluster *store.Cluster, source *store.LogSource) logSourceResponse {
 	response := logSourceResponse{
 		Kind:         source.Kind,
 		AccessMode:   source.AccessMode,
@@ -272,7 +272,7 @@ func (s *Server) logSourceToResponse(source *store.LogSource) logSourceResponse 
 		}
 	}
 	if source.AccessMode == logSourceAccessAPIProxy {
-		manifest, err := logReaderManifest(source.URL)
+		manifest, err := logReaderManifestFor(source.URL, s.logReaderIdentity(cluster))
 		if err != nil {
 			s.logger.Warn("could not build the log-reader manifest", "cluster", source.ClusterID, "error", err)
 		} else {
@@ -280,6 +280,38 @@ func (s *Server) logSourceToResponse(source *store.LogSource) logSourceResponse 
 		}
 	}
 	return response
+}
+
+// logReaderIdentity returns the subject, role name and labels the generated
+// log-reader manifest uses for a cluster. Local clusters use the chart-managed
+// provisioner ServiceAccount, the prefixed role name and the local labels, so the
+// manifest never collides with another k8s-access platform on the host cluster.
+func (s *Server) logReaderIdentity(cluster *store.Cluster) logReaderIdentity {
+	if cluster.AccessMode == store.AccessModeLocal {
+		return logReaderIdentity{
+			roleName:    s.cfg.LocalClusterLogReaderRole,
+			saName:      s.cfg.LocalClusterProvisionerSA,
+			saNamespace: s.cfg.LocalClusterSANamespace,
+			labels: map[string]string{
+				"app.kubernetes.io/managed-by": bootstrap.LocalManagedBy,
+				bootstrap.LocalOwnerLabel:      s.cfg.LocalClusterOwner,
+				bootstrap.LocalNamespaceLabel:  s.cfg.LocalClusterSANamespace,
+			},
+		}
+	}
+	return logReaderIdentity{
+		roleName:    bootstrap.LogReaderRole,
+		saName:      bootstrap.ProvisionerServiceAccount,
+		saNamespace: bootstrap.Namespace,
+		labels:      map[string]string{"app.kubernetes.io/managed-by": "k8s-access"},
+	}
+}
+
+type logReaderIdentity struct {
+	roleName    string
+	saName      string
+	saNamespace string
+	labels      map[string]string
 }
 
 func (s *Server) handleGetLogSource(w http.ResponseWriter, r *http.Request) {
@@ -297,7 +329,7 @@ func (s *Server) handleGetLogSource(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "could not load log source")
 		return
 	}
-	writeJSON(w, http.StatusOK, s.logSourceToResponse(source))
+	writeJSON(w, http.StatusOK, s.logSourceToResponse(cluster, source))
 }
 
 func (s *Server) handlePutLogSource(w http.ResponseWriter, r *http.Request) {
@@ -464,7 +496,8 @@ func (s *Server) handleTestLogSource(w http.ResponseWriter, r *http.Request) {
 		// Only the service-proxy path is authorized by the provisioner's Role; a
 		// direct log store's 403 is the store's own answer.
 		if source.AccessMode == logSourceAccessAPIProxy && strings.Contains(message, "status 403 Forbidden") {
-			message = "the provisioner cannot use the service proxy; apply the k8s-access:log-reader Role and RoleBinding (services/proxy get and create) in the log store namespace"
+			roleName := s.logReaderIdentity(cluster).roleName
+			message = "the provisioner cannot use the service proxy; apply the " + roleName + " Role and RoleBinding (services/proxy get and create) in the log store namespace"
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"ok": false, "error": message})
 		return
@@ -481,7 +514,7 @@ func (s *Server) handleTestLogSource(w http.ResponseWriter, r *http.Request) {
 // logReaderManifest renders the Role and RoleBinding an existing cluster needs so
 // the provisioner may reach the source through services/proxy. The namespace and
 // Service come from the api_proxy URL.
-func logReaderManifest(logSourceURL string) (string, error) {
+func logReaderManifestFor(logSourceURL string, identity logReaderIdentity) (string, error) {
 	parsed, err := url.Parse(strings.TrimSpace(logSourceURL))
 	if err != nil {
 		return "", fmt.Errorf("log source URL: %w", err)
@@ -496,11 +529,10 @@ func logReaderManifest(logSourceURL string) (string, error) {
 		return "", errors.New("log source URL must include the Service port")
 	}
 
-	labels := map[string]string{"app.kubernetes.io/managed-by": "k8s-access"}
 	metadata := map[string]any{
-		"name":      bootstrap.LogReaderRole,
+		"name":      identity.roleName,
 		"namespace": namespace,
-		"labels":    labels,
+		"labels":    identity.labels,
 	}
 	role := map[string]any{
 		"apiVersion": "rbac.authorization.k8s.io/v1",
@@ -520,12 +552,12 @@ func logReaderManifest(logSourceURL string) (string, error) {
 		"roleRef": map[string]any{
 			"apiGroup": "rbac.authorization.k8s.io",
 			"kind":     "Role",
-			"name":     bootstrap.LogReaderRole,
+			"name":     identity.roleName,
 		},
 		"subjects": []map[string]any{{
 			"kind":      "ServiceAccount",
-			"name":      bootstrap.ProvisionerServiceAccount,
-			"namespace": bootstrap.Namespace,
+			"name":      identity.saName,
+			"namespace": identity.saNamespace,
 		}},
 	}
 

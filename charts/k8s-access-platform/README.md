@@ -1,7 +1,9 @@
 # k8s-access-platform
 
-Static front-cluster chart for the portal and gateway. It creates no CRDs and no
-per-cluster Kubernetes objects.
+Static front-cluster chart for the portal and gateway. It creates no CRDs. By default
+it also creates the RBAC objects for the local cluster (see `localCluster.enabled`):
+eight ClusterRoles named `<fullname>-local:*`, two ClusterRoleBindings and two
+ServiceAccounts in the release namespace. No other per-cluster objects are created.
 
 ## Prerequisites
 

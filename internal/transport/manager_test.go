@@ -570,3 +570,56 @@ func TestDirectEndpointUsesBootstrapResultCA(t *testing.T) {
 	}
 	_ = resp.Body.Close()
 }
+
+func TestLocalEndpointUsesCAFileAndServerName(t *testing.T) {
+	db := testdb.New(t)
+	cipher := testCipher(t)
+	ctx := context.Background()
+
+	_, caPEM := newTestTLSServer(t, "kubernetes.default.svc")
+	caFile := filepath.Join(t.TempDir(), "ca.crt")
+	if err := os.WriteFile(caFile, caPEM, 0o600); err != nil {
+		t.Fatalf("write CA: %v", err)
+	}
+	cluster, err := db.EnsureLocalCluster(ctx, store.LocalClusterName, "")
+	if err != nil {
+		t.Fatalf("EnsureLocalCluster: %v", err)
+	}
+
+	manager := transport.NewManager(db, cipher, transport.Options{Logger: discardLogger(), LocalCAFile: caFile})
+	t.Cleanup(manager.Close)
+	if err := manager.ReconcileAll(ctx); err != nil {
+		t.Fatalf("ReconcileAll: %v", err)
+	}
+	endpoint, ok := manager.Endpoint(cluster.ID)
+	if !ok {
+		t.Fatal("local cluster has no endpoint")
+	}
+	if endpoint.Mode != store.AccessModeLocal {
+		t.Fatalf("mode = %q, want local", endpoint.Mode)
+	}
+	if endpoint.URL != "https://kubernetes.default.svc" {
+		t.Fatalf("URL = %q", endpoint.URL)
+	}
+	if endpoint.TLSConfig == nil || endpoint.TLSConfig.ServerName != "kubernetes.default.svc" {
+		t.Fatalf("TLS config = %+v", endpoint.TLSConfig)
+	}
+}
+
+func TestLocalEndpointRequiresCAFile(t *testing.T) {
+	db := testdb.New(t)
+	cipher := testCipher(t)
+	ctx := context.Background()
+	cluster, err := db.EnsureLocalCluster(ctx, store.LocalClusterName, "")
+	if err != nil {
+		t.Fatalf("EnsureLocalCluster: %v", err)
+	}
+	manager := transport.NewManager(db, cipher, transport.Options{Logger: discardLogger()})
+	t.Cleanup(manager.Close)
+	if err := manager.ReconcileAll(ctx); err != nil {
+		t.Fatalf("ReconcileAll: %v", err)
+	}
+	if _, ok := manager.Endpoint(cluster.ID); ok {
+		t.Fatal("local cluster got an endpoint without a CA file")
+	}
+}

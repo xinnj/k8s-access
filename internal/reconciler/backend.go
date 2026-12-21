@@ -11,6 +11,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"os"
 	"strings"
 	"time"
 
@@ -27,11 +28,25 @@ type Factory struct {
 	db        *store.DB
 	cipher    *secret.Cipher
 	endpoints transport.EndpointProvider
+
+	// localTokenFile is the projected ServiceAccount token of the local cluster.
+	// Empty means the local cluster is not configured.
+	localTokenFile string
+	// local names the local installation's RBAC objects.
+	local LocalNaming
 }
 
 // NewBackendFactory constructs the production backend factory.
 func NewBackendFactory(db *store.DB, cipher *secret.Cipher, endpoints transport.EndpointProvider) *Factory {
 	return &Factory{db: db, cipher: cipher, endpoints: endpoints}
+}
+
+// ConfigureLocal enables the local cluster: tokenFile is the projected
+// provisioner token the chart mounts, and naming identifies this installation's
+// RBAC objects host-side. Call before clusters are reconciled.
+func (f *Factory) ConfigureLocal(tokenFile string, naming LocalNaming) {
+	f.localTokenFile = tokenFile
+	f.local = naming
 }
 
 // ForCluster implements BackendFactory.
@@ -59,6 +74,9 @@ func (f *Factory) newClient(ctx context.Context, cluster *store.Cluster) (*Clien
 	}
 	if f.endpoints == nil {
 		return nil, errors.New("transport manager is not configured")
+	}
+	if cluster.AccessMode == store.AccessModeLocal {
+		return f.newLocalClient(cluster)
 	}
 	creds, err := f.db.GetProvisionerCreds(ctx, cluster.ID)
 	if err != nil {
@@ -116,14 +134,86 @@ func (f *Factory) newClient(ctx context.Context, cluster *store.Cluster) (*Clien
 	}, nil
 }
 
+// newLocalClient builds the provisioner client for the host cluster. The token is
+// read from the projected ServiceAccount token file on every request, so kubelet
+// rotation takes effect without a restart, and no long-lived credential is
+// stored in the database. The endpoint and TLS config come from the transport
+// manager's local entry.
+func (f *Factory) newLocalClient(cluster *store.Cluster) (*Client, error) {
+	if f.localTokenFile == "" {
+		return nil, errors.New("local cluster token file is not configured")
+	}
+	if _, err := os.ReadFile(f.localTokenFile); err != nil {
+		return nil, fmt.Errorf("read local cluster token: %w", err)
+	}
+	endpoint, ok := f.endpoints.Endpoint(cluster.ID)
+	if !ok {
+		return nil, ErrClusterTransportUnavailable
+	}
+	if endpoint.TLSConfig == nil {
+		return nil, errors.New("local cluster endpoint has no TLS config")
+	}
+	baseURL := strings.TrimRight(endpoint.URL, "/")
+	parsed, err := url.Parse(baseURL)
+	if err != nil || parsed.Scheme != "https" || parsed.Host == "" {
+		return nil, errors.New("backend endpoint must be an https URL")
+	}
+	tlsConfig := endpoint.TLSConfig.Clone()
+	tlsConfig.NextProtos = []string{"http/1.1"}
+	return &Client{
+		baseURL: baseURL,
+		tokenSource: func() (string, error) {
+			raw, err := os.ReadFile(f.localTokenFile)
+			if err != nil {
+				return "", fmt.Errorf("read local cluster token: %w", err)
+			}
+			return strings.TrimSpace(string(raw)), nil
+		},
+		http: &http.Client{
+			Timeout: 20 * time.Second,
+			Transport: &http.Transport{
+				TLSClientConfig:       tlsConfig,
+				ForceAttemptHTTP2:     false,
+				TLSNextProto:          map[string]func(string, *tls.Conn) http.RoundTripper{},
+				MaxIdleConns:          20,
+				IdleConnTimeout:       90 * time.Second,
+				TLSHandshakeTimeout:   10 * time.Second,
+				ExpectContinueTimeout: time.Second,
+			},
+		},
+		local: &localClientNaming{
+			rolePrefix:      f.local.RolePrefix,
+			bindingPrefix:   f.local.BindingPrefix,
+			managedSelector: f.local.LocalSelector(),
+		},
+	}, nil
+}
+
 // ErrClusterTransportUnavailable means the transport manager has no endpoint.
 var ErrClusterTransportUnavailable = errors.New("cluster transport is not ready")
+
+// localClientNaming carries the local installation's object names into the client.
+type localClientNaming struct {
+	rolePrefix      string
+	bindingPrefix   string
+	managedSelector string
+}
 
 // Client is a minimal provisioner-authenticated Kubernetes client.
 type Client struct {
 	baseURL string
 	token   string
-	http    *http.Client
+	// tokenSource, when set, supplies the bearer token per request (local cluster).
+	tokenSource func() (string, error)
+	http        *http.Client
+	local       *localClientNaming
+}
+
+func (c *Client) bearerToken() (string, error) {
+	if c.tokenSource != nil {
+		return c.tokenSource()
+	}
+	return c.token, nil
 }
 
 // BaseURL returns the kube-api base URL.
@@ -131,22 +221,36 @@ func (c *Client) BaseURL() string { return c.baseURL }
 
 // APIClient returns a copy of the client's HTTP client that adds the provisioner
 // token to every request. It is for platform-internal calls only; never give it to
-// a user or the executor.
+// a user or the executor. For the local cluster the token is read from its file on
+// every request.
 func (c *Client) APIClient() *http.Client {
 	clone := *c.http
-	clone.Transport = &bearerTransport{base: c.http.Transport, token: c.token}
+	if c.tokenSource != nil {
+		clone.Transport = &bearerTransport{base: c.http.Transport, tokenSource: c.tokenSource}
+	} else {
+		clone.Transport = &bearerTransport{base: c.http.Transport, token: c.token}
+	}
 	return &clone
 }
 
 // bearerTransport authenticates each request with the provisioner token.
 type bearerTransport struct {
-	base  http.RoundTripper
-	token string
+	base        http.RoundTripper
+	token       string
+	tokenSource func() (string, error)
 }
 
 func (t *bearerTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	token := t.token
+	if t.tokenSource != nil {
+		var err error
+		token, err = t.tokenSource()
+		if err != nil {
+			return nil, err
+		}
+	}
 	clone := req.Clone(req.Context())
-	clone.Header.Set("Authorization", "Bearer "+t.token)
+	clone.Header.Set("Authorization", "Bearer "+token)
 	return t.base.RoundTrip(clone)
 }
 
@@ -171,6 +275,24 @@ type rbacList struct {
 }
 
 func (c *Client) VerifyProfiles(ctx context.Context) error {
+	if c.local != nil {
+		// Local roles are rendered by the chart with the install's own prefix and
+		// no rules-hash annotation; the prefix is per release, so compare rules
+		// directly against the prefixed rule set.
+		for name, want := range bootstrap.ProfileRulesFor(c.local.rolePrefix) {
+			var role struct {
+				Metadata rbacMetadata           `json:"metadata"`
+				Rules    []bootstrap.PolicyRule `json:"rules"`
+			}
+			if err := c.do(ctx, http.MethodGet, "/apis/rbac.authorization.k8s.io/v1/clusterroles/"+url.PathEscape(name), nil, &role); err != nil {
+				return fmt.Errorf("get clusterrole %s: %w", name, err)
+			}
+			if got := bootstrap.RulesHash(role.Rules); got != bootstrap.RulesHash(want) {
+				return fmt.Errorf("clusterrole %s rules hash = %q, want %q", name, got, bootstrap.RulesHash(want))
+			}
+		}
+		return nil
+	}
 	expected := bootstrap.ExpectedRulesHashes()
 	for name, want := range expected {
 		var role struct {
@@ -191,7 +313,11 @@ func (c *Client) VerifyProfiles(ctx context.Context) error {
 }
 
 func (c *Client) ListManaged(ctx context.Context) ([]Object, error) {
-	selector := url.QueryEscape("app.kubernetes.io/managed-by=k8s-access")
+	selectorValue := "app.kubernetes.io/managed-by=k8s-access"
+	if c.local != nil {
+		selectorValue = c.local.managedSelector
+	}
+	selector := url.QueryEscape(selectorValue)
 	var roleBindings rbacList
 	if err := c.do(ctx, http.MethodGet, "/apis/rbac.authorization.k8s.io/v1/rolebindings?labelSelector="+selector, nil, &roleBindings); err != nil {
 		return nil, fmt.Errorf("list rolebindings: %w", err)
@@ -277,7 +403,11 @@ func (c *Client) do(ctx context.Context, method, path string, body any, out any)
 	if err != nil {
 		return err
 	}
-	request.Header.Set("Authorization", "Bearer "+c.token)
+	token, err := c.bearerToken()
+	if err != nil {
+		return err
+	}
+	request.Header.Set("Authorization", "Bearer "+token)
 	request.Header.Set("Accept", "application/json")
 	if body != nil {
 		request.Header.Set("Content-Type", "application/json")

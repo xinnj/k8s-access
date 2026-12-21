@@ -118,6 +118,28 @@ func (s *Server) Handler() http.Handler {
 	return s.mux
 }
 
+// LocalClusterDescription is the default description of the local cluster.
+const LocalClusterDescription = "The cluster where this platform is installed"
+
+// BootstrapLocalCluster ensures the local cluster row exists when the chart enables
+// it. It is idempotent: a restart keeps the disabled state and description an
+// administrator set. A row named local with another access mode is a manual
+// registration and is left alone.
+func (s *Server) BootstrapLocalCluster(ctx context.Context) error {
+	if !s.cfg.LocalClusterEnabled {
+		return nil
+	}
+	cluster, err := s.db.EnsureLocalCluster(ctx, store.LocalClusterName, LocalClusterDescription)
+	if err != nil {
+		return err
+	}
+	if cluster.AccessMode != store.AccessModeLocal {
+		s.logger.Warn("cluster named local is not managed by the chart; leaving it unchanged",
+			"cluster_id", cluster.ID, "access_mode", cluster.AccessMode)
+	}
+	return nil
+}
+
 // BootstrapDefaultAdmin ensures there is an enabled local admin. It does nothing when
 // an enabled admin already exists, so a restart does not reset a changed password.
 func (s *Server) BootstrapDefaultAdmin(ctx context.Context) error {

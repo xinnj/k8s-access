@@ -191,6 +191,21 @@ For an external database, OIDC, the default admin and day-2 operations, follow t
 [platform chart README](charts/k8s-access-platform/README.md) covers every value in
 detail.
 
+### The local cluster
+
+The chart creates a cluster named **local** for the cluster where the platform is
+installed. It is listed first under **Administration → Clusters** and needs no
+bootstrap script. Its credentials come from two ServiceAccounts in the release
+namespace and projected tokens; nothing is stored in the database.
+
+No grant is created automatically. Add a policy for a group, like any other cluster,
+to open it in the sidebar.
+
+The local cluster's objects use the release name (`<release>-local:*` roles and an
+owner label), so another k8s-access platform on the same host cluster is not affected.
+A second install with the same release name on the same host cluster is refused. Set
+`localCluster.enabled=false` when the install user cannot create ClusterRoles.
+
 ### Add a cluster
 
 An administrator adds a backend cluster under **Administration → Clusters**. The portal

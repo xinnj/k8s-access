@@ -215,7 +215,7 @@ func (db *DB) ListUserClusterGrants(ctx context.Context, userID uuid.UUID) ([]Us
 		JOIN group_members m ON m.group_id = g.id
 		JOIN clusters c ON c.id = p.cluster_id
 		WHERE m.user_id = $1
-		ORDER BY c.name, g.name, p.profile`, userID)
+		ORDER BY (c.access_mode = 'local') DESC, c.name, g.name, p.profile`, userID)
 	if err != nil {
 		return nil, fmt.Errorf("list user cluster grants: %w", err)
 	}

@@ -23,6 +23,18 @@
 {{- default (printf "%s-default-admin" (include "k8s-access-platform.fullname" .)) .Values.defaultAdmin.existingSecret }}
 {{- end }}
 
+{{- define "k8s-access-platform.localRolePrefix" -}}
+{{- printf "%s-local:" (include "k8s-access-platform.fullname" .) }}
+{{- end }}
+
+{{- define "k8s-access-platform.localBindingPrefix" -}}
+{{- printf "%s-local-" (include "k8s-access-platform.fullname" .) }}
+{{- end }}
+
+{{- define "k8s-access-platform.localLogReaderRole" -}}
+{{- printf "%s-local:log-reader" (include "k8s-access-platform.fullname" .) }}
+{{- end }}
+
 {{- define "k8s-access-platform.publicURL" -}}
 {{- trimSuffix "/" .Values.publicURL }}
 {{- end }}

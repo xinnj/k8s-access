@@ -64,7 +64,17 @@ type Config struct {
 	OIDCPostLogoutRedirectURL string
 	OIDCAdminRole             string
 	OIDCScopes                []string
-	OIDCCAFile                string
+	// OIDCCAFile is the optional private CA bundle for the identity provider.
+	OIDCCAFile string
+
+	// Local cluster support (in-cluster mode). Enabled by the chart, which also
+	// mounts the projected ServiceAccount token and the kube-root-ca bundle.
+	LocalClusterEnabled       bool
+	LocalClusterRolePrefix    string
+	LocalClusterOwner         string
+	LocalClusterProvisionerSA string
+	LocalClusterSANamespace   string
+	LocalClusterLogReaderRole string
 }
 
 // DefaultConfig returns the unconfigured defaults.
@@ -180,6 +190,32 @@ func LoadConfig(getenv func(string) string) (Config, error) {
 	}
 	if value := strings.TrimSpace(getenv("OIDC_SCOPES")); value != "" {
 		cfg.OIDCScopes = strings.Fields(value)
+	}
+	if value := strings.TrimSpace(getenv("LOCAL_CLUSTER_ENABLED")); value != "" {
+		enabled, err := strconv.ParseBool(value)
+		if err != nil {
+			return Config{}, fmt.Errorf("LOCAL_CLUSTER_ENABLED must be true or false: %q", value)
+		}
+		cfg.LocalClusterEnabled = enabled
+	}
+	cfg.LocalClusterRolePrefix = strings.TrimSpace(getenv("LOCAL_CLUSTER_ROLE_PREFIX"))
+	cfg.LocalClusterOwner = strings.TrimSpace(getenv("LOCAL_CLUSTER_OWNER"))
+	cfg.LocalClusterProvisionerSA = strings.TrimSpace(getenv("LOCAL_CLUSTER_PROVISIONER_SA"))
+	cfg.LocalClusterSANamespace = strings.TrimSpace(getenv("LOCAL_CLUSTER_SA_NAMESPACE"))
+	cfg.LocalClusterLogReaderRole = strings.TrimSpace(getenv("LOCAL_CLUSTER_LOG_READER_ROLE"))
+	if cfg.LocalClusterEnabled {
+		if cfg.LocalClusterRolePrefix == "" {
+			return Config{}, errors.New("LOCAL_CLUSTER_ROLE_PREFIX is required when the local cluster is enabled")
+		}
+		if cfg.LocalClusterProvisionerSA == "" || cfg.LocalClusterSANamespace == "" {
+			return Config{}, errors.New("LOCAL_CLUSTER_PROVISIONER_SA and LOCAL_CLUSTER_SA_NAMESPACE are required when the local cluster is enabled")
+		}
+		if cfg.LocalClusterLogReaderRole == "" {
+			return Config{}, errors.New("LOCAL_CLUSTER_LOG_READER_ROLE is required when the local cluster is enabled")
+		}
+		if cfg.LocalClusterOwner == "" {
+			return Config{}, errors.New("LOCAL_CLUSTER_OWNER is required when the local cluster is enabled")
+		}
 	}
 
 	if cfg.OIDCEnabled {

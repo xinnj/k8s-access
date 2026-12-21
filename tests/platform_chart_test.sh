@@ -297,6 +297,66 @@ scenario_manage_sidecar() {
   done
 }
 
+scenario_local_cluster() {
+  case_start "the local cluster is created by default and isolated per release"
+  d=$(new_tmp)
+  render >"$d/manifest.yaml" 2>"$d/render.err" || { fail "the chart renders with localCluster enabled" "$(head -3 "$d/render.err")"; return; }
+  manifest="$d/manifest.yaml"
+
+  # Two ServiceAccounts in the release namespace, used only by the portal and gateway pods.
+  assert_eq "portal ServiceAccount exists" "1" "$(yq 'select(.kind=="ServiceAccount" and .metadata.name=="k8s-access-portal") | .kind' "$manifest" | wc -l | tr -d ' ')"
+  assert_eq "gateway ServiceAccount exists" "1" "$(yq 'select(.kind=="ServiceAccount" and .metadata.name=="k8s-access-gateway") | .kind' "$manifest" | wc -l | tr -d ' ')"
+  assert_eq "portal ServiceAccount is in the release namespace" "k8s-access" "$(yq 'select(.kind=="ServiceAccount" and .metadata.name=="k8s-access-portal") | .metadata.namespace' "$manifest")"
+  assert_eq "portal pods run as the portal ServiceAccount" "k8s-access-portal" "$(yq 'select(.kind=="Deployment" and .metadata.name=="k8s-access-portal") | .spec.template.spec.serviceAccountName' "$manifest")"
+  assert_eq "gateway pods run as the gateway ServiceAccount" "k8s-access-gateway" "$(yq 'select(.kind=="Deployment" and .metadata.name=="k8s-access-gateway") | .spec.template.spec.serviceAccountName' "$manifest")"
+  assert_eq "the portal pod does not automount the default token" "false" "$(yq 'select(.kind=="Deployment" and .metadata.name=="k8s-access-portal") | .spec.template.spec.automountServiceAccountToken' "$manifest")"
+  assert_eq "the gateway pod does not automount the default token" "false" "$(yq 'select(.kind=="Deployment" and .metadata.name=="k8s-access-gateway") | .spec.template.spec.automountServiceAccountToken' "$manifest")"
+
+  # Prefixed profile roles, provisioner and impersonator roles, and their bindings.
+  for suffix in read write execute log-search baseline cluster-admin provisioner impersonator; do
+    assert_eq "local ClusterRole k8s-access-local:$suffix exists" "1" "$(yq "select(.kind==\"ClusterRole\" and .metadata.name==\"k8s-access-local:$suffix\") | .kind" "$manifest" | wc -l | tr -d ' ')"
+    assert_eq "local ClusterRole k8s-access-local:$suffix has the owner label" "k8s-access" "$(yq "select(.kind==\"ClusterRole\" and .metadata.name==\"k8s-access-local:$suffix\") | .metadata.labels[\"k8s-access.io/local-owner\"]" "$manifest")"
+  done
+  assert_eq "local provisioner binding exists" "1" "$(yq 'select(.kind=="ClusterRoleBinding" and .metadata.name=="k8s-access-local-provisioner") | .kind' "$manifest" | wc -l | tr -d ' ')"
+  assert_eq "local impersonator binding exists" "1" "$(yq 'select(.kind=="ClusterRoleBinding" and .metadata.name=="k8s-access-local-impersonator") | .kind' "$manifest" | wc -l | tr -d ' ')"
+  assert_eq "provisioner binding points at the prefixed role" "k8s-access-local:provisioner" "$(yq 'select(.kind=="ClusterRoleBinding" and .metadata.name=="k8s-access-local-provisioner") | .roleRef.name' "$manifest")"
+  assert_eq "provisioner binding subject is the portal ServiceAccount" "k8s-access-portal" "$(yq 'select(.kind=="ClusterRoleBinding" and .metadata.name=="k8s-access-local-provisioner") | .subjects[0].name' "$manifest")"
+  assert_eq "impersonator binding subject is the gateway ServiceAccount" "k8s-access-gateway" "$(yq 'select(.kind=="ClusterRoleBinding" and .metadata.name=="k8s-access-local-impersonator") | .subjects[0].name' "$manifest")"
+  assert_not_contains "no shared k8s-access:read role is created" "name: k8s-access:read" "$manifest"
+
+  # The projected token is mounted in the portal and gateway containers only.
+  portal_dep='select(.kind=="Deployment" and .metadata.name=="k8s-access-portal")'
+  gateway_dep='select(.kind=="Deployment" and .metadata.name=="k8s-access-gateway")'
+  portal_mounts=$(yq "$portal_dep | .spec.template.spec.containers[] | .name + \":\" + (.volumeMounts // [] | map(.name) | join(\",\"))" "$manifest" | tr '\n' ' ')
+  assert_contains "portal container mounts the local token" "portal:tmp,local-cluster-token,executor-socket,headlamp-config" "$portal_mounts"
+  assert_not_contains "executor container does not mount the local token" "executor:local-cluster-token" "$portal_mounts"
+  assert_not_contains "manage container does not mount the local token" "manage:local-cluster-token" "$portal_mounts"
+  gateway_mounts=$(yq "$gateway_dep | .spec.template.spec.containers[] | .name + \":\" + ((.volumeMounts // []) | map(.name) | join(\",\"))" "$manifest" | tr '\n' ' ')
+  assert_contains "gateway container mounts the local token" "gateway:tmp,local-cluster-token" "$gateway_mounts"
+  assert_eq "the projected token volume uses a serviceAccountToken source" "token" "$(yq "$portal_dep | .spec.template.spec.volumes[] | select(.name==\"local-cluster-token\") | .projected.sources[0].serviceAccountToken.path" "$manifest")"
+  assert_eq "the projected volume also carries the root CA" "kube-root-ca.crt" "$(yq "$portal_dep | .spec.template.spec.volumes[] | select(.name==\"local-cluster-token\") | .projected.sources[1].configMap.name" "$manifest")"
+
+  portal_env=$(yq "$portal_dep | .spec.template.spec.containers[0].env[] | .name + \"=\" + (.value // \"\")" "$manifest" | tr '\n' ' ')
+  for want in LOCAL_CLUSTER_ENABLED=true LOCAL_CLUSTER_ROLE_PREFIX=k8s-access-local: LOCAL_CLUSTER_OWNER=k8s-access LOCAL_CLUSTER_PROVISIONER_SA=k8s-access-portal LOCAL_CLUSTER_SA_NAMESPACE=k8s-access LOCAL_CLUSTER_LOG_READER_ROLE=k8s-access-local:log-reader; do
+    assert_contains "portal env $want" "$want" "$portal_env"
+  done
+  gateway_env=$(yq "$gateway_dep | .spec.template.spec.containers[0].env[] | .name + \"=\" + (.value // \"\")" "$manifest" | tr '\n' ' ')
+  assert_contains "gateway env has the local CA file" "LOCAL_CLUSTER_CA_FILE=/var/run/k8s-access-local/ca.crt" "$gateway_env"
+  assert_contains "gateway env has the local token file" "LOCAL_CLUSTER_GATEWAY_TOKEN_FILE=/var/run/k8s-access-local/token" "$gateway_env"
+  executor_env=$(yq "$portal_dep | .spec.template.spec.containers[] | select(.name==\"executor\") | .env[].name" "$manifest" | tr '\n' ' ')
+  assert_not_contains "executor has no local token env" "LOCAL_CLUSTER_" "$executor_env"
+
+  d=$(new_tmp)
+  render --set localCluster.enabled=false >"$d/manifest.yaml"
+  manifest="$d/manifest.yaml"
+  assert_eq "disabled: no ServiceAccounts" "0" "$(yq 'select(.kind=="ServiceAccount") | .kind' "$manifest" | wc -l | tr -d ' ')"
+  assert_eq "disabled: no local ClusterRoles" "0" "$(yq 'select(.kind=="ClusterRole" and (.metadata.name | contains("local:"))) | .kind' "$manifest" | wc -l | tr -d ' ')"
+  assert_eq "disabled: no local ClusterRoleBindings" "0" "$(yq 'select(.kind=="ClusterRoleBinding" and (.metadata.name | contains("-local-"))) | .kind' "$manifest" | wc -l | tr -d ' ')"
+  assert_file_not_contains "disabled: no local env" "LOCAL_CLUSTER_" "$manifest"
+  assert_eq "disabled: no serviceAccountName override" "null" "$(yq 'select(.kind=="Deployment" and .metadata.name=="k8s-access-portal") | .spec.template.spec.serviceAccountName' "$manifest")"
+  assert_file_not_contains "disabled: no projected token volume" "local-cluster-token" "$manifest"
+}
+
 scenario_portal_single_replica_guard() {
   case_start "the portal refuses more than one replica"
   # Assistant run state (register, rate limit, confirmations) lives in process memory,
@@ -318,5 +378,6 @@ scenario_oidc
 scenario_guards
 scenario_assistant_sidecar
 scenario_manage_sidecar
+scenario_local_cluster
 scenario_portal_single_replica_guard
 summary "platform-chart"

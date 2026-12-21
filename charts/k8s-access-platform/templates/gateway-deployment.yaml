@@ -25,6 +25,9 @@ spec:
       {{- end }}
     spec:
       automountServiceAccountToken: false
+      {{- if .Values.localCluster.enabled }}
+      serviceAccountName: {{ include "k8s-access-platform.gatewayName" . }}
+      {{- end }}
       {{- with .Values.imagePullSecrets }}
       imagePullSecrets:
         {{- toYaml . | nindent 8 }}
@@ -63,6 +66,12 @@ spec:
                   key: {{ .Values.encryptionKey.key }}
             - name: WSTUNNEL_PATH
               value: {{ .Values.tunnel.wstunnelPath | quote }}
+            {{- if .Values.localCluster.enabled }}
+            - name: LOCAL_CLUSTER_CA_FILE
+              value: /var/run/k8s-access-local/ca.crt
+            - name: LOCAL_CLUSTER_GATEWAY_TOKEN_FILE
+              value: /var/run/k8s-access-local/token
+            {{- end }}
             {{- if .Values.tunnel.transportDest }}
             - name: TRANSPORT_DEST
               value: {{ .Values.tunnel.transportDest | quote }}
@@ -87,9 +96,28 @@ spec:
           volumeMounts:
             - name: tmp
               mountPath: /tmp
+            {{- if .Values.localCluster.enabled }}
+            - name: local-cluster-token
+              mountPath: /var/run/k8s-access-local
+              readOnly: true
+            {{- end }}
       volumes:
         - name: tmp
           emptyDir: {}
+        {{- if .Values.localCluster.enabled }}
+        - name: local-cluster-token
+          projected:
+            defaultMode: 0400
+            sources:
+              - serviceAccountToken:
+                  path: token
+                  expirationSeconds: 3600
+              - configMap:
+                  name: kube-root-ca.crt
+                  items:
+                    - key: ca.crt
+                      path: ca.crt
+        {{- end }}
       {{- if .Values.gateway.podAntiAffinity }}
       affinity:
         podAntiAffinity:

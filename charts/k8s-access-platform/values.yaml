@@ -66,6 +66,16 @@ defaultAdmin:
   # -- Pin the generated password. An explicit value always wins over the preserved Secret.
   password: ""
 
+# -- The local cluster is the cluster where the platform is installed. The chart
+# creates its cluster-scoped RBAC objects (profile ClusterRoles, provisioner and
+# impersonator roles and bindings) and two ServiceAccounts in the release
+# namespace, and the portal adds a "local" cluster at startup. Names and labels
+# include the release fullname, so another k8s-access platform on the same host
+# cluster is unaffected. Set enabled=false when the install user lacks permission
+# to create ClusterRoles, or another install already owns the same fullname.
+localCluster:
+  enabled: true
+
 # -- The assistant executor sidecar shares the portal pod, the image and the socket
 # directory. It has no database access and no encryption key.
 assistant:

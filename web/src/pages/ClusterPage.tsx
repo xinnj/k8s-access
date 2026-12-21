@@ -212,7 +212,7 @@ export default function ClusterPage({
             <Tag color={cluster.validation_state === 'Ready' ? 'green' : 'gold'}>
               {cluster.validation_state}
             </Tag>
-            <Tag color={cluster.access_mode === 'tunnel' ? 'cyan' : 'blue'}>
+            <Tag color={cluster.access_mode === 'tunnel' ? 'cyan' : cluster.access_mode === 'local' ? 'purple' : 'blue'}>
               {cluster.access_mode}
             </Tag>
           </div>

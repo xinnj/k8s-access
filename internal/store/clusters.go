@@ -17,6 +17,11 @@ type AccessMode string
 const (
 	AccessModeTunnel AccessMode = "tunnel"
 	AccessModeDirect AccessMode = "direct"
+	// AccessModeLocal is the cluster where the platform itself is installed.
+	// Its credentials come from the chart's projected ServiceAccount tokens.
+	AccessModeLocal AccessMode = "local"
+	// LocalClusterName is the reserved, fixed cluster name of the local cluster.
+	LocalClusterName = "local"
 )
 
 // ValidationState is the result of the backend bootstrap and health checks.
@@ -172,14 +177,47 @@ func (db *DB) GetClusterByName(ctx context.Context, name string) (*Cluster, erro
 	return cluster, nil
 }
 
-// ListClusters returns all clusters ordered by name.
+// EnsureLocalCluster creates the local cluster row when it is missing and marks an
+// existing local row Ready. A row with the same name but another access mode is
+// left alone and returned with its own mode, so the caller can report the clash.
+// Restarts are idempotent: disabled state and the description of an existing row
+// are never overwritten.
+func (db *DB) EnsureLocalCluster(ctx context.Context, name, description string) (*Cluster, error) {
+	name = normalizeClusterName(name)
+	if name == "" {
+		return nil, errors.New("cluster name is required")
+	}
+	if _, err := db.Pool.Exec(ctx, `
+		INSERT INTO clusters (id, name, description, access_mode, validation_state)
+		VALUES ($1, $2, $3, $4, $5)
+		ON CONFLICT (name) DO NOTHING`,
+		uuid.New(), name, description, string(AccessModeLocal), string(ValidationReady)); err != nil {
+		return nil, fmt.Errorf("ensure local cluster: %w", err)
+	}
+	cluster, err := db.GetClusterByName(ctx, name)
+	if err != nil {
+		return nil, err
+	}
+	if cluster.AccessMode != AccessModeLocal {
+		return cluster, nil
+	}
+	if cluster.ValidationState != ValidationReady {
+		if err := db.SetClusterValidationState(ctx, cluster.ID, ValidationReady); err != nil {
+			return nil, err
+		}
+		cluster.ValidationState = ValidationReady
+	}
+	return cluster, nil
+}
+
+// ListClusters returns all clusters ordered by name, with the local cluster first.
 func (db *DB) ListClusters(ctx context.Context) ([]Cluster, error) {
 	rows, err := db.Pool.Query(ctx, `
 		SELECT id, name, description, access_mode, tunnel_host, tunnel_prefix_enc, tunnel_user,
 		       tunnel_password_enc, tunnel_ca_enc, direct_url, direct_ca_enc,
 		       tls_server_name, disabled, validation_state, rbac_state, rbac_message, rbac_synced_at, created_at, updated_at
 		FROM clusters
-		ORDER BY name`)
+		ORDER BY (access_mode = 'local') DESC, name`)
 	if err != nil {
 		return nil, fmt.Errorf("list clusters: %w", err)
 	}
