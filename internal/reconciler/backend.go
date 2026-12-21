@@ -222,9 +222,12 @@ func (c *Client) BaseURL() string { return c.baseURL }
 // APIClient returns a copy of the client's HTTP client that adds the provisioner
 // token to every request. It is for platform-internal calls only; never give it to
 // a user or the executor. For the local cluster the token is read from its file on
-// every request.
+// every request. Log searches through the kube-apiserver service proxy can take up
+// to the adapters' 25 s budget, so the API client allows 30 s as a backstop
+// (design D107).
 func (c *Client) APIClient() *http.Client {
 	clone := *c.http
+	clone.Timeout = apiClientTimeout
 	if c.tokenSource != nil {
 		clone.Transport = &bearerTransport{base: c.http.Transport, tokenSource: c.tokenSource}
 	} else {
@@ -232,6 +235,10 @@ func (c *Client) APIClient() *http.Client {
 	}
 	return &clone
 }
+
+// apiClientTimeout bounds one provisioner API call, including log-store queries
+// through the kube-apiserver service proxy.
+const apiClientTimeout = 30 * time.Second
 
 // bearerTransport authenticates each request with the provisioner token.
 type bearerTransport struct {

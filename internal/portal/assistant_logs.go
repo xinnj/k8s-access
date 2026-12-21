@@ -38,8 +38,9 @@ const (
 const logSearchesPerRun = 6
 
 // logSourceHTTPTimeout bounds one direct-mode HTTP exchange. The adapter applies a
-// shorter per-search context; this is only a backstop.
-const logSourceHTTPTimeout = 20 * time.Second
+// shorter per-search context; this is only a backstop above the VictoriaLogs 25 s
+// budget (design D107).
+const logSourceHTTPTimeout = 30 * time.Second
 
 // LogBackendProvider builds a provisioner-authenticated kube-api client for a
 // cluster and returns its base URL.

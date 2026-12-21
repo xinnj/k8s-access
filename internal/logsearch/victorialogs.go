@@ -13,12 +13,22 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 )
 
 const (
 	vlQueryPath = "/select/logsql/query"
 	vlStatsPath = "/select/logsql/stats_query"
 	vlHitsPath  = "/select/logsql/hits"
+)
+
+const (
+	// vlSearchTimeout bounds one VictoriaLogs search. It stays below the
+	// kube-apiserver service proxy's 30 s cut-off (design D107).
+	vlSearchTimeout = 25 * time.Second
+	// maxCommonCaseUppercase is the most uppercase letters VictoriaLogs accepts
+	// in one contains_common_case argument; more exceed its combination limit.
+	maxCommonCaseUppercase = 10
 )
 
 var (
@@ -65,7 +75,7 @@ func NewVictoriaLogs(cfg VictoriaLogsConfig) (*VictoriaLogs, error) {
 
 // Search runs one query through the supplied client.
 func (v *VictoriaLogs) Search(ctx context.Context, q Query) (Result, error) {
-	ctx, cancel := context.WithTimeout(ctx, searchTimeout)
+	ctx, cancel := context.WithTimeout(ctx, vlSearchTimeout)
 	defer cancel()
 
 	var (
@@ -292,15 +302,51 @@ func (v *VictoriaLogs) filter(q Query) string {
 		parts = append(parts, logsQLQuote(v.fields.Level)+":i("+logsQLQuote(strings.ToLower(q.Level))+")")
 	}
 	for _, word := range strings.Fields(q.Text) {
-		parts = append(parts, logsQLQuote(v.fields.Message)+":i("+logsQLQuote(word)+")")
+		parts = append(parts, v.textFilter(word))
 	}
 	if q.Phrase != "" {
-		parts = append(parts, logsQLQuote(v.fields.Message)+":i("+logsQLQuote(q.Phrase)+")")
+		parts = append(parts, v.textFilter(q.Phrase))
 	}
 	if len(parts) == 0 {
 		return "*"
 	}
 	return strings.Join(parts, " AND ")
+}
+
+// textFilter builds the case-insensitive filter for one text token or phrase.
+// contains_common_case can use the word index and is much faster than i(...)
+// on a large message field. It matches the given phrase, its upper- and
+// lower-case forms, and every variant made by lowercasing its uppercase
+// letters, so title-casing the first letter covers title, upper and lower
+// case. An argument with too many uppercase letters exceeds VictoriaLogs's
+// combination limit, so such tokens use a title-cased lower-case form instead
+// (a single uppercase letter).
+func (v *VictoriaLogs) textFilter(value string) string {
+	arg := titleCaseFirst(value)
+	if uppercaseCount(arg) > maxCommonCaseUppercase {
+		arg = titleCaseFirst(strings.ToLower(value))
+	}
+	return logsQLQuote(v.fields.Message) + ":contains_common_case(" + logsQLQuote(arg) + ")"
+}
+
+// titleCaseFirst uppercases the first rune and leaves the rest unchanged.
+func titleCaseFirst(value string) string {
+	runes := []rune(value)
+	if len(runes) == 0 {
+		return value
+	}
+	runes[0] = unicode.ToUpper(runes[0])
+	return string(runes)
+}
+
+func uppercaseCount(value string) int {
+	count := 0
+	for _, r := range value {
+		if unicode.IsUpper(r) {
+			count++
+		}
+	}
+	return count
 }
 
 func (v *VictoriaLogs) scopeFilter(q Query) string {

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/xinnj/k8s-access/internal/secret"
@@ -201,6 +202,11 @@ func TestAPIClientForCluster(t *testing.T) {
 	}
 	if baseURL != server.URL {
 		t.Fatalf("base URL = %q, want %q", baseURL, server.URL)
+	}
+	// The API client carries log searches through the kube-apiserver service
+	// proxy, where the adapter allows 25 s; its own timeout is the backstop.
+	if client.Timeout < 25*time.Second {
+		t.Fatalf("API client timeout = %v, want at least 25s", client.Timeout)
 	}
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, baseURL+"/version", nil)
 	if err != nil {

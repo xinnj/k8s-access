@@ -133,7 +133,7 @@ func TestVictoriaLogsSampleQuery(t *testing.T) {
 	if queryRequest.method != http.MethodPost || queryRequest.path != "/select/logsql/query" {
 		t.Fatalf("first request = %s %s, want POST /select/logsql/query", queryRequest.method, queryRequest.path)
 	}
-	wantFilter := `"namespace":in("my", "logging") AND "app":="gitea" AND "level":i("error") AND "_msg":i("payment") AND "_msg":i("timeout") AND "_msg":i("connection refused")`
+	wantFilter := `"namespace":in("my", "logging") AND "app":="gitea" AND "level":i("error") AND "_msg":contains_common_case("Payment") AND "_msg":contains_common_case("Timeout") AND "_msg":contains_common_case("Connection refused")`
 	wantQuery := wantFilter + ` | fields "_time", "_msg", "namespace", "app", "level", "kubernetes.pod_name", "kubernetes.container_name", "kubernetes.host"`
 	if got := queryRequest.form.Get("query"); got != wantQuery {
 		t.Fatalf("query = %q\nwant      %q", got, wantQuery)
@@ -217,7 +217,7 @@ func TestVictoriaLogsQuotesValuesAndUsesFieldMapOverrides(t *testing.T) {
 		t.Fatalf("result = %+v, want zero total and no_logs coverage", result)
 	}
 
-	wantQuery := `"ns":in("n\"s") AND "svc":="a\"b\\c" AND "severity":i("warn") AND "message":i("foo") AND "message":i("\"bar\\baz\"") AND "message":i("x\"y\\z") | fields "ts", "message", "ns", "svc", "severity", "kubernetes.pod_name", "kubernetes.container_name", "kubernetes.host"`
+	wantQuery := `"ns":in("n\"s") AND "svc":="a\"b\\c" AND "severity":i("warn") AND "message":contains_common_case("Foo") AND "message":contains_common_case("\"bar\\baz\"") AND "message":contains_common_case("X\"y\\z") | fields "ts", "message", "ns", "svc", "severity", "kubernetes.pod_name", "kubernetes.container_name", "kubernetes.host"`
 	if got := wire.at(t, 0).form.Get("query"); got != wantQuery {
 		t.Fatalf("query = %q\nwant      %q", got, wantQuery)
 	}
@@ -225,6 +225,49 @@ func TestVictoriaLogsQuotesValuesAndUsesFieldMapOverrides(t *testing.T) {
 	wantProbe := `"ns":in("n\"s") | stats count() as count`
 	if got := wire.at(t, 2).form.Get("query"); got != wantProbe {
 		t.Fatalf("coverage query = %q, want %q", got, wantProbe)
+	}
+}
+
+func TestVictoriaLogsTextFilterUsesCommonCase(t *testing.T) {
+	cases := []struct {
+		name string
+		text string
+		want string
+	}{
+		{"lowercase token is title-cased", "timeout", `"_msg":contains_common_case("Timeout")`},
+		{"uppercase token is kept", "ERROR", `"_msg":contains_common_case("ERROR")`},
+		{"camel case token is title-cased", "confNumber", `"_msg":contains_common_case("ConfNumber")`},
+		{"digit token is unchanged", "13501132558", `"_msg":contains_common_case("13501132558")`},
+		{"ten uppercase letters stay", "ABCDEFGHIJ", `"_msg":contains_common_case("ABCDEFGHIJ")`},
+		{"eleven uppercase letters fall back to a lowercase title form", "ABCDEFGHIJK", `"_msg":contains_common_case("Abcdefghijk")`},
+		{"phrase is title-cased", "connection refused", `"_msg":contains_common_case("Connection refused")`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			handler := func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/select/logsql/stats_query" {
+					writePromCount(w, "0")
+				}
+			}
+			source, wire := newVL(t, vlDefaults(), handler)
+			q := logsearch.Query{
+				Mode:  logsearch.ModeSample,
+				Start: time.Date(2026, 12, 10, 1, 0, 0, 0, time.UTC),
+				End:   time.Date(2026, 12, 10, 2, 0, 0, 0, time.UTC),
+			}
+			if strings.Contains(tc.name, "phrase") {
+				q.Phrase = tc.text
+			} else {
+				q.Text = tc.text
+			}
+			if _, err := source.Search(context.Background(), q); err != nil {
+				t.Fatalf("Search: %v", err)
+			}
+			got := wire.at(t, 0).form.Get("query")
+			if !strings.HasPrefix(got, tc.want+" | fields ") {
+				t.Fatalf("query = %q\nwant prefix %q", got, tc.want)
+			}
+		})
 	}
 }
 
@@ -583,6 +626,35 @@ func TestVictoriaLogsUnavailable(t *testing.T) {
 		})
 		if !errors.Is(err, logsearch.ErrUnavailable) {
 			t.Fatalf("err = %v, want ErrUnavailable", err)
+		}
+	})
+
+	t.Run("timeout", func(t *testing.T) {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			select {
+			case <-r.Context().Done():
+			case <-time.After(500 * time.Millisecond):
+			}
+		}))
+		defer server.Close()
+		source, err := logsearch.NewVictoriaLogs(logsearch.VictoriaLogsConfig{
+			BaseURL: server.URL, Fields: vlDefaults(), Client: server.Client(),
+		})
+		if err != nil {
+			t.Fatalf("NewVictoriaLogs: %v", err)
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+		defer cancel()
+		_, err = source.Search(ctx, logsearch.Query{
+			Mode:  logsearch.ModeSample,
+			Start: time.Date(2026, 12, 10, 1, 0, 0, 0, time.UTC),
+			End:   time.Date(2026, 12, 10, 2, 0, 0, 0, time.UTC),
+		})
+		if !errors.Is(err, logsearch.ErrUnavailable) {
+			t.Fatalf("err = %v, want ErrUnavailable", err)
+		}
+		if !strings.Contains(err.Error(), "timed out") {
+			t.Fatalf("error = %v, want a timeout", err)
 		}
 	})
 }

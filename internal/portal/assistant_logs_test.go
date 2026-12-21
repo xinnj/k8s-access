@@ -230,6 +230,18 @@ func TestBuildDirectClientAuthHeaders(t *testing.T) {
 	}
 }
 
+func TestBuildDirectClientTimeoutExceedsTheAdapterBudget(t *testing.T) {
+	client, err := buildDirectClient(store.LogSource{AuthType: logSourceAuthNone}, "")
+	if err != nil {
+		t.Fatalf("buildDirectClient: %v", err)
+	}
+	// The direct-mode client is a backstop above the adapters' 25 s search
+	// timeout; it must not cut a search first.
+	if client.Timeout < 25*time.Second {
+		t.Fatalf("direct client timeout = %v, want at least 25s", client.Timeout)
+	}
+}
+
 func TestBuildDirectClientUsesTheCA(t *testing.T) {
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
