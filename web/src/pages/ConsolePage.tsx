@@ -49,6 +49,7 @@ import {
 } from '../console/liveMCP';
 import InlineSearch from '../console/InlineSearch';
 import MCPConfirmationCard from '../console/MCPConfirmationCard';
+import NewConversationCard from '../console/NewConversationCard';
 import QuestionCard from '../console/QuestionCard';
 import { applyAskEvent, type LiveAsk } from '../console/liveAsk';
 import Transcript from '../console/Transcript';
@@ -179,6 +180,20 @@ export default function ConsolePage({
     options: string[];
   } | null>(null);
   const [answering, setAnswering] = useState(false);
+  // A chat message the server considered unrelated to the open conversation. Nothing was
+  // stored; the user chooses to start a new conversation for it or continue here.
+  const [newConversation, setNewConversation] = useState<{
+    text: string;
+    skill?: string;
+  } | null>(null);
+  const [newConversationBusy, setNewConversationBusy] = useState(false);
+  const resendNonce = useRef(0);
+  const [resendRequest, setResendRequest] = useState<{
+    text: string;
+    skill?: string;
+    force: boolean;
+    nonce: number;
+  } | null>(null);
   // An MCP tool call the server is holding until the user approves or denies it.
   const [mcpConfirmation, setMcpConfirmation] = useState<{
     conversationId: string;
@@ -342,16 +357,22 @@ export default function ConsolePage({
   const appendSentMessage = useCallback((text: string, skill?: string) => {
     const block: Record<string, string> = { type: 'text', text };
     if (skill) block.skill = skill;
+    const id = `pending-${Date.now()}-${Math.random().toString(36).slice(2)}`;
     setMessages((current) => [
       ...current,
       {
-        ID: `pending-${Date.now()}-${Math.random().toString(36).slice(2)}`,
+        ID: id,
         Role: 'user',
         Content: [block],
         Seq: Number.MAX_SAFE_INTEGER,
         CreatedAt: new Date().toISOString(),
       },
     ]);
+    return id;
+  }, []);
+
+  const withdrawSentMessage = useCallback((id: string) => {
+    setMessages((current) => current.filter((message) => message.ID !== id));
   }, []);
 
   const handleError = useCallback(
@@ -494,6 +515,7 @@ export default function ConsolePage({
   // runs must never be sent with it.
   useEffect(() => {
     setQuotedRun(null);
+    setNewConversation(null);
   }, [activeConversation]);
 
   // A live card belongs to the conversation whose stream produced it.
@@ -816,6 +838,7 @@ export default function ConsolePage({
     setMcpConfirmation(null);
     setQuestion(null);
     setQuotedRun(null);
+    setNewConversation(null);
     setConversations((current) => {
       const next = [conversation, ...current.filter((item) => item.id !== conversation.id)];
       // The server prunes the oldest row after creation when the retention cap applies.
@@ -826,6 +849,32 @@ export default function ConsolePage({
     onConversationChange(conversation.id);
     return conversation.id;
   }, [activeId, activateConversation, onConversationChange, status?.conversation_limit]);
+
+  const decideNewConversation = useCallback(
+    async (createNew: boolean) => {
+      if (!newConversation) return;
+      const text = newConversation.text;
+      const skill = newConversation.skill;
+      setNewConversationBusy(true);
+      try {
+        setNewConversation(null);
+        if (createNew) {
+          // A new conversation has no history, so the re-send needs no force flag.
+          await createAndOpenConversation();
+          resendNonce.current += 1;
+          setResendRequest({ text, skill, force: false, nonce: resendNonce.current });
+        } else {
+          resendNonce.current += 1;
+          setResendRequest({ text, skill, force: true, nonce: resendNonce.current });
+        }
+      } catch (err) {
+        handleError(err);
+      } finally {
+        setNewConversationBusy(false);
+      }
+    },
+    [newConversation, createAndOpenConversation, handleError],
+  );
 
   const startConversation = useCallback(async () => {
     try {
@@ -1062,6 +1111,13 @@ export default function ConsolePage({
                   onAnswer={(text) => void answerQuestion(text)}
                 />
               ) : null}
+              {newConversation ? (
+                <NewConversationCard
+                  text={newConversation.text}
+                  busy={newConversationBusy}
+                  onDecision={(createNew) => void decideNewConversation(createNew)}
+                />
+              ) : null}
               {mcpConfirmation ? (
                 <MCPConfirmationCard
                   server={mcpConfirmation.server}
@@ -1085,6 +1141,9 @@ export default function ConsolePage({
                 hasRunningRun={toolRuns.some((run) => run.Status === 'running')}
                 commandRunning={liveRun !== null && !liveRun.finished}
                 onSent={appendSentMessage}
+                onWithdrawSent={withdrawSentMessage}
+                onSuggestNewConversation={(text, skill) => setNewConversation({ text, skill })}
+                resendRequest={resendRequest}
                 onEnsureConversation={createAndOpenConversation}
                 refill={composerRefill}
                 onClearQuote={(runId) =>

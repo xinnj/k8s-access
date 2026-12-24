@@ -59,6 +59,13 @@ func PredictionPromptFor(language string) string {
 	return PredictionPrompt + "\nWrite the message in English."
 }
 
+// RelevancePrompt asks the model to decide whether a new chat message belongs to the
+// current conversation or starts a different topic. The answer is exactly one word:
+// "new" or "same". It is advisory: any failure means the run proceeds as before.
+const RelevancePrompt = `You decide whether a new message continues the current conversation or starts a different topic.
+Reply with exactly one word: "same" or "new".
+Answer "new" only when the new message is clearly about a different subject, service, namespace, or incident than the previous exchange; otherwise answer "same".`
+
 // SystemPrompt builds the assistant's system prompt from live grant data.
 func SystemPrompt(ctx PromptContext) string {
 	var b strings.Builder

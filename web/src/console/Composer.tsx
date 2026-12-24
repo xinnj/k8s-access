@@ -48,7 +48,20 @@ interface ComposerProps {
   commandRunning?: boolean;
   /** Called with the text of a send, so the transcript can show it at once instead of
    * waiting for the stream to end and reload. */
-  onSent?: (text: string, skill?: string) => void;
+  onSent?: (text: string, skill?: string) => string | void;
+  /** Withdraws an optimistic sent message that the server did not store. */
+  onWithdrawSent?: (id: string) => void;
+  /**
+   * The server answered a chat send with a new-conversation suggestion instead of a run.
+   * The text is back in the composer; the page shows the approval card.
+   */
+  onSuggestNewConversation?: (text: string, skill?: string) => void;
+  /**
+   * Sends text from outside the box, on the currently open conversation: "Continue here"
+   * re-sends with `force`; "Create new conversation" opens a new conversation first and
+   * then calls this without `force`.
+   */
+  resendRequest?: { text: string; skill?: string; force: boolean; nonce: number } | null;
   /**
    * Creates and opens a conversation when the user sends with none open. The first
    * message then goes into that conversation, so the transcript and live card exist
@@ -89,6 +102,9 @@ export default function Composer({
   hasRunningRun = false,
   commandRunning = false,
   onSent,
+  onWithdrawSent,
+  onSuggestNewConversation,
+  resendRequest = null,
   onEnsureConversation,
   refill = null,
   onEvent,
@@ -230,7 +246,7 @@ export default function Composer({
     inputRef.current?.focus();
   };
 
-  const send = async () => {
+  const send = async (options: { force?: boolean } = {}) => {
     // Stop is the only action while a run is in flight; Enter must not start a second
     // stream the server would reject.
     if (busy || starting) return;
@@ -288,6 +304,7 @@ export default function Composer({
       timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
       language,
       ...(skillName ? { skill: skillName } : {}),
+      ...(options.force ? { force: true } : {}),
     };
     await post(
       `/api/v1/me/assistant/conversations/${target}/messages`,
@@ -296,8 +313,42 @@ export default function Composer({
       'chat',
       undefined,
       skillName,
+      options.force ?? false,
     );
   };
+
+  const sendRef = useRef<
+    (text: string, force: boolean, skill?: string) => Promise<void>
+  >(async () => undefined);
+  sendRef.current = async (text: string, force: boolean, skill?: string) => {
+    if (busy || starting || !aiEnabled) return;
+    const skillName = skill ?? pinnedSkill;
+    setPinnedSkill('');
+    const body: ChatMessageBody = {
+      content: text,
+      timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
+      language,
+      ...(skillName ? { skill: skillName } : {}),
+      ...(force ? { force: true } : {}),
+    };
+    await post(
+      `/api/v1/me/assistant/conversations/${conversationId}/messages`,
+      body,
+      text,
+      'chat',
+      undefined,
+      skillName,
+      force,
+    );
+  };
+  // "Continue here" and "Create new conversation" re-send a suggestion's text through
+  // this box, so the busy state, notice and stream handling stay in one place.
+  useEffect(() => {
+    if (!resendRequest) return;
+    void sendRef.current(resendRequest.text, resendRequest.force, resendRequest.skill);
+    // The nonce makes the same text apply again on a later suggestion.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [resendRequest?.nonce]);
 
   // Stops the conversation's active run: a follow stream (logs -f, get -w) or a long
   // chat turn. The server holds one run per conversation, so the conversation is enough.
@@ -328,13 +379,11 @@ export default function Composer({
     kind: 'command' | 'chat',
     runId?: string,
     skill?: string,
+    force = false,
   ) => {
     const refillsAtStart = refillNonce.current;
     setBusy(true);
     setBusyKind(kind);
-    // Show the sent text in the conversation immediately; the server's copy replaces it
-    // when the stream closes and the transcript reloads.
-    if (sentText.trim() !== '') onSent?.(sentText, kind === 'chat' ? skill : undefined);
     // The text now lives in the transcript, so the box empties at once. That is also
     // what lets the running placeholder be seen: a filled box hides it. Only a draft,
     // a refill or a restore may fill the box again while this send is open.
@@ -342,6 +391,12 @@ export default function Composer({
       textRef.current = value;
       setText(value);
     };
+    // Show the sent text in the conversation immediately; the server's copy replaces it
+    // when the stream closes and the transcript reloads.
+    const sentId = sentText.trim() !== '' ? onSent?.(sentText, kind === 'chat' ? skill : undefined) : undefined;
+    // The text now lives in the transcript, so the box empties at once. That is also
+    // what lets the running placeholder be seen: a filled box hides it. Only a draft, a
+    // refill or a restore may fill the box again while this send is open.
     setBoxText('');
     setPrediction('');
     setHistoryIndex(-1);
@@ -362,10 +417,25 @@ export default function Composer({
       inputRef.current?.focus();
     };
     try {
-      await streamAssistant(BASE_PATH, path, body, trackFinish, controller.signal, {
-        requestFailed: t.common.requestFailed,
-        noStream: t.consolePage.noStream,
-      });
+      const result = await streamAssistant(
+        BASE_PATH,
+        path,
+        body,
+        trackFinish,
+        controller.signal,
+        {
+          requestFailed: t.common.requestFailed,
+          noStream: t.consolePage.noStream,
+        },
+      );
+      if (result.suggestNewConversation) {
+        // Nothing was stored: take the optimistic message back, keep the text in the box
+        // and let the page ask the user whether to create a new conversation for it.
+        if (typeof sentId === 'string') onWithdrawSent?.(sentId);
+        restoreSentText();
+        onSuggestNewConversation?.(sentText, skill);
+        return;
+      }
       if (!finished) {
         // The stream ended mid-run: the command may still be running or the proxy cut it.
         // Tell the user rather than leaving a spinner that never resolves, and let them

@@ -383,6 +383,8 @@ export interface ChatMessageBody {
   language?: string;
   /** The skill name pinned for this turn, when any. */
   skill?: string;
+  /** Skips the server's relevance check: the user chose to continue in this conversation. */
+  force?: boolean;
 }
 
 /** Mirrors the server rule: the first whitespace-separated token is kubectl or helm.

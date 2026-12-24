@@ -221,3 +221,12 @@ func TestSystemPromptGrantsWithNoKubectlCapability(t *testing.T) {
 		t.Fatalf("log-search-only prompt should explain the limit:\n%s", section)
 	}
 }
+
+func TestRelevancePromptAsksForOneWord(t *testing.T) {
+	if !strings.Contains(RelevancePrompt, `"same"`) || !strings.Contains(RelevancePrompt, `"new"`) {
+		t.Fatalf("relevance prompt does not name both answers:\n%s", RelevancePrompt)
+	}
+	if !strings.Contains(RelevancePrompt, "exactly one word") {
+		t.Fatalf("relevance prompt does not ask for one word:\n%s", RelevancePrompt)
+	}
+}

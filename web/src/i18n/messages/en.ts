@@ -735,6 +735,13 @@ export const en = {
     otherPlaceholder: 'Type your answer…',
     answer: 'Answer',
   },
+  newConversationCard: {
+    aria: 'New conversation suggestion',
+    title: 'This message looks unrelated to the current conversation',
+    question: 'Start a new conversation for it?',
+    create: 'Create new conversation',
+    continue: 'Continue here',
+  },
   trace: {
     steps: (count: number) => `${count} ${count === 1 ? 'step' : 'steps'}`,
   },

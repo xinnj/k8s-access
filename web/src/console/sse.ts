@@ -81,8 +81,27 @@ function csrfToken(): string {
   return match ? decodeURIComponent(match.split('=').slice(1).join('=')) : '';
 }
 
+/** The server's answer when it did not start the run: a new-conversation suggestion. */
+export interface StreamResult {
+  suggestNewConversation: boolean;
+}
+
+/**
+ * Reads a `{"suggest_new_conversation": true}` JSON body. A malformed body means no
+ * suggestion: the caller must never be blocked by a bad response.
+ */
+export function parseSuggestionBody(text: string): boolean {
+  try {
+    const parsed = JSON.parse(text) as { suggest_new_conversation?: boolean };
+    return parsed?.suggest_new_conversation === true;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * POSTs `body` to `path` and delivers each streamed event to `onEvent` as it arrives.
+ * A JSON response is the server's new-conversation suggestion instead of a stream.
  * Throws when the response is not 200; the body's `error` field is used when present.
  */
 export async function streamAssistant(
@@ -95,7 +114,7 @@ export async function streamAssistant(
     requestFailed: 'request failed',
     noStream: 'the server returned no stream',
   },
-): Promise<void> {
+): Promise<StreamResult> {
   const headers: Record<string, string> = { 'Content-Type': 'application/json' };
   const token = csrfToken();
   if (token) {
@@ -117,6 +136,10 @@ export async function streamAssistant(
       // Keep the status text.
     }
     throw new Error(message);
+  }
+  const contentType = response.headers.get('content-type') ?? '';
+  if (contentType.includes('application/json')) {
+    return { suggestNewConversation: parseSuggestionBody(await response.text()) };
   }
   if (!response.body) {
     throw new Error(errors.noStream);
@@ -140,4 +163,5 @@ export async function streamAssistant(
       onEvent(event);
     }
   }
+  return { suggestNewConversation: false };
 }

@@ -57,6 +57,8 @@ func (s *Server) handleAssistantSendMessage(w http.ResponseWriter, r *http.Reque
 		TimeZone string `json:"timezone"`
 		Language string `json:"language"`
 		Skill    string `json:"skill"`
+		// Force skips the relevance check: the user chose to continue in this conversation.
+		Force bool `json:"force"`
 	}
 	if !readJSON(w, r, &request) {
 		return
@@ -96,6 +98,13 @@ func (s *Server) handleAssistantSendMessage(w http.ResponseWriter, r *http.Reque
 	providerImpl, meta, err := s.assistantProvider(r.Context())
 	if err != nil {
 		writeError(w, http.StatusConflict, "assistant is not configured")
+		return
+	}
+	// A question sent into a conversation with history may belong to a different topic.
+	// If the small relevance check says so, return a suggestion instead of starting the
+	// run: nothing is stored and the user chooses whether to create a new conversation.
+	if !request.Force && s.suggestNewConversation(r.Context(), conversationID, content) {
+		writeJSON(w, http.StatusOK, map[string]any{"suggest_new_conversation": true})
 		return
 	}
 

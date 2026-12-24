@@ -335,8 +335,9 @@ func TestRunCancelledByDisconnect(t *testing.T) {
 		requestDone <- err
 	}()
 	// Cancel only once the command is actually running, so the test exercises the
-	// disconnect path rather than a pre-run cancellation.
-	waitDeadline := time.Now().Add(2 * time.Second)
+	// disconnect path rather than a pre-run cancellation. The wait is generous: the whole
+	// suite shares one Postgres, and under load the first tool call can take seconds.
+	waitDeadline := time.Now().Add(30 * time.Second)
 	for executorFake.count() == 0 && time.Now().Before(waitDeadline) {
 		time.Sleep(10 * time.Millisecond)
 	}

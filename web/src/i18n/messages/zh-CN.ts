@@ -701,6 +701,13 @@ export const zhCN: Messages = {
     otherPlaceholder: '输入您的回答…',
     answer: '回答',
   },
+  newConversationCard: {
+    aria: '新建会话建议',
+    title: '这条消息看起来与当前会话无关',
+    question: '要新建一个会话来处理它吗？',
+    create: '新建会话',
+    continue: '在当前会话继续',
+  },
   trace: {
     steps: (count: number) => `${count} 步`,
   },

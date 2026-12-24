@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { isTypedCommand } from './rules.ts';
-import { parseSSEChunk } from './sse.ts';
+import { parseSSEChunk, parseSuggestionBody } from './sse.ts';
 
 test('parses one complete event', () => {
   const { events, rest } = parseSSEChunk('data: {"type":"text_delta","text":"hi"}\n\n');
@@ -33,4 +33,11 @@ test('isTypedCommand mirrors the server first-token rule', () => {
   assert.equal(isTypedCommand('why is it crashing?'), false);
   assert.equal(isTypedCommand('kubectlget pods'), false);
   assert.equal(isTypedCommand(''), false);
+});
+
+test('parseSuggestionBody reads the new-conversation suggestion', () => {
+  assert.equal(parseSuggestionBody('{"suggest_new_conversation":true}'), true);
+  assert.equal(parseSuggestionBody('{"suggest_new_conversation":false}'), false);
+  assert.equal(parseSuggestionBody('{}'), false);
+  assert.equal(parseSuggestionBody('not json'), false);
 });
