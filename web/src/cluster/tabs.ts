@@ -36,3 +36,37 @@ export function availableClusterTabs(input: TabInput): ClusterTab[] {
 export function defaultAvailableTab(tabs: ClusterTab[]): ClusterTab | null {
   return tabs[0] ?? null;
 }
+
+/** localStorage key holding the last active tab for one cluster. */
+const TAB_MEMORY_KEY_PREFIX = 'k8s-access.cluster-tab.';
+
+const VALID_TABS: ReadonlySet<string> = new Set<ClusterTab>(['manage', 'console', 'access']);
+
+/** The last active tab stored for a cluster, or null when none is stored or values are blocked. */
+export function readRememberedTab(clusterID: string): ClusterTab | null {
+  try {
+    const value = globalThis.localStorage?.getItem(`${TAB_MEMORY_KEY_PREFIX}${clusterID}`);
+    return value && VALID_TABS.has(value) ? (value as ClusterTab) : null;
+  } catch {
+    return null;
+  }
+}
+
+export function writeRememberedTab(clusterID: string, tab: ClusterTab): void {
+  try {
+    globalThis.localStorage?.setItem(`${TAB_MEMORY_KEY_PREFIX}${clusterID}`, tab);
+  } catch {
+    // Storage can be blocked; the tab still works for this session.
+  }
+}
+
+/** Pick the active tab: the requested one, then the remembered one, then the default. */
+export function resolveClusterTab(
+  requested: ClusterTab | null,
+  remembered: ClusterTab | null,
+  available: ClusterTab[],
+): ClusterTab | null {
+  if (requested && available.includes(requested)) return requested;
+  if (remembered && available.includes(remembered)) return remembered;
+  return defaultAvailableTab(available);
+}

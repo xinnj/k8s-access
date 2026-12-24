@@ -4,6 +4,9 @@ import {
   availableClusterTabs,
   defaultAvailableTab,
   hasReadPermission,
+  readRememberedTab,
+  resolveClusterTab,
+  writeRememberedTab,
 } from './tabs.ts';
 
 test('ready cluster offers manage, console and access in order', () => {
@@ -138,4 +141,75 @@ test('read permission comes from profiles that include the read rules', () => {
 test('the default is the first available tab', () => {
   assert.equal(defaultAvailableTab(['console', 'access']), 'console');
   assert.equal(defaultAvailableTab([]), null);
+});
+
+function memoryStorage(): { storage: Storage; store: Map<string, string> } {
+  const store = new Map<string, string>();
+  const storage = {
+    get length() {
+      return store.size;
+    },
+    clear: () => store.clear(),
+    getItem: (key: string) => (store.has(key) ? store.get(key)! : null),
+    key: (index: number) => [...store.keys()][index] ?? null,
+    removeItem: (key: string) => void store.delete(key),
+    setItem: (key: string, value: string) => void store.set(key, value),
+  } as Storage;
+  return { storage, store };
+}
+
+function withLocalStorage<T>(storage: Storage, run: () => T): T {
+  const previous = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  Object.defineProperty(globalThis, 'localStorage', { value: storage, configurable: true });
+  try {
+    return run();
+  } finally {
+    if (previous) Object.defineProperty(globalThis, 'localStorage', previous);
+    else delete (globalThis as { localStorage?: unknown }).localStorage;
+  }
+}
+
+test('resolveClusterTab prefers the requested tab, then the remembered one, then the default', () => {
+  assert.equal(resolveClusterTab('access', 'console', ['manage', 'console', 'access']), 'access');
+  assert.equal(resolveClusterTab(null, 'console', ['manage', 'console', 'access']), 'console');
+  assert.equal(resolveClusterTab('access', 'manage', ['console', 'access']), 'access');
+  assert.equal(resolveClusterTab('manage', 'console', ['console', 'access']), 'console');
+  assert.equal(resolveClusterTab(null, 'manage', ['console', 'access']), 'console');
+  assert.equal(resolveClusterTab(null, null, ['console', 'access']), 'console');
+  assert.equal(resolveClusterTab('manage', 'manage', []), null);
+});
+
+test('a remembered tab round-trips per cluster under its own key', () => {
+  const { storage, store } = memoryStorage();
+  withLocalStorage(storage, () => {
+    writeRememberedTab('prod/east', 'console');
+    writeRememberedTab('local', 'access');
+    assert.equal(store.get('k8s-access.cluster-tab.prod/east'), 'console');
+    assert.equal(readRememberedTab('prod/east'), 'console');
+    assert.equal(readRememberedTab('local'), 'access');
+    assert.equal(readRememberedTab('other'), null);
+  });
+});
+
+test('an unknown stored tab is treated as no memory', () => {
+  const { storage } = memoryStorage();
+  withLocalStorage(storage, () => {
+    storage.setItem('k8s-access.cluster-tab.prod', 'bogus');
+    assert.equal(readRememberedTab('prod'), null);
+  });
+});
+
+test('blocked storage behaves as no memory and never throws', () => {
+  const failing = {
+    getItem: () => {
+      throw new Error('blocked');
+    },
+    setItem: () => {
+      throw new Error('blocked');
+    },
+  } as unknown as Storage;
+  withLocalStorage(failing, () => {
+    assert.equal(readRememberedTab('prod'), null);
+    assert.doesNotThrow(() => writeRememberedTab('prod', 'console'));
+  });
 });

@@ -12,8 +12,10 @@ import {
 } from '../api';
 import {
   availableClusterTabs,
-  defaultAvailableTab,
   hasReadPermission,
+  readRememberedTab,
+  resolveClusterTab,
+  writeRememberedTab,
 } from '../cluster/tabs';
 import { useT } from '../i18n';
 import { clusterTabHash, type ClusterTab } from '../routes';
@@ -122,7 +124,8 @@ export default function ClusterPage({
         : [],
     [cluster, consoleAvailable, consoleCluster, manageAvailable],
   );
-  const activeTab = tab && tabs.includes(tab) ? tab : defaultAvailableTab(tabs);
+  const rememberedTab = readRememberedTab(clusterID);
+  const activeTab = resolveClusterTab(tab, rememberedTab, tabs);
   const visited = visitedState.clusterID === clusterID ? visitedState.tabs : [];
   // Mount the active pane in the same render as a tab or cluster change; the effect below
   // only records it for later switches. Waiting for that effect left a blank pane first.
@@ -155,6 +158,12 @@ export default function ClusterPage({
     onNavigate,
     t,
   ]);
+
+  // Remember the active tab per cluster so a bare cluster link restores it later.
+  useEffect(() => {
+    if (loading || !manageStatusLoaded || !activeTab) return;
+    writeRememberedTab(clusterID, activeTab);
+  }, [loading, manageStatusLoaded, activeTab, clusterID]);
 
   useEffect(() => {
     if (loading || !manageStatusLoaded || !activeTab) return;
