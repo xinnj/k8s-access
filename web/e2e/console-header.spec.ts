@@ -249,3 +249,67 @@ test('the Logs, Skills and MCP chips share one shape', async ({ page }) => {
   expect(skills.gap).toBe('5px');
   expect(mcp.gap).toBe(skills.gap);
 });
+
+test('the Logs, Skills and MCP chips use the neutral pill with a colored dot', async ({ page }) => {
+  await signedIn(page);
+  await page.route('**/k8s-access/api/v1/me/assistant/clusters/c1/skills', (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        enabled: true,
+        skills: [{ name: 'checkout', description: 'Troubleshoot checkout.' }],
+      }),
+    }),
+  );
+  await page.route('**/k8s-access/api/v1/me/assistant/clusters/c1/mcp-servers', (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        enabled: true,
+        servers: [
+          {
+            name: 'support',
+            description: 'Support agent',
+            auto_run: true,
+            tools: [{ name: 'ask_agent', description: 'Ask the agent' }],
+          },
+        ],
+      }),
+    }),
+  );
+  await page.goto('/#/cluster/c1/console?conversation=conv1');
+
+  const selectors = ['.console-logs-chip', '.console-skills-chip', '.console-mcp-chip'];
+  for (const selector of selectors) {
+    await expect(page.locator('.console-composer ' + selector)).toBeVisible();
+  }
+  const styles = await page.evaluate((sels) => {
+    const mode = getComputedStyle(document.querySelector('.console-mode')!);
+    return sels.map((selector) => {
+      const el = document.querySelector(selector)!;
+      const cs = getComputedStyle(el);
+      const dot = el.querySelector('.console-chip-dot');
+      return {
+        selector,
+        border: cs.borderTopColor,
+        background: cs.backgroundColor,
+        color: cs.color,
+        dot: dot ? getComputedStyle(dot).backgroundColor : null,
+        mode: {
+          border: mode.borderTopColor,
+          background: mode.backgroundColor,
+          color: mode.color,
+        },
+      };
+    });
+  }, selectors);
+  const expectedDots = ['rgb(6, 182, 212)', 'rgb(124, 58, 237)', 'rgb(37, 99, 235)'];
+  styles.forEach((style, index) => {
+    expect(style.border, style.selector).toBe(style.mode.border);
+    expect(style.background, style.selector).toBe(style.mode.background);
+    expect(style.color, style.selector).toBe(style.mode.color);
+    expect(style.dot, style.selector).toBe(expectedDots[index]);
+  });
+});

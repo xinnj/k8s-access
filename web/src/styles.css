@@ -1309,16 +1309,37 @@ body {
 .console-logs-chip {
   display: inline-flex;
   align-items: center;
+  gap: 5px;
   padding: 2px 10px;
-  border: 1px solid #bae6fd;
+  border: 1px solid #d5dee8;
   border-radius: 999px;
-  background: #e0f5f8;
-  color: #0e7490;
+  background: #f7f9fc;
+  color: #64748b;
   font-size: 11px;
   font-weight: 600;
   letter-spacing: 0.02em;
   line-height: 16px;
   white-space: nowrap;
+}
+
+/* Feature chips share the neutral composer pill; color lives only in the dot. */
+.console-chip-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex: none;
+}
+
+.console-chip-dot-logs {
+  background: #06b6d4;
+}
+
+.console-chip-dot-skills {
+  background: #7c3aed;
+}
+
+.console-chip-dot-mcp {
+  background: #2563eb;
 }
 
 .console-main {
@@ -3425,10 +3446,10 @@ mark.search-hit.search-current {
   align-items: center;
   gap: 5px;
   padding: 2px 10px;
-  border: 1px solid #d3adf7;
+  border: 1px solid #d5dee8;
   border-radius: 999px;
-  background: #f9f0ff;
-  color: #531dab;
+  background: #f7f9fc;
+  color: #64748b;
   font-size: 11px;
   font-weight: 600;
   letter-spacing: 0.02em;
@@ -3438,16 +3459,7 @@ mark.search-hit.search-current {
 }
 
 .console-skills-count {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 15px;
-  padding: 0 4px;
-  border-radius: 999px;
-  background: #531dab;
-  color: #fff;
-  font-size: 10px;
-  line-height: 15px;
+  font-weight: 700;
 }
 
 .console-skills-tip {
@@ -3518,10 +3530,10 @@ mark.search-hit.search-current {
   align-items: center;
   gap: 5px;
   padding: 2px 10px;
-  border: 1px solid #bfdbfe;
+  border: 1px solid #d5dee8;
   border-radius: 999px;
-  background: #eff6ff;
-  color: #1d4ed8;
+  background: #f7f9fc;
+  color: #64748b;
   font-size: 11px;
   font-weight: 600;
   letter-spacing: 0.02em;
@@ -3531,16 +3543,7 @@ mark.search-hit.search-current {
 }
 
 .console-mcp-count {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 15px;
-  padding: 0 4px;
-  border-radius: 999px;
-  background: #1d4ed8;
-  color: #fff;
-  font-size: 10px;
-  line-height: 15px;
+  font-weight: 700;
 }
 
 .console-mcp-tip {

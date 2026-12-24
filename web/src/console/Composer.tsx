@@ -540,7 +540,10 @@ export default function Composer({
           )}
           {logsAvailable ? (
             <Tooltip title={t.conversationList.logsTooltip}>
-              <span className="console-logs-chip">{t.conversationList.logs}</span>
+              <span className="console-logs-chip">
+                <span className="console-chip-dot console-chip-dot-logs" aria-hidden="true" />
+                {t.conversationList.logs}
+              </span>
             </Tooltip>
           ) : null}
           {skills.length > 0 ? (
@@ -556,6 +559,7 @@ export default function Composer({
               }
             >
               <span className="console-skills-chip" role="status">
+                <span className="console-chip-dot console-chip-dot-skills" aria-hidden="true" />
                 {t.conversationList.skills}
                 <span className="console-skills-count">{skills.length}</span>
               </span>
@@ -578,6 +582,7 @@ export default function Composer({
               }
             >
               <span className="console-mcp-chip" role="status">
+                <span className="console-chip-dot console-chip-dot-mcp" aria-hidden="true" />
                 {t.conversationList.mcp}
                 <span className="console-mcp-count">{mcpServers.length}</span>
               </span>
