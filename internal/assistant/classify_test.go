@@ -287,3 +287,86 @@ func TestParseCommandMutationReasons(t *testing.T) {
 		}
 	}
 }
+
+// ParseCommand keeps today's behavior: exec/attach are rejected.
+func TestParseCommandWithPolicyDefaultRejectsPodExec(t *testing.T) {
+	for _, command := range []string{
+		"kubectl exec -n next redis-master-0 -- redis-cli ping",
+		"kubectl attach -n next redis-master-0",
+	} {
+		if _, err := ParseCommandWithPolicy(command, CommandPolicy{}); !errors.Is(err, ErrRejectedCommand) {
+			t.Fatalf("ParseCommandWithPolicy(%q) err = %v, want ErrRejectedCommand", command, err)
+		}
+	}
+}
+
+// An execute grant allows non-interactive exec and attach as mutations: they need the
+// user's approval, and nothing else about the safety rules changes.
+func TestParseCommandWithPolicyAllowsPodExecAsMutation(t *testing.T) {
+	policy := CommandPolicy{AllowPodExec: true}
+	for _, tc := range []struct {
+		command string
+		reason  string
+	}{
+		{"kubectl exec -n next redis-master-0 -- redis-cli ping", "runs a command inside a pod"},
+		{"kubectl attach -n next redis-master-0", "attaches to a running container"},
+		{"kubectl -n next exec redis-master-0 -- redis-cli exists k", "runs a command inside a pod"},
+	} {
+		parsed, err := ParseCommandWithPolicy(tc.command, policy)
+		if err != nil {
+			t.Fatalf("ParseCommandWithPolicy(%q): %v", tc.command, err)
+		}
+		if parsed.Verdict.Kind != KindMutation || parsed.Verdict.Reason != tc.reason {
+			t.Fatalf("%q verdict = %+v, want mutation reason %q", tc.command, parsed.Verdict, tc.reason)
+		}
+	}
+}
+
+// Interactive exec/attach need a terminal the executor does not have.
+func TestParseCommandWithPolicyRejectsInteractivePodExec(t *testing.T) {
+	policy := CommandPolicy{AllowPodExec: true}
+	for _, command := range []string{
+		"kubectl exec -it -n next redis-master-0 -- sh",
+		"kubectl exec -i -n next redis-master-0 -- sh",
+		"kubectl exec -t -n next redis-master-0 -- sh",
+		"kubectl exec -n next redis-master-0 --stdin -- sh",
+		"kubectl exec -n next redis-master-0 --tty -- sh",
+		"kubectl attach -it -n next redis-master-0",
+		"kubectl attach -n next redis-master-0 --stdin",
+	} {
+		if _, err := ParseCommandWithPolicy(command, policy); !errors.Is(err, ErrRejectedCommand) {
+			t.Fatalf("ParseCommandWithPolicy(%q) err = %v, want ErrRejectedCommand", command, err)
+		}
+	}
+}
+
+// Only exec and attach become grant-conditional; the other console-unsafe verbs stay
+// rejected for the LLM under the same policy.
+func TestParseCommandWithPolicyKeepsOtherRejectedVerbs(t *testing.T) {
+	policy := CommandPolicy{AllowPodExec: true}
+	for _, command := range []string{
+		"kubectl edit deploy/web",
+		"kubectl cp web-0:/etc/passwd /tmp/x",
+		"kubectl port-forward svc/web 8080:80",
+		"kubectl config use-context other",
+	} {
+		if _, err := ParseCommandWithPolicy(command, policy); !errors.Is(err, ErrRejectedCommand) {
+			t.Fatalf("ParseCommandWithPolicy(%q) err = %v, want ErrRejectedCommand", command, err)
+		}
+	}
+}
+
+// A shorthand value carrying i or t (kubectl -c it, written -cit) is a container name,
+// not an interactive flag.
+func TestParseCommandWithPolicyShorthandValueIsNotInteractive(t *testing.T) {
+	policy := CommandPolicy{AllowPodExec: true}
+	for _, command := range []string{
+		"kubectl exec -cit -n next redis-master-0 -- redis-cli ping",
+		"kubectl exec -c it -n next redis-master-0 -- redis-cli ping",
+		"kubectl exec -n next redis-master-0 -capp -- id",
+	} {
+		if _, err := ParseCommandWithPolicy(command, policy); err != nil {
+			t.Fatalf("ParseCommandWithPolicy(%q): %v", command, err)
+		}
+	}
+}

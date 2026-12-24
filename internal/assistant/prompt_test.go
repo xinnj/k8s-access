@@ -139,3 +139,85 @@ func TestSystemPromptDescribesAskUser(t *testing.T) {
 		}
 	}
 }
+
+func TestSystemPromptStatesActionsNotProfiles(t *testing.T) {
+	prompt := SystemPrompt(PromptContext{
+		UserDisplayName: "Li", ClusterName: "next-qa",
+		Grants: []GrantContext{
+			{Group: "mm", Profile: "execute", Namespaces: []string{"*"}},
+			{Group: "next", Profile: "execute", Namespaces: []string{"*"}},
+		},
+	})
+	for _, want := range []string{
+		"What the user may do",
+		"Read",
+		"exec",
+		"attach",
+		"approval",
+	} {
+		if !strings.Contains(prompt, want) {
+			t.Errorf("prompt missing %q:\n%s", want, prompt)
+		}
+	}
+	for _, absent := range []string{
+		"## The user's grants",
+		"profile execute",
+		"profile read",
+		"profile write",
+		"cluster-admin",
+	} {
+		if strings.Contains(prompt, absent) {
+			t.Errorf("prompt still contains %q:\n%s", absent, prompt)
+		}
+	}
+}
+
+func TestSystemPromptReadOnlyDoesNotAdvertiseWrite(t *testing.T) {
+	prompt := SystemPrompt(PromptContext{
+		UserDisplayName: "Li", ClusterName: "prod",
+		Grants: []GrantContext{{Group: "dev", Profile: "read", Namespaces: []string{"payment"}}},
+	})
+	if !strings.Contains(prompt, "payment") {
+		t.Fatalf("prompt missing the read namespace:\n%s", prompt)
+	}
+	section := promptSection(prompt, "## What the user may do")
+	for _, absent := range []string{"create", "update", "patch", "exec", "attach"} {
+		if strings.Contains(section, absent) {
+			t.Errorf("read-only actions mention %q:\n%s", absent, section)
+		}
+	}
+}
+
+// promptSection returns the text from a heading to the next "## " heading.
+func promptSection(prompt, heading string) string {
+	index := strings.Index(prompt, heading)
+	if index < 0 {
+		return ""
+	}
+	rest := prompt[index+len(heading):]
+	if next := strings.Index(rest, "\n## "); next >= 0 {
+		return rest[:next]
+	}
+	return rest
+}
+
+func TestSystemPromptNoGrants(t *testing.T) {
+	prompt := SystemPrompt(PromptContext{UserDisplayName: "Li", ClusterName: "prod"})
+	if !strings.Contains(prompt, "What the user may do") || !strings.Contains(prompt, "No access") {
+		t.Fatalf("empty grants prompt missing the no-access line:\n%s", prompt)
+	}
+}
+
+func TestSystemPromptGrantsWithNoKubectlCapability(t *testing.T) {
+	prompt := SystemPrompt(PromptContext{
+		UserDisplayName: "Li", ClusterName: "prod",
+		Grants: []GrantContext{{Group: "support", Profile: "log-search", Namespaces: []string{"my"}}},
+	})
+	section := promptSection(prompt, "## What the user may do")
+	if strings.TrimSpace(section) == "" {
+		t.Fatalf("no action lines for a log-search grant:\n%s", prompt)
+	}
+	if !strings.Contains(section, "No kubectl") && !strings.Contains(section, "read") {
+		t.Fatalf("log-search-only prompt should explain the limit:\n%s", section)
+	}
+}

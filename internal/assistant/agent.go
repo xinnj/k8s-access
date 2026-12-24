@@ -118,7 +118,11 @@ type AgentConfig struct {
 	// MCP enables the configured MCP server tools. Nil keeps the tool list unchanged.
 	MCP *MCPTool
 	// Ask enables the ask_user tool. Nil keeps the tool list unchanged.
-	Ask      *AskUserTool
+	Ask *AskUserTool
+	// Policy is what the user's grants allow the model to run; the zero value keeps
+	// the default (exec/attach rejected). Computed from live grants and never taken
+	// from the model.
+	Policy   CommandPolicy
 	Emit     func(Event)
 	MaxTurns int
 	// MaxTokens is the per-response output cap; zero means 4096.
@@ -350,7 +354,7 @@ func runOneCommand(ctx context.Context, cfg AgentConfig, call provider.Block, em
 	if err := json.Unmarshal(call.Input, &input); err != nil || strings.TrimSpace(input.Command) == "" {
 		return toolResult(call.ToolCallID, "invalid tool input", true)
 	}
-	parsed, err := ParseCommand(input.Command)
+	parsed, err := ParseCommandWithPolicy(input.Command, cfg.Policy)
 	if err != nil {
 		emit(Event{Type: "command_finished", Command: input.Command, Reason: err.Error(), ExitCode: -1})
 		return toolResult(call.ToolCallID, fmt.Sprintf("rejected: %v", err), true)

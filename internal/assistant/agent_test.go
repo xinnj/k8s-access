@@ -41,10 +41,13 @@ func TestSystemPromptListsGrants(t *testing.T) {
 		Groups: []string{"payment-team"},
 		Grants: []GrantContext{{Group: "payment-team", Profile: "read", Namespaces: []string{"payment"}}},
 	})
-	for _, want := range []string{"dev@example.com", "alpha", "prod", "payment-team", "read", "payment"} {
+	for _, want := range []string{"dev@example.com", "alpha", "prod", "payment-team", "What the user may do", "Read", "payment"} {
 		if !strings.Contains(prompt, want) {
 			t.Fatalf("prompt missing %q:\n%s", want, prompt)
 		}
+	}
+	if strings.Contains(prompt, "profile read") {
+		t.Fatalf("prompt must not expose the profile name:\n%s", prompt)
 	}
 	if !strings.Contains(prompt, "untrusted") {
 		t.Fatal("prompt must mark command output as untrusted")
@@ -506,5 +509,91 @@ func TestAgentRejectsUnparseableCommandWithoutExecuting(t *testing.T) {
 	}
 	if len(executorFake.requests) != 0 {
 		t.Fatalf("executed %d commands, want 0", len(executorFake.requests))
+	}
+}
+
+// Without a pod-exec policy the agent rejects exec and never asks the user to approve.
+func TestAgentExecRejectedWithoutPolicy(t *testing.T) {
+	providerFake := &fakeProvider{responses: []provider.Response{
+		{StopReason: "tool_use", Content: []provider.Block{
+			{Type: "tool_call", ToolCallID: "c1", ToolName: "run_command",
+				Input: json.RawMessage(`{"command":"kubectl exec -n next redis-master-0 -- redis-cli ping","read_output":true}`)},
+		}},
+		{StopReason: "end_turn", Content: []provider.Block{{Type: "text", Text: "Not allowed."}}},
+	}}
+	executorFake := &fakeExecutor{}
+	confirmer := &fakeConfirmer{approved: true}
+	if _, err := RunAgent(context.Background(), AgentConfig{
+		Provider: providerFake, Executor: executorFake, Confirmer: confirmer,
+		Tools: &fakeSink{}, Emit: func(Event) {},
+		Messages: []provider.Message{{Role: "user", Content: []provider.Block{{Type: "text", Text: "check redis"}}}},
+	}); err != nil {
+		t.Fatalf("RunAgent: %v", err)
+	}
+	if len(confirmer.calls) != 0 || len(executorFake.requests) != 0 {
+		t.Fatalf("confirm calls = %d, exec calls = %d, want 0 and 0", len(confirmer.calls), len(executorFake.requests))
+	}
+	second := providerFake.requests[1]
+	var toolResult string
+	for _, block := range second.Messages[len(second.Messages)-1].Content {
+		if block.Type == "tool_result" {
+			toolResult = block.Text
+		}
+	}
+	if !strings.Contains(toolResult, `command is not allowed`) {
+		t.Fatalf("tool result = %q, want the rejected message", toolResult)
+	}
+}
+
+// With the policy, exec is a mutation: it waits for the user's approval before running.
+func TestAgentExecWithPolicyConfirmsThenRuns(t *testing.T) {
+	providerFake := &fakeProvider{responses: []provider.Response{
+		{StopReason: "tool_use", Content: []provider.Block{
+			{Type: "tool_call", ToolCallID: "c1", ToolName: "run_command",
+				Input: json.RawMessage(`{"command":"kubectl exec -n next redis-master-0 -- redis-cli ping","read_output":true}`)},
+		}},
+		{StopReason: "end_turn", Content: []provider.Block{{Type: "text", Text: "PONG."}}},
+	}}
+	executorFake := &fakeExecutor{result: ExecResult{ExitCode: 0}}
+	confirmer := &fakeConfirmer{approved: true}
+	if _, err := RunAgent(context.Background(), AgentConfig{
+		Provider: providerFake, Executor: executorFake, Confirmer: confirmer,
+		Policy: CommandPolicy{AllowPodExec: true},
+		Tools:  &fakeSink{}, Emit: func(Event) {},
+		Messages: []provider.Message{{Role: "user", Content: []provider.Block{{Type: "text", Text: "check redis"}}}},
+	}); err != nil {
+		t.Fatalf("RunAgent: %v", err)
+	}
+	if len(confirmer.calls) != 1 || len(executorFake.requests) != 1 {
+		t.Fatalf("confirm calls = %d, exec calls = %d, want 1 and 1", len(confirmer.calls), len(executorFake.requests))
+	}
+	if confirmer.calls[0].Reason != "runs a command inside a pod" {
+		t.Fatalf("confirm reason = %q", confirmer.calls[0].Reason)
+	}
+	if got := confirmer.calls[0].Argv; len(got) < 2 || got[0] != "kubectl" || got[1] != "exec" {
+		t.Fatalf("confirm argv = %v", got)
+	}
+}
+
+// A denied exec never reaches the executor.
+func TestAgentExecWithPolicyDeniedDoesNotRun(t *testing.T) {
+	providerFake := &fakeProvider{responses: []provider.Response{
+		{StopReason: "tool_use", Content: []provider.Block{
+			{Type: "tool_call", ToolCallID: "c1", ToolName: "run_command",
+				Input: json.RawMessage(`{"command":"kubectl exec -n next redis-master-0 -- redis-cli ping","read_output":true}`)},
+		}},
+		{StopReason: "end_turn", Content: []provider.Block{{Type: "text", Text: "Denied."}}},
+	}}
+	executorFake := &fakeExecutor{}
+	if _, err := RunAgent(context.Background(), AgentConfig{
+		Provider: providerFake, Executor: executorFake, Confirmer: &fakeConfirmer{approved: false},
+		Policy: CommandPolicy{AllowPodExec: true},
+		Tools:  &fakeSink{}, Emit: func(Event) {},
+		Messages: []provider.Message{{Role: "user", Content: []provider.Block{{Type: "text", Text: "check redis"}}}},
+	}); err != nil {
+		t.Fatalf("RunAgent: %v", err)
+	}
+	if len(executorFake.requests) != 0 {
+		t.Fatalf("exec calls = %d, want 0", len(executorFake.requests))
 	}
 }

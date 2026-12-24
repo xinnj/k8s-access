@@ -90,16 +90,37 @@ var helmTemplateForbiddenFlags = []string{
 }
 
 // rejectedCommands are refused outright. exec/attach/edit/cp/port-forward need a
-// terminal or a byte stream; config rewrites local identity state.
+// terminal or a byte stream; config rewrites local identity state. exec and attach
+// are conditionally allowed by CommandPolicy.AllowPodExec; the rest are always refused.
 var rejectedCommands = map[string]bool{
-	"exec": true, "attach": true, "edit": true, "cp": true, "port-forward": true,
-	"config": true,
+	"edit": true, "cp": true, "port-forward": true, "config": true,
+}
+
+// podExecVerbs are the verbs CommandPolicy.AllowPodExec can unlock.
+var podExecVerbs = map[string]string{
+	"exec":   "runs a command inside a pod",
+	"attach": "attaches to a running container",
+}
+
+// CommandPolicy narrows what a caller may run, on top of the built-in safety rules.
+// The zero value keeps the default behavior: every console-unsafe verb is rejected.
+type CommandPolicy struct {
+	// AllowPodExec unlocks non-interactive kubectl exec and attach for the LLM path.
+	// The caller computes it from the user's grants on the conversation's cluster: an
+	// execute or cluster-admin grant includes pods/exec and pods/attach.
+	AllowPodExec bool
 }
 
 // ParseCommand validates and classifies a command line. The returned error is one of
 // ErrShellSyntax, ErrRejectedFlag or ErrRejectedCommand. A parse error is a rejection
 // and the caller must not execute the command.
 func ParseCommand(command string) (*ParsedCommand, error) {
+	return ParseCommandWithPolicy(command, CommandPolicy{})
+}
+
+// ParseCommandWithPolicy is ParseCommand with the caller's grant-derived policy. The
+// policy only widens the verb gate; shell, flag and identity checks are unchanged.
+func ParseCommandWithPolicy(command string, policy CommandPolicy) (*ParsedCommand, error) {
 	if containsShellSyntax(command) {
 		return nil, ErrShellSyntax
 	}
@@ -133,6 +154,21 @@ func ParseCommand(command string) (*ParsedCommand, error) {
 	if rejectedCommands[verb] {
 		return nil, fmt.Errorf("%w: %q", ErrRejectedCommand, verb)
 	}
+	if reason, ok := podExecVerbs[verb]; ok {
+		if !policy.AllowPodExec {
+			return nil, fmt.Errorf("%w: %q", ErrRejectedCommand, verb)
+		}
+		if tool != "kubectl" {
+			return nil, fmt.Errorf("%w: %q", ErrRejectedCommand, verb)
+		}
+		if hasInteractiveFlag(args[verbIndex+1:]) {
+			return nil, fmt.Errorf("%w: interactive %s is not available", ErrRejectedCommand, verb)
+		}
+		return &ParsedCommand{
+			Tool: tool, Args: args,
+			Verdict: Verdict{Kind: KindMutation, Reason: reason},
+		}, nil
+	}
 
 	var verdict Verdict
 	if !certain {
@@ -153,6 +189,46 @@ func ParseCommand(command string) (*ParsedCommand, error) {
 		}
 	}
 	return &ParsedCommand{Tool: tool, Args: args, Verdict: verdict, Follow: detectFollow(args)}, nil
+}
+
+// hasInteractiveFlag reports whether -i/--stdin or -t/--tty appears in the verb's
+// arguments (pflag shorthand forms included). The executor never supplies stdin or a
+// terminal, so exec/attach with either flag cannot work and is rejected up front.
+func hasInteractiveFlag(rest []string) bool {
+	for i := 0; i < len(rest); i++ {
+		arg := rest[i]
+		if arg == "--" {
+			break
+		}
+		if strings.HasPrefix(arg, "--") {
+			name := arg[2:]
+			if index := strings.Index(name, "="); index >= 0 {
+				name = name[:index]
+			}
+			if name == "stdin" || name == "tty" {
+				return true
+			}
+			// Some long flags take a separate value: skip it so a value that happens to
+			// follow cannot be read as another flag.
+			if !strings.Contains(arg, "=") && (flagTakesValue(arg) || name == "filename") {
+				i++
+			}
+			continue
+		}
+		if strings.HasPrefix(arg, "-") && len(arg) > 1 {
+			// A shorthand that takes a value (exec/attach: -c container, -f filename)
+			// consumes the rest of the token as its value, so stop scanning it.
+			for _, char := range arg[1:] {
+				if char == 'c' || char == 'f' {
+					break
+				}
+				if char == 'i' || char == 't' {
+					return true
+				}
+			}
+		}
+	}
+	return false
 }
 
 // globalFlags are the flags kubectl and helm accept before the verb, mapped to whether

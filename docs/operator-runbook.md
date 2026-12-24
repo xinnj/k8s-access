@@ -221,6 +221,13 @@ This matches the profile's existing `kubectl exec` capability. Latest-release re
 `helm status` and `helm get <subcommand>` also use list and work; an explicit
 `--revision N` needs `get` and is denied.
 
+In the AI console, a user with an `execute` or `cluster-admin` grant may also run
+non-interactive `kubectl exec` and `attach`; each one shows a confirmation card first.
+Typed `kubectl exec`/`attach` in the console composer, and `edit`, `cp`, `port-forward`
+and `config` for everyone, stay rejected. The system prompt describes the user's grants
+as Kubernetes capabilities (read/write/exec/list secrets per namespace) rather than by
+profile name.
+
 Warning: a cluster-wide `execute` grant (`*`) can list Secrets in every namespace,
 including the platform's provisioner and impersonator token Secrets in `kube-system`.
 Treat execute on `*` as cluster-admin-equivalent.

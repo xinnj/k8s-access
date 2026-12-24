@@ -259,6 +259,7 @@ func (s *Server) startChatRun(w http.ResponseWriter, r *http.Request,
 		Skills:        skillTool,
 		MCP:           mcpTool,
 		Ask:           &assistant.AskUserTool{Asker: asker, ConversationID: conversation.ID.String()},
+		Policy:        s.commandPolicyFor(ctx, user.ID, conversation.ClusterID),
 		Emit:          emit,
 		MaxTokens:     maxTokens,
 		Timeout:       runLimits.Timeout,
@@ -598,6 +599,27 @@ func (s *Server) promptContext(ctx context.Context, user *store.User, conversati
 		}
 	}
 	return prompt
+}
+
+// commandPolicyFor derives what the model may run on a cluster from the user's live
+// grants. An execute or cluster-admin grant includes pods/exec and pods/attach, so the
+// AI path may run exec/attach (as a mutation that waits for approval). A lookup failure
+// falls back to the zero policy, which keeps exec/attach rejected.
+func (s *Server) commandPolicyFor(ctx context.Context, userID, clusterID uuid.UUID) assistant.CommandPolicy {
+	grants, err := s.db.ListUserClusterGrants(ctx, userID)
+	if err != nil {
+		s.logger.Warn("command policy grants lookup failed", "error", err)
+		return assistant.CommandPolicy{}
+	}
+	for _, grant := range grants {
+		if grant.ClusterID != clusterID {
+			continue
+		}
+		if assistant.CapabilitiesOf(string(grant.Profile)).CanExec {
+			return assistant.CommandPolicy{AllowPodExec: true}
+		}
+	}
+	return assistant.CommandPolicy{}
 }
 
 // assistantLanguage validates the UI language sent with a chat request. Empty means
