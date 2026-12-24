@@ -60,13 +60,15 @@ export function writeRememberedTab(clusterID: string, tab: ClusterTab): void {
   }
 }
 
-/** Pick the active tab: the requested one, then the remembered one, then the default. */
+/** Pick the active tab: the requested one, then the remembered one, then the default.
+ * A requested tab the cluster cannot show falls back to the default, not to memory, so
+ * the "tab not available" message names the tab the user actually lands on. */
 export function resolveClusterTab(
   requested: ClusterTab | null,
   remembered: ClusterTab | null,
   available: ClusterTab[],
 ): ClusterTab | null {
-  if (requested && available.includes(requested)) return requested;
+  if (requested) return available.includes(requested) ? requested : defaultAvailableTab(available);
   if (remembered && available.includes(remembered)) return remembered;
   return defaultAvailableTab(available);
 }

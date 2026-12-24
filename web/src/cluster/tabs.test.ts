@@ -173,6 +173,8 @@ test('resolveClusterTab prefers the requested tab, then the remembered one, then
   assert.equal(resolveClusterTab('access', 'console', ['manage', 'console', 'access']), 'access');
   assert.equal(resolveClusterTab(null, 'console', ['manage', 'console', 'access']), 'console');
   assert.equal(resolveClusterTab('access', 'manage', ['console', 'access']), 'access');
+  // An unavailable request opens the default, not the remembered tab.
+  assert.equal(resolveClusterTab('manage', 'access', ['console', 'access']), 'console');
   assert.equal(resolveClusterTab('manage', 'console', ['console', 'access']), 'console');
   assert.equal(resolveClusterTab(null, 'manage', ['console', 'access']), 'console');
   assert.equal(resolveClusterTab(null, null, ['console', 'access']), 'console');
