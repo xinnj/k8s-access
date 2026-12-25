@@ -115,6 +115,24 @@ func (r *runRegistry) start(conversationID, userID uuid.UUID, handle *runHandle)
 	return nil
 }
 
+// reserve claims the conversation's slot for a short non-streaming operation such as a
+// rewind, so a send cannot start while it runs. A stop request during it is a no-op.
+func (r *runRegistry) reserve(conversationID, userID uuid.UUID) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if _, ok := r.runs[conversationID]; ok {
+		return errRunActive
+	}
+	r.runs[conversationID] = &runHandle{
+		conversationID: conversationID,
+		userID:         userID,
+		stop:           func() {},
+		pending:        map[string]chan confirmationDecision{},
+		questions:      map[string]chan string{},
+	}
+	return nil
+}
+
 // finish releases the conversation's slot.
 func (r *runRegistry) finish(conversationID uuid.UUID) {
 	r.mu.Lock()

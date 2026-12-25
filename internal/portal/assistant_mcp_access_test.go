@@ -3,18 +3,12 @@ package portal
 import (
 	"context"
 	"encoding/json"
-	"io"
-	"log/slog"
 	"net/http"
 	"strings"
-	"sync"
 	"testing"
-	"time"
 
 	"github.com/google/uuid"
-	"github.com/xinnj/k8s-access/internal/reconciler"
 	"github.com/xinnj/k8s-access/internal/store"
-	"github.com/xinnj/k8s-access/internal/testdb"
 )
 
 type userMCPToolPayload struct {
@@ -34,7 +28,7 @@ type userMCPPayload struct {
 	Servers []userMCPServerPayload `json:"servers"`
 }
 
-func TestPolicyValidationAcceptsMCPProfile(t *testing.T) {
+func TestPolicyValidationRejectsMCPProfile(t *testing.T) {
 	ts := newAPITestServer(t, nil)
 	login := loginAdmin(t, ts.testServer)
 	ctx := context.Background()
@@ -56,104 +50,13 @@ func TestPolicyValidationAcceptsMCPProfile(t *testing.T) {
 		"profile":    "mcp",
 		"namespaces": []string{"default"},
 	}, login.CSRFToken)
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("mcp policy status = %d, body = %s", resp.StatusCode, readBody(t, resp))
-	}
-	var policy policyResponse
-	decodeJSON(t, resp, &policy)
-	if policy.Profile != "mcp" {
-		t.Fatalf("profile = %q, want mcp", policy.Profile)
-	}
-	if len(policy.Namespaces) != 1 || policy.Namespaces[0] != "*" {
-		t.Fatalf("namespaces = %v, want [*]", policy.Namespaces)
-	}
-
-	unknown := ts.doJSON(t, http.MethodPost, "/api/v1/admin/policies", map[string]any{
-		"group_id":   group.ID.String(),
-		"cluster_id": cluster.ID.String(),
-		"profile":    "owner",
-		"namespaces": []string{"default"},
-	}, login.CSRFToken)
-	if unknown.StatusCode != http.StatusBadRequest {
-		t.Fatalf("unknown profile status = %d, want 400", unknown.StatusCode)
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("mcp policy status = %d, want 400", resp.StatusCode)
 	}
 	var body map[string]string
-	decodeJSON(t, unknown, &body)
+	decodeJSON(t, resp, &body)
 	if !strings.Contains(body["error"], "invalid profile") {
-		t.Fatalf("unknown profile error = %q", body["error"])
-	}
-}
-
-// mcpReconcileBackend records creates so the test can prove an mcp grant produces no
-// backend RBAC objects.
-type mcpReconcileBackend struct {
-	mu      sync.Mutex
-	creates []reconciler.Object
-}
-
-func (b *mcpReconcileBackend) VerifyProfiles(ctx context.Context) error { return nil }
-
-func (b *mcpReconcileBackend) ListManaged(ctx context.Context) ([]reconciler.Object, error) {
-	return nil, nil
-}
-
-func (b *mcpReconcileBackend) Get(ctx context.Context, kind, namespace, name string) (*reconciler.Object, error) {
-	return nil, reconciler.ErrNotFound
-}
-
-func (b *mcpReconcileBackend) Create(ctx context.Context, object reconciler.Object) error {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	b.creates = append(b.creates, object)
-	return nil
-}
-
-func (b *mcpReconcileBackend) Update(ctx context.Context, object reconciler.Object) error { return nil }
-
-func (b *mcpReconcileBackend) Delete(ctx context.Context, object reconciler.Object) error { return nil }
-
-type mcpReconcileFactory struct {
-	backend reconciler.Backend
-}
-
-func (f *mcpReconcileFactory) ForCluster(ctx context.Context, cluster *store.Cluster) (reconciler.Backend, error) {
-	return f.backend, nil
-}
-
-func TestReconcileSkipsMCPGrants(t *testing.T) {
-	db := testdb.New(t)
-	ctx := context.Background()
-	cluster, err := db.CreateCluster(ctx, store.CreateClusterParams{
-		Name: "reconcile-mcp", AccessMode: store.AccessModeDirect,
-	})
-	if err != nil {
-		t.Fatalf("CreateCluster: %v", err)
-	}
-	if err := db.SetClusterValidationState(ctx, cluster.ID, store.ValidationReady); err != nil {
-		t.Fatalf("SetClusterValidationState: %v", err)
-	}
-	group, err := db.CreateGroup(ctx, "mcp-team")
-	if err != nil {
-		t.Fatalf("CreateGroup: %v", err)
-	}
-	if _, err := db.PutPolicy(ctx, store.PutPolicyParams{
-		GroupID: group.ID, ClusterID: cluster.ID, Profile: store.ProfileMCP, Namespaces: []string{"*"},
-	}); err != nil {
-		t.Fatalf("PutPolicy: %v", err)
-	}
-
-	backend := &mcpReconcileBackend{}
-	rec := reconciler.New(db, &mcpReconcileFactory{backend: backend}, reconciler.Options{
-		RetryDelay:      10 * time.Millisecond,
-		MaxRetryDelay:   100 * time.Millisecond,
-		ConflictRetries: 2,
-		Logger:          slog.New(slog.NewTextHandler(io.Discard, nil)),
-	})
-	if err := rec.ReconcileCluster(ctx, cluster.ID); err != nil {
-		t.Fatalf("ReconcileCluster: %v", err)
-	}
-	if len(backend.creates) != 0 {
-		t.Fatalf("creates = %+v, want none for an mcp grant", backend.creates)
+		t.Fatalf("mcp profile error = %q", body["error"])
 	}
 }
 
@@ -182,7 +85,7 @@ func seedMCPAccessCluster(t *testing.T, ts *apiTestServer, userID uuid.UUID, nam
 		t.Fatalf("AddGroupMember(%s): %v", name, err)
 	}
 	namespaces := []string{"*"}
-	if profile != store.ProfileMCP && profile != store.ProfileClusterAdmin {
+	if profile != store.ProfileClusterAdmin {
 		namespaces = []string{"default"}
 	}
 	if _, err := ts.db.PutPolicy(ctx, store.PutPolicyParams{
@@ -297,17 +200,13 @@ func TestUserClusterMCPEndpoint(t *testing.T) {
 	noGrant := seedMCPAccessCluster(t, ts, admin.ID, "mcp-no-grant", "")
 	assertNoMCPAccess(t, ts, noGrant.ID)
 
-	// A read grant does not enable MCP.
-	readCluster := seedMCPAccessCluster(t, ts, admin.ID, "mcp-read-grant", store.ProfileRead)
-	assertNoMCPAccess(t, ts, readCluster.ID)
-
 	// Unknown cluster: same empty response without leaking existence.
 	assertNoMCPAccess(t, ts, uuid.New())
 
-	// An mcp grant on an enabled Ready cluster enables MCP and lists effective
-	// servers that have tools. The zero-tool global server and the unpicked
+	// Any grant on an enabled Ready cluster enables MCP for an AI user and lists
+	// effective servers that have tools. The zero-tool global server and the unpicked
 	// non-global server are omitted.
-	prod := seedMCPAccessCluster(t, ts, admin.ID, "mcp-prod", store.ProfileMCP)
+	prod := seedMCPAccessCluster(t, ts, admin.ID, "mcp-prod", store.ProfileRead)
 	body, raw := getUserMCP(t, ts, prod.ID)
 	if !body.Enabled {
 		t.Fatalf("enabled = false, want true: %s", raw)
@@ -329,8 +228,8 @@ func TestUserClusterMCPEndpoint(t *testing.T) {
 		t.Fatalf("tool 1 = %+v", server.Tools[1])
 	}
 
-	// Disabled cluster does not enable MCP even with an mcp grant.
-	disabled := seedMCPAccessCluster(t, ts, admin.ID, "mcp-disabled", store.ProfileMCP)
+	// Disabled cluster does not enable MCP even with a grant.
+	disabled := seedMCPAccessCluster(t, ts, admin.ID, "mcp-disabled", store.ProfileRead)
 	if err := ts.db.SetClusterDisabled(ctx, disabled.ID, true); err != nil {
 		t.Fatalf("SetClusterDisabled: %v", err)
 	}
@@ -344,7 +243,7 @@ func TestUserClusterMCPEndpoint(t *testing.T) {
 	}
 
 	// Enabled stays true even when no effective server contributes tools.
-	emptyCluster := seedMCPAccessCluster(t, ts, admin.ID, "mcp-empty", store.ProfileMCP)
+	emptyCluster := seedMCPAccessCluster(t, ts, admin.ID, "mcp-empty", store.ProfileRead)
 	if err := ts.db.SetClusterMCPServers(ctx, emptyCluster.ID, map[uuid.UUID]bool{
 		support.ID: false, docsSearch.ID: false,
 	}); err != nil {

@@ -213,15 +213,24 @@ func RunAgent(ctx context.Context, cfg AgentConfig) ([]provider.Message, error) 
 	exhaustedTurns := false
 
 	for turn := 0; turn < maxTurns; turn++ {
+		var turnText strings.Builder
 		response, err := cfg.Provider.Stream(ctx, provider.Request{
 			System:    cfg.System,
 			Messages:  messages,
 			Tools:     tools,
 			MaxTokens: cfg.MaxTokens,
 		}, func(delta string) {
+			turnText.WriteString(delta)
 			emit(Event{Type: "text_delta", Text: delta})
 		})
 		if err != nil {
+			// Keep text the user already saw when the model call is interrupted (Stop,
+			// disconnect, or a provider failure).
+			if text := turnText.String(); text != "" {
+				added = append(added, provider.Message{
+					Role: "assistant", Content: []provider.Block{{Type: "text", Text: text}},
+				})
+			}
 			return added, err
 		}
 		if len(response.Content) == 0 {

@@ -825,24 +825,6 @@ type userMCPServerResponse struct {
 	Tools       []userMCPToolResponse `json:"tools"`
 }
 
-// mcpAccessFor reports whether the user may use MCP servers on this cluster: an mcp
-// or cluster-admin grant on an enabled, Ready cluster (mirrors skillsAccessFor).
-func (s *Server) mcpAccessFor(ctx context.Context, userID, clusterID uuid.UUID) (bool, error) {
-	grants, err := s.db.ListUserClusterGrants(ctx, userID)
-	if err != nil {
-		return false, err
-	}
-	for _, grant := range grants {
-		if grant.ClusterID != clusterID || grant.ClusterDisabled || grant.ValidationState != store.ValidationReady {
-			continue
-		}
-		if grant.Profile == store.ProfileMCP || grant.Profile == store.ProfileClusterAdmin {
-			return true, nil
-		}
-	}
-	return false, nil
-}
-
 // handleUserClusterMCP lists the effective MCP servers for the console chip. It
 // returns names, descriptions, auto-run and original tool names/descriptions only:
 // never URLs, headers, provider names, input schemas or arguments.
@@ -852,7 +834,7 @@ func (s *Server) handleUserClusterMCP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	user := userFrom(r.Context())
-	allowed, err := s.mcpAccessFor(r.Context(), user.ID, clusterID)
+	allowed, err := s.capabilityAccessFor(r.Context(), user, clusterID)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "could not load MCP servers")
 		return

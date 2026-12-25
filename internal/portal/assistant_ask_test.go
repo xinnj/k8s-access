@@ -149,8 +149,9 @@ func TestQuestionStopWhilePendingInterrupts(t *testing.T) {
 		t.Fatalf("stop status = %d, want 204", stop.StatusCode)
 	}
 	events := stream.collect(t)
-	if len(eventsOfTypeIn(events, "run_finished")) != 0 {
-		t.Fatalf("a stopped run must not emit run_finished: %+v", events)
+	finished := eventsOfTypeIn(events, "run_finished")
+	if len(finished) != 1 || finished[0].Reason != "stopped" {
+		t.Fatalf("run_finished = %+v, want one stopped event", finished)
 	}
 	// The client learns the question is over from question_answered (interrupted), so
 	// the card clears instead of waiting forever.

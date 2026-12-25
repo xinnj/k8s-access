@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, Button, Spin } from 'antd';
+import { Alert, Button, Modal, Spin, message } from 'antd';
 import {
   ArrowDownOutlined,
   MenuFoldOutlined,
@@ -17,6 +17,7 @@ import {
   fetchConversation,
   fetchConversations,
   patchConversation,
+  rewindConversation,
   sendMCPCallDecision,
   sendQuestionAnswer,
   sendToolRunDecision,
@@ -121,6 +122,8 @@ export default function ConsolePage({
   }, [conversationID, activateConversation]);
   const [messages, setMessages] = useState<ConsoleMessage[]>([]);
   const [toolRuns, setToolRuns] = useState<ToolRunDTO[]>([]);
+  // The server's run registry says a run is active even before it has stored a tool run.
+  const [activeRun, setActiveRun] = useState(false);
   // The conversation's stored log searches, reloaded with the transcript.
   const [logSearches, setLogSearches] = useState<LogSearchDTO[]>([]);
   // The conversation's stored MCP calls, reloaded with the transcript.
@@ -486,6 +489,7 @@ export default function ConsolePage({
         if (cancelled) return;
         setMessages(response.messages ?? []);
         setToolRuns(response.tool_runs ?? []);
+        setActiveRun(Boolean(response.active_run));
         setLogSearches(response.log_searches ?? []);
         setMcpCalls(response.mcp_calls ?? []);
         // The list may predate this conversation (a fresh one opened from the URL), so
@@ -554,6 +558,7 @@ export default function ConsolePage({
         const response = await fetchConversation(conversationId);
         setMessages(response.messages ?? []);
         setToolRuns(response.tool_runs ?? []);
+        setActiveRun(Boolean(response.active_run));
         setLogSearches(response.log_searches ?? []);
         setMcpCalls(response.mcp_calls ?? []);
         // The server may have named an untitled conversation from this turn. The list
@@ -576,6 +581,7 @@ export default function ConsolePage({
       const response = await fetchConversation(newest.id);
       setMessages(response.messages ?? []);
       setToolRuns(response.tool_runs ?? []);
+      setActiveRun(Boolean(response.active_run));
       setLogSearches(response.log_searches ?? []);
       setMcpCalls(response.mcp_calls ?? []);
     } catch (err) {
@@ -586,6 +592,40 @@ export default function ConsolePage({
       handleError(err);
     }
   }, [activeId, dropMissingConversation, handleError, activateConversation, onConversationChange]);
+
+  // Rewinds the conversation to the end of an earlier run. Cluster changes stay.
+  const restoreRun = useCallback(
+    (runMessageId: string) => {
+      const conversationId = activeConversationRef.current;
+      if (!conversationId) return;
+      Modal.confirm({
+        title: t.consolePage.restoreTitle,
+        content: t.consolePage.restoreBody,
+        okText: t.consolePage.restoreConfirm,
+        cancelText: t.common.cancel,
+        okButtonProps: { danger: true },
+        onOk: async () => {
+          try {
+            await rewindConversation(conversationId, runMessageId);
+            // The removed runs may still have live cards from the stream that just ended.
+            liveRunRef.current = null;
+            setLiveRun(null);
+            setTurnActive(false);
+            setLiveLogSearches([]);
+            setLiveSkills([]);
+            setLiveMCP([]);
+            setLiveWaits([]);
+            setLiveAsks([]);
+            setQuestion(null);
+            await refreshAfterRun();
+          } catch (err) {
+            message.error(err instanceof Error ? err.message : t.consolePage.restoreFailed);
+          }
+        },
+      });
+    },
+    [refreshAfterRun, t],
+  );
 
   // The stream has closed and the server has stored the turn: reload the transcript, then
   // drop the live log cards. The reload's stored rows replace them where they sit, so
@@ -1050,6 +1090,10 @@ export default function ConsolePage({
                     aiEnabled={Boolean(status?.ai_enabled)}
                     turnRunning={turnActive}
                     onQuote={(run) => setQuotedRun(run)}
+                    onRestore={restoreRun}
+                    restoreDisabled={
+                      turnActive || activeRun || toolRuns.some((run) => run.Status === 'running')
+                    }
                   />
                 ) : (
                   <div className="console-empty">
@@ -1139,7 +1183,8 @@ export default function ConsolePage({
                 userInputs={userInputs}
                 predictionKey={predictionKey}
                 quotedRun={quotedRun}
-                hasRunningRun={toolRuns.some((run) => run.Status === 'running')}
+                hasRunningRun={activeRun || toolRuns.some((run) => run.Status === 'running')}
+                searchOpen={search.isOpen}
                 commandRunning={liveRun !== null && !liveRun.finished}
                 onSent={appendSentMessage}
                 onWithdrawSent={withdrawSentMessage}

@@ -160,3 +160,134 @@ func TestLLMSettingsRoundTrip(t *testing.T) {
 		t.Fatalf("settings update = %+v, err = %v", got, err)
 	}
 }
+
+func TestRewindConversationKeepsTheTargetRun(t *testing.T) {
+	db := testDB(t)
+	ctx := context.Background()
+	user := createStoreTestUser(t, db, "rewind-store@example.com")
+	cluster := createStoreTestCluster(t, db, "rewind-store")
+	conversation, err := db.CreateConversation(ctx, store.CreateConversationParams{
+		UserID: user.ID, ClusterID: cluster.ID, Title: "rewind",
+	})
+	if err != nil {
+		t.Fatalf("CreateConversation: %v", err)
+	}
+	appendText := func(role, text string) *store.AssistantMessage {
+		t.Helper()
+		message, err := db.AppendMessage(ctx, store.NewMessage{
+			ConversationID: conversation.ID, Role: role,
+			Content: json.RawMessage(`[{"type":"text","text":"` + text + `"}]`),
+		})
+		if err != nil {
+			t.Fatalf("AppendMessage: %v", err)
+		}
+		return message
+	}
+	run1User := appendText("user", "first")
+	run1Tool, err := db.CreateToolRun(ctx, store.NewToolRun{
+		ConversationID: conversation.ID, ToolCallID: "call_1",
+		Command: "kubectl get pods", Classification: "read_only",
+		Mode: "analysis", Initiator: "assistant", Status: "finished",
+	})
+	if err != nil {
+		t.Fatalf("CreateToolRun: %v", err)
+	}
+	if err := db.AddConversationAllowRule(ctx, conversation.ID, "keep-rule"); err != nil {
+		t.Fatalf("AddConversationAllowRule: %v", err)
+	}
+	appendText("assistant", "first answer")
+
+	appendText("user", "second")
+	if _, err := db.CreateToolRun(ctx, store.NewToolRun{
+		ConversationID: conversation.ID, ToolCallID: "call_2",
+		Command: "kubectl delete pod x", Classification: "mutation",
+		Mode: "display", Initiator: "assistant", Status: "finished",
+	}); err != nil {
+		t.Fatalf("CreateToolRun second: %v", err)
+	}
+	if err := db.AddConversationAllowRule(ctx, conversation.ID, "drop-rule"); err != nil {
+		t.Fatalf("AddConversationAllowRule second: %v", err)
+	}
+	appendText("assistant", "second answer")
+
+	if err := db.RewindConversation(ctx, conversation.ID, run1User.ID); err != nil {
+		t.Fatalf("RewindConversation: %v", err)
+	}
+	messages, err := db.ListMessages(ctx, conversation.ID)
+	if err != nil {
+		t.Fatalf("ListMessages: %v", err)
+	}
+	if len(messages) != 2 || messages[0].Seq != 1 || messages[1].Seq != 2 {
+		t.Fatalf("messages after rewind = %+v, want the first run only", messages)
+	}
+	runs, err := db.ListToolRuns(ctx, conversation.ID)
+	if err != nil {
+		t.Fatalf("ListToolRuns: %v", err)
+	}
+	if len(runs) != 1 || runs[0].ID != run1Tool.ID {
+		t.Fatalf("runs after rewind = %+v, want only the first run", runs)
+	}
+	rules, err := db.ListConversationAllowRules(ctx, conversation.ID)
+	if err != nil {
+		t.Fatalf("ListConversationAllowRules: %v", err)
+	}
+	if len(rules) != 1 || rules[0] != "keep-rule" {
+		t.Fatalf("rules after rewind = %v, want only keep-rule", rules)
+	}
+}
+
+func TestRewindConversationKeepsTypedCommandCard(t *testing.T) {
+	db := testDB(t)
+	ctx := context.Background()
+	user := createStoreTestUser(t, db, "rewind-typed@example.com")
+	cluster := createStoreTestCluster(t, db, "rewind-typed")
+	conversation, err := db.CreateConversation(ctx, store.CreateConversationParams{
+		UserID: user.ID, ClusterID: cluster.ID, Title: "typed",
+	})
+	if err != nil {
+		t.Fatalf("CreateConversation: %v", err)
+	}
+	appendCommand := func(text string) *store.AssistantMessage {
+		t.Helper()
+		message, err := db.AppendMessage(ctx, store.NewMessage{
+			ConversationID: conversation.ID, Role: "user",
+			Content: json.RawMessage(`[{"type":"text","text":"` + text + `"}]`),
+		})
+		if err != nil {
+			t.Fatalf("AppendMessage: %v", err)
+		}
+		return message
+	}
+	createRun := func(command string) *store.ToolRun {
+		t.Helper()
+		run, err := db.CreateToolRun(ctx, store.NewToolRun{
+			ConversationID: conversation.ID, ToolCallID: "",
+			Command: command, Classification: "read_only",
+			Mode: "display", Initiator: "user", Status: "finished",
+		})
+		if err != nil {
+			t.Fatalf("CreateToolRun: %v", err)
+		}
+		return run
+	}
+	first := appendCommand("kubectl -n default get pods")
+	firstRun := createRun("kubectl -n default get pods")
+	appendCommand("kubectl version")
+	secondRun := createRun("kubectl version")
+
+	if err := db.RewindConversation(ctx, conversation.ID, first.ID); err != nil {
+		t.Fatalf("RewindConversation: %v", err)
+	}
+	runs, err := db.ListToolRuns(ctx, conversation.ID)
+	if err != nil {
+		t.Fatalf("ListToolRuns: %v", err)
+	}
+	if len(runs) != 1 || runs[0].ID != firstRun.ID {
+		t.Fatalf("runs after rewind = %+v, want only the first card", runs)
+	}
+	for _, run := range runs {
+		if run.ID == secondRun.ID {
+			t.Fatalf("second command card survived rewind")
+		}
+	}
+}

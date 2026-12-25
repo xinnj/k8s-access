@@ -110,8 +110,8 @@ async function asAdmin(page: Page) {
   return state;
 }
 
-test('the skills profile hides namespaces and posts a wildcard grant', async ({ page }) => {
-  const state = await asAdmin(page);
+test('the profile picker does not offer the removed skills or mcp profiles', async ({ page }) => {
+  await asAdmin(page);
   await page.goto('/#/admin/policies');
   await page.getByRole('button', { name: 'New grant' }).click();
 
@@ -122,26 +122,10 @@ test('the skills profile hides namespaces and posts a wildcard grant', async ({ 
   await page
     .locator('.ant-select-dropdown:visible .ant-select-item-option-content', { hasText: 'payments' })
     .click();
-  await expect(page.locator('.ant-select-dropdown:visible')).toHaveCount(0);
   const profileItem = dialog.locator('.ant-form-item').filter({ hasText: 'Profile' });
   await profileItem.locator('.ant-select-selector').click();
-  await page
-    .locator('.ant-select-dropdown:visible .ant-select-item-option-content', { hasText: /^Skills$/ })
-    .click();
-
-  await expect(dialog.getByLabel('Namespaces')).toHaveCount(0);
-  await expect(dialog.getByText(/It adds no kubectl or log access/i)).toBeVisible();
-  await dialog.getByRole('button', { name: 'Save grant' }).click();
-
-  await expect.poll(() => state.posts.length).toBe(1);
-  expect(state.posts[0]).toEqual({
-    group_id: 'g1',
-    cluster_id: 'c1',
-    profile: 'skills',
-    namespaces: ['*'],
-  });
-  const tag = page.locator('.ant-tag', { hasText: /^skills$/ });
-  await expect(tag).toBeVisible();
-  await tag.hover();
-  await expect(page.getByText(/Adds no cluster permissions/)).toBeVisible();
+  const options = page.locator('.ant-select-dropdown:visible .ant-select-item-option-content');
+  await expect(options.filter({ hasText: /^read$/ })).toHaveCount(1);
+  await expect(options.filter({ hasText: /^Skills$/ })).toHaveCount(0);
+  await expect(options.filter({ hasText: /^MCP$/ })).toHaveCount(0);
 });

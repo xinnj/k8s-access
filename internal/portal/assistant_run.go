@@ -120,7 +120,7 @@ func (s *Server) startChatRun(w http.ResponseWriter, r *http.Request,
 	var selected *assistant.SelectedSkill
 	if pinnedSkill != "" {
 		var err error
-		selected, err = s.resolveSelectedSkill(r.Context(), user.ID, conversation.ClusterID, pinnedSkill)
+		selected, err = s.resolveSelectedSkill(r.Context(), user, conversation.ClusterID, pinnedSkill)
 		if errors.Is(err, errSkillNotAvailable) {
 			writeError(w, http.StatusBadRequest, "skill is not available")
 			return
@@ -286,6 +286,8 @@ func (s *Server) startChatRun(w http.ResponseWriter, r *http.Request,
 		if ctx.Err() != nil {
 			sink.interruptRunning(ctx)
 			s.persistAssistantMessages(conversation.ID, added)
+			emit(assistant.Event{Type: "run_finished", Reason: "stopped"})
+			_ = s.db.TouchConversation(context.WithoutCancel(ctx), conversation.ID, s.now())
 			return
 		}
 		emit(assistant.Event{Type: "error", Reason: err.Error()})
@@ -510,10 +512,15 @@ func (s *Server) providerFromSettings(settings store.LLMSettings, apiKey string)
 	}
 }
 
-// skillsAccessFor reports whether the user may use skills on this cluster: a skills or
-// cluster-admin grant on an enabled, Ready cluster.
-func (s *Server) skillsAccessFor(ctx context.Context, userID, clusterID uuid.UUID) (bool, error) {
-	grants, err := s.db.ListUserClusterGrants(ctx, userID)
+// capabilityAccessFor reports whether the user may use admin-configured assistant
+// capabilities (skills and MCP servers) on this cluster. It follows the user's AI
+// access and needs any grant on an enabled, Ready cluster.
+func (s *Server) capabilityAccessFor(ctx context.Context, user *store.User, clusterID uuid.UUID) (bool, error) {
+	allowed, err := s.aiAllowedFor(ctx, user)
+	if err != nil || !allowed {
+		return false, err
+	}
+	grants, err := s.db.ListUserClusterGrants(ctx, user.ID)
 	if err != nil {
 		return false, err
 	}
@@ -521,16 +528,14 @@ func (s *Server) skillsAccessFor(ctx context.Context, userID, clusterID uuid.UUI
 		if grant.ClusterID != clusterID || grant.ClusterDisabled || grant.ValidationState != store.ValidationReady {
 			continue
 		}
-		if grant.Profile == store.ProfileSkills || grant.Profile == store.ProfileClusterAdmin {
-			return true, nil
-		}
+		return true, nil
 	}
 	return false, nil
 }
 
 // skillToolFor prepares the load_skill tool and prompt catalog for one run.
 func (s *Server) skillToolFor(ctx context.Context, user *store.User, conversation *store.Conversation) (*assistant.SkillTool, []assistant.SkillContext, error) {
-	allowed, err := s.skillsAccessFor(ctx, user.ID, conversation.ClusterID)
+	allowed, err := s.capabilityAccessFor(ctx, user, conversation.ClusterID)
 	if err != nil || !allowed {
 		return nil, nil, err
 	}
@@ -560,8 +565,8 @@ func (s *Server) skillToolFor(ctx context.Context, user *store.User, conversatio
 }
 
 // resolveSelectedSkill validates a pinned skill for a cluster.
-func (s *Server) resolveSelectedSkill(ctx context.Context, userID, clusterID uuid.UUID, name string) (*assistant.SelectedSkill, error) {
-	allowed, err := s.skillsAccessFor(ctx, userID, clusterID)
+func (s *Server) resolveSelectedSkill(ctx context.Context, user *store.User, clusterID uuid.UUID, name string) (*assistant.SelectedSkill, error) {
+	allowed, err := s.capabilityAccessFor(ctx, user, clusterID)
 	if err != nil {
 		return nil, err
 	}

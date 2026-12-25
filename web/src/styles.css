@@ -1449,6 +1449,8 @@ body {
   background: #eef2f7;
   color: #0f172a;
 }
+.console-copy:disabled { opacity: 0.4; cursor: not-allowed; }
+
 
 @media (hover: none) {
   .console-bubble-meta {

@@ -93,7 +93,7 @@ func TestPolicyValidationAcceptsLogSearchProfile(t *testing.T) {
 	}
 }
 
-func TestPolicyValidationAcceptsSkillsProfile(t *testing.T) {
+func TestPolicyValidationRejectsSkillsProfile(t *testing.T) {
 	ts := newAPITestServer(t, nil)
 	login := loginAdmin(t, ts.testServer)
 	ctx := context.Background()
@@ -115,15 +115,7 @@ func TestPolicyValidationAcceptsSkillsProfile(t *testing.T) {
 		"profile":    "skills",
 		"namespaces": []string{"shop"},
 	}, login.CSRFToken)
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("skills policy status = %d, want 200", resp.StatusCode)
-	}
-	var policy policyResponse
-	decodeJSON(t, resp, &policy)
-	if policy.Profile != "skills" {
-		t.Fatalf("profile = %q, want skills", policy.Profile)
-	}
-	if len(policy.Namespaces) != 1 || policy.Namespaces[0] != "*" {
-		t.Fatalf("namespaces = %v, want [*]", policy.Namespaces)
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("skills policy status = %d, want 400", resp.StatusCode)
 	}
 }

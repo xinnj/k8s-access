@@ -55,10 +55,10 @@ func addSkillsGrant(t *testing.T, ts *apiTestServer, userID, clusterID uuid.UUID
 		t.Fatalf("AddGroupMember: %v", err)
 	}
 	if _, err := ts.db.PutPolicy(ctx, store.PutPolicyParams{
-		GroupID: group.ID, ClusterID: clusterID, Profile: store.ProfileSkills,
+		GroupID: group.ID, ClusterID: clusterID, Profile: store.ProfileRead,
 		Namespaces: []string{"*"},
 	}); err != nil {
-		t.Fatalf("PutPolicy skills: %v", err)
+		t.Fatalf("PutPolicy read: %v", err)
 	}
 }
 
@@ -116,9 +116,8 @@ func TestUserClusterSkillsEndpoint(t *testing.T) {
 		t.Fatalf("skills = %+v, want [alpha beta]", body.Skills)
 	}
 
-	// No skills grant on the cluster: enabled false, empty list.
-	noGrant := seedAssistantCluster(t, ts, admin.ID, "skills-endpoint-none")
-	resp = ts.doJSON(t, http.MethodGet, "/api/v1/me/assistant/clusters/"+noGrant.ID.String()+"/skills", nil, "")
+	// An unknown cluster: enabled false, empty list.
+	resp = ts.doJSON(t, http.MethodGet, "/api/v1/me/assistant/clusters/"+uuid.New().String()+"/skills", nil, "")
 	var none struct {
 		Enabled bool `json:"enabled"`
 		Skills  []struct {
@@ -241,11 +240,6 @@ func TestChatPinnedSkillRejectsUnavailable(t *testing.T) {
 				t.Fatalf("SetClusterSkills: %v", err)
 			}
 			return "elsewhere"
-		}},
-		{"no skills grant", func(t *testing.T, ts *apiTestServer, admin *store.User, clusterID uuid.UUID) string {
-			skill := seedPortalSkill(t, ts, admin.ID, "nogrant", "# Body", nil)
-			setPortalSkillSettings(t, ts, admin.ID, skill.ID, true, true)
-			return "nogrant"
 		}},
 	}
 	for _, tc := range cases {

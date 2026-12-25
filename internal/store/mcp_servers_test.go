@@ -165,7 +165,7 @@ func TestMCPMigrationUpDown(t *testing.T) {
 	}
 	cluster := mcpTestCluster(t, db, "mcp-migration-cluster")
 	if _, err := db.PutPolicy(ctx, store.PutPolicyParams{
-		GroupID: group.ID, ClusterID: cluster.ID, Profile: store.ProfileMCP,
+		GroupID: group.ID, ClusterID: cluster.ID, Profile: store.Profile("mcp"),
 		Namespaces: []string{"*"},
 	}); err == nil {
 		t.Fatal("profile mcp accepted before migration 0022")
@@ -175,7 +175,7 @@ func TestMCPMigrationUpDown(t *testing.T) {
 		t.Fatalf("migrate to 0022: %v", err)
 	}
 	if _, err := db.PutPolicy(ctx, store.PutPolicyParams{
-		GroupID: group.ID, ClusterID: cluster.ID, Profile: store.ProfileMCP,
+		GroupID: group.ID, ClusterID: cluster.ID, Profile: store.Profile("mcp"),
 		Namespaces: []string{"*"},
 	}); err != nil {
 		t.Fatalf("PutPolicy mcp after 0022: %v", err)
@@ -217,7 +217,7 @@ func TestMCPMigrationUpDown(t *testing.T) {
 		}
 	}
 	if _, err := db.PutPolicy(ctx, store.PutPolicyParams{
-		GroupID: group.ID, ClusterID: cluster.ID, Profile: store.ProfileMCP,
+		GroupID: group.ID, ClusterID: cluster.ID, Profile: store.Profile("mcp"),
 		Namespaces: []string{"*"},
 	}); err == nil {
 		t.Fatal("profile mcp accepted after down migration")

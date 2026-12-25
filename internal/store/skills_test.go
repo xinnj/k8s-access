@@ -106,7 +106,7 @@ func TestSkillsMigrationUpDown(t *testing.T) {
 	}
 	cluster := skillTestCluster(t, db, "skills-migration-cluster")
 	if _, err := db.PutPolicy(ctx, store.PutPolicyParams{
-		GroupID: group.ID, ClusterID: cluster.ID, Profile: store.ProfileSkills,
+		GroupID: group.ID, ClusterID: cluster.ID, Profile: store.Profile("skills"),
 		Namespaces: []string{"*"},
 	}); err == nil {
 		t.Fatal("profile skills accepted before migration 0021")
@@ -116,7 +116,7 @@ func TestSkillsMigrationUpDown(t *testing.T) {
 		t.Fatalf("migrate to 0021: %v", err)
 	}
 	if _, err := db.PutPolicy(ctx, store.PutPolicyParams{
-		GroupID: group.ID, ClusterID: cluster.ID, Profile: store.ProfileSkills,
+		GroupID: group.ID, ClusterID: cluster.ID, Profile: store.Profile("skills"),
 		Namespaces: []string{"*"},
 	}); err != nil {
 		t.Fatalf("PutPolicy skills after 0021: %v", err)

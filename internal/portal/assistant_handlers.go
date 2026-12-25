@@ -441,11 +441,65 @@ func (s *Server) handleAssistantGetConversation(w http.ResponseWriter, r *http.R
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"conversation": conversationToResponse(conversation),
+		"active_run":   s.hasActiveRun(conversation.ID),
 		"messages":     messages,
 		"tool_runs":    runs,
 		"log_searches": logSearches,
 		"mcp_calls":    mcpCalls,
 	})
+}
+
+// handleAssistantRewind deletes everything after the run whose user message is named.
+// Commands already applied to the cluster are not undone.
+func (s *Server) handleAssistantRewind(w http.ResponseWriter, r *http.Request) {
+	id, ok := parseUUID(w, r, "id")
+	if !ok {
+		return
+	}
+	var request struct {
+		RunMessageID string `json:"run_message_id"`
+	}
+	if !readJSON(w, r, &request) {
+		return
+	}
+	runMessageID, err := uuid.Parse(request.RunMessageID)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "run_message_id must be a message id")
+		return
+	}
+	user := userFrom(r.Context())
+	conversation, err := s.db.GetConversationForUser(r.Context(), id, user.ID)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			writeError(w, http.StatusNotFound, "conversation not found")
+			return
+		}
+		writeError(w, http.StatusInternalServerError, "could not load conversation")
+		return
+	}
+	if err := s.runs.reserve(conversation.ID, user.ID); err != nil {
+		if errors.Is(err, errRunActive) {
+			writeError(w, http.StatusConflict, "the assistant is still working")
+			return
+		}
+		writeError(w, http.StatusConflict, "could not rewind the conversation")
+		return
+	}
+	defer s.runs.finish(conversation.ID)
+	if err := s.db.RewindConversation(r.Context(), conversation.ID, runMessageID); err != nil {
+		switch {
+		case errors.Is(err, store.ErrNotFound):
+			writeError(w, http.StatusNotFound, "message not found")
+		case errors.Is(err, store.ErrNotRunMessage):
+			writeError(w, http.StatusBadRequest, "run_message_id must be a user message")
+		case errors.Is(err, store.ErrNothingToRewind):
+			writeError(w, http.StatusBadRequest, "there is no later run to remove")
+		default:
+			writeError(w, http.StatusInternalServerError, "could not rewind the conversation")
+		}
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (s *Server) handleAssistantUpdateConversation(w http.ResponseWriter, r *http.Request) {

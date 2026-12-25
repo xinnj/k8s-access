@@ -339,14 +339,6 @@ func desiredObjects(cluster *store.Cluster, grants []store.ClusterGrant, local L
 	desired := make(map[string]Object)
 	naming, isLocal := localNamingFor(cluster, Options{Local: local})
 	for _, grant := range grants {
-		if grant.Profile == store.ProfileSkills {
-			// Skills is a console-only profile with no backend RBAC.
-			continue
-		}
-		if grant.Profile == store.ProfileMCP {
-			// MCP is a console-only profile with no backend RBAC.
-			continue
-		}
 		profile := string(grant.Profile)
 		if profile == "" {
 			continue

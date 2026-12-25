@@ -72,8 +72,6 @@ export const en = {
     write: 'Write: read access plus create, update and delete resources, including Secrets.',
     execute:
       'Execute: read access plus exec, attach, port-forward, and Secret listing for helm ls. Cluster-wide grants can read all Secrets.',
-    skills: 'Skills: use administrator-written troubleshooting skills in the console. Adds no cluster permissions.',
-    mcp: 'MCP: use administrator-connected MCP servers in the console. Adds no cluster permissions.',
     'cluster-admin': 'Cluster admin: full cluster-scoped access. Use with care.',
     other: (profile: string) => `Profile: ${profile}`,
   },
@@ -297,13 +295,6 @@ export const en = {
     namespaces: 'Namespaces',
     created: 'Created',
     clusterScoped: 'cluster-scoped',
-    logSearch: 'Log search',
-    skills: 'Skills',
-    skillsHelp:
-      'Lets groups use admin-written skills in the console on this cluster. It adds no kubectl or log access. Cluster-wide.',
-    mcp: 'MCP',
-    mcpHelp:
-      'Lets groups use the administrator-connected MCP servers in the console on this cluster. It adds no kubectl or log access.',
   },
   clusters: {
     subtitle:
@@ -813,6 +804,7 @@ export const en = {
     expand: 'Expand',
   },
   transcript: {
+    restoreRun: 'Restore to here',
     copyFailed: 'Could not copy the message.',
     copyMessage: 'Copy message',
     you: 'You',
@@ -883,6 +875,8 @@ export const en = {
     removeAttached: 'Remove attached output',
     inputAria: 'Command or question',
     stop: 'Stop',
+    stopTooltip: 'Stop (Esc)',
+    stopped: 'Stopped.',
     starting: 'Starting…',
     running: 'Running…',
     waiting: 'Waiting…',
@@ -916,6 +910,11 @@ export const en = {
     lastSaved: (time: string) => `Last saved ${time}`,
   },
   consolePage: {
+    restoreTitle: 'Restore to the end of this run?',
+    restoreBody:
+      'Messages, tool calls and approvals from later runs will be deleted. Commands already applied to the cluster are not undone. This cannot be undone.',
+    restoreConfirm: 'Restore',
+    restoreFailed: 'Could not restore the conversation',
     runFailed: 'the run failed',
     noStream: 'the server returned no stream',
     noClusterSelected: 'No cluster selected.',

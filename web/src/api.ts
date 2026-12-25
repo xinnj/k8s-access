@@ -410,6 +410,7 @@ export async function fetchConversations(
 
 export async function fetchConversation(id: string): Promise<{
   conversation: ConsoleConversation;
+  active_run?: boolean;
   messages: ConsoleMessage[];
   tool_runs: ToolRunDTO[];
   log_searches: LogSearchDTO[];
@@ -576,6 +577,14 @@ export async function deleteConversation(id: string): Promise<void> {
 export async function stopConversation(conversationId: string): Promise<void> {
   await api<void>(`/api/v1/me/assistant/conversations/${conversationId}/stop`, {
     method: 'POST',
+  });
+}
+
+/** Deletes everything after the run that starts with the given user message. */
+export async function rewindConversation(conversationId: string, runMessageId: string): Promise<void> {
+  await api<void>(`/api/v1/me/assistant/conversations/${conversationId}/rewind`, {
+    method: 'POST',
+    body: JSON.stringify({ run_message_id: runMessageId }),
   });
 }
 

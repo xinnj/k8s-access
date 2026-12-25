@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Tooltip, message } from 'antd';
-import { CheckOutlined, CopyOutlined } from '@ant-design/icons';
+import { CheckOutlined, CopyOutlined, RollbackOutlined } from '@ant-design/icons';
 import {
   copyText,
   type ConsoleMessage,
@@ -92,6 +92,10 @@ interface TranscriptProps {
   /** True while the assistant turn that produced the last trace is still running. */
   turnRunning?: boolean;
   onQuote?: (run: ToolRunDTO) => void;
+  /** Restore the conversation to the end of the run that starts with this message. */
+  onRestore?: (runMessageId: string) => void;
+  /** True while a run is active; restoring waits until it ends. */
+  restoreDisabled?: boolean;
 }
 
 /**
@@ -112,6 +116,8 @@ export default function Transcript({
   aiEnabled = false,
   turnRunning = false,
   onQuote,
+  onRestore,
+  restoreDisabled = false,
 }: TranscriptProps) {
   const t = useT();
   const { language } = useLanguage();
@@ -126,6 +132,23 @@ export default function Transcript({
     liveAsks,
   );
   const lastTraceId = [...items].reverse().find((item) => item.kind === 'trace')?.id ?? '';
+  // A run can be restored only when a later run exists to remove.
+  const restorable = new Set<string>();
+  let laterRun = false;
+  for (let index = items.length - 1; index >= 0; index--) {
+    const item = items[index];
+    if (item.kind !== 'message') continue;
+    const message = item.message;
+    if (
+      message.Role !== 'user' ||
+      message.ID.startsWith('pending-') ||
+      messageText(message.Content).trim() === ''
+    ) {
+      continue;
+    }
+    if (laterRun) restorable.add(message.ID);
+    laterRun = true;
+  }
   const needle = query.trim();
   const threadRef = useRef<HTMLDivElement | null>(null);
 
@@ -292,6 +315,19 @@ export default function Transcript({
                 <div className="console-bubble-meta">
                   <span className="console-bubble-time">{formatDateTime(message.CreatedAt, language)}</span>
                   <CopyMessageButton text={text} />
+                  {restorable.has(message.ID) && onRestore ? (
+                    <Tooltip title={t.transcript.restoreRun}>
+                      <button
+                        type="button"
+                        className="console-copy"
+                        aria-label={t.transcript.restoreRun}
+                        disabled={restoreDisabled}
+                        onClick={() => onRestore(message.ID)}
+                      >
+                        <RollbackOutlined />
+                      </button>
+                    </Tooltip>
+                  ) : null}
                 </div>
               </>
             ) : (

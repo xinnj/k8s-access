@@ -74,8 +74,6 @@ export const zhCN: Messages = {
     write: '读写：拥有只读权限，并可创建、更新和删除资源，包括 Secret。',
     execute:
       '执行：拥有只读权限，并可 exec、attach、端口转发，以及为 helm ls 列出 Secret。集群级授权可读取所有 Secret。',
-    skills: '技能：在控制台中使用管理员编写的排障技能。不增加集群权限。',
-    mcp: 'MCP：在控制台中使用管理员连接的 MCP 服务器。不增加集群权限。',
     'cluster-admin': '集群管理员：完整的集群级访问权限，请谨慎使用。',
     other: (profile: string) => `权限级别：${profile}`,
   },
@@ -290,11 +288,6 @@ export const zhCN: Messages = {
     namespaces: '命名空间',
     created: '创建时间',
     clusterScoped: '集群范围',
-    logSearch: '日志搜索',
-    skills: '技能',
-    skillsHelp: '允许用户组在此集群的控制台中使用管理员编写的技能。不增加 kubectl 或日志访问权限。集群范围。',
-    mcp: 'MCP',
-    mcpHelp: '允许用户组在此集群的控制台中使用管理员连接的 MCP 服务器。不增加 kubectl 或日志访问权限。',
   },
   clusters: {
     subtitle: '隧道或直连方式。引导一次后，由协调器持续同步托管的 RBAC。',
@@ -779,6 +772,7 @@ export const zhCN: Messages = {
     expand: '展开',
   },
   transcript: {
+    restoreRun: '恢复到此',
     copyFailed: '无法复制消息。',
     copyMessage: '复制消息',
     you: '您',
@@ -848,6 +842,8 @@ export const zhCN: Messages = {
     removeAttached: '移除附加的输出',
     inputAria: '命令或问题',
     stop: '停止',
+    stopTooltip: '停止（Esc）',
+    stopped: '已停止。',
     starting: '正在开始…',
     running: '运行中…',
     waiting: '等待中…',
@@ -880,6 +876,10 @@ export const zhCN: Messages = {
     lastSaved: (time: string) => `上次保存：${time}`,
   },
   consolePage: {
+    restoreTitle: '恢复到此轮结束？',
+    restoreBody: '之后轮次的消息、工具调用和授权将被删除。已应用到集群的命令不会撤销。此操作无法撤销。',
+    restoreConfirm: '恢复',
+    restoreFailed: '无法恢复该对话',
     runFailed: '运行失败',
     noStream: '服务器未返回数据流',
     noClusterSelected: '未选择集群。',

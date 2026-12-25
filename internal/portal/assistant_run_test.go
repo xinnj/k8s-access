@@ -135,6 +135,23 @@ func setupAssistantRunWith(t *testing.T, responses []provider.Response, results 
 	return ts, login, fakeProvider, fakeExecutor, created.Conversation.ID
 }
 
+// blockingTextProvider streams one text delta, then waits for the run context to end.
+type blockingTextProvider struct {
+	started chan struct{}
+	once    sync.Once
+}
+
+func (b *blockingTextProvider) Stream(ctx context.Context, _ provider.Request, onText func(string)) (*provider.Response, error) {
+	if onText != nil {
+		onText("partial answer")
+	}
+	b.once.Do(func() { close(b.started) })
+	<-ctx.Done()
+	return nil, ctx.Err()
+}
+
+func (b *blockingTextProvider) Ping(context.Context) error { return nil }
+
 func toolTurn(command string) provider.Response {
 	input, _ := json.Marshal(map[string]any{
 		"command": command, "read_output": true, "purpose": "check",
@@ -911,5 +928,114 @@ func TestChatRejectsInvalidLanguage(t *testing.T) {
 	}
 	if len(fakeProvider.requests) != 0 {
 		t.Fatalf("provider calls = %d, want none before the rejection", len(fakeProvider.requests))
+	}
+}
+
+func TestStopEmitsStoppedAndKeepsPartialText(t *testing.T) {
+	bp := &blockingTextProvider{started: make(chan struct{})}
+	ts := newAPITestServerWithDeps(t, func(cfg *Config) {
+		cfg.AssistantGatewayURL = "http://gateway.test/k8s-access/c"
+		cfg.AssistantExecutorSocket = "/tmp/exec.sock"
+	}, Dependencies{AssistantProvider: bp, AssistantExecutor: &recordingExecutor{}})
+	login := loginAdmin(t, ts.testServer)
+	ctx := context.Background()
+	admin, err := ts.db.GetUserByEmail(ctx, ts.cfg.DefaultAdminEmail)
+	if err != nil {
+		t.Fatalf("GetUserByEmail: %v", err)
+	}
+	cluster := seedAssistantCluster(t, ts, admin.ID, "stop-partial")
+	enableAssistant(t, ts)
+	create := ts.doJSON(t, http.MethodPost, "/api/v1/me/assistant/conversations", map[string]any{
+		"cluster_id": cluster.ID.String(),
+	}, login.CSRFToken)
+	if create.StatusCode != http.StatusCreated {
+		t.Fatalf("create conversation status = %d", create.StatusCode)
+	}
+	var created struct {
+		Conversation struct {
+			ID string `json:"id"`
+		} `json:"conversation"`
+	}
+	decodeJSON(t, create, &created)
+	conversationID := created.Conversation.ID
+
+	resp := startAssistantRun(t, ts, login, conversationID, "hello")
+	stream := newSSEStream(t, resp)
+	select {
+	case <-bp.started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("provider was never called")
+	}
+	stop := ts.doJSON(t, http.MethodPost,
+		"/api/v1/me/assistant/conversations/"+conversationID+"/stop", nil, login.CSRFToken)
+	_ = readBody(t, stop)
+	if stop.StatusCode != http.StatusNoContent {
+		t.Fatalf("stop status = %d, want 204", stop.StatusCode)
+	}
+	events := stream.collect(t)
+	finished := eventsOfTypeIn(events, "run_finished")
+	if len(finished) != 1 || finished[0].Reason != "stopped" {
+		t.Fatalf("run_finished = %+v, want one stopped event", finished)
+	}
+	messages, err := ts.db.ListMessages(ctx, mustUUID(t, conversationID))
+	if err != nil {
+		t.Fatalf("ListMessages: %v", err)
+	}
+	found := false
+	for _, message := range messages {
+		if message.Role == "assistant" && strings.Contains(string(message.Content), "partial answer") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("partial answer was not persisted: %+v", messages)
+	}
+}
+
+func TestRewindEndpoint(t *testing.T) {
+	ts, login, _, _, conversationID := setupAssistantRun(t, nil, nil)
+	ctx := context.Background()
+	convID := mustUUID(t, conversationID)
+	appendMsg := func(role, text string) *store.AssistantMessage {
+		t.Helper()
+		message, err := ts.db.AppendMessage(ctx, store.NewMessage{
+			ConversationID: convID, Role: role,
+			Content: json.RawMessage(`[{"type":"text","text":"` + text + `"}]`),
+		})
+		if err != nil {
+			t.Fatalf("AppendMessage: %v", err)
+		}
+		return message
+	}
+	firstUser := appendMsg("user", "first")
+	appendMsg("assistant", "first answer")
+	secondUser := appendMsg("user", "second")
+	secondAnswer := appendMsg("assistant", "second answer")
+
+	rewind := func(messageID string) (int, string) {
+		t.Helper()
+		resp := ts.doJSON(t, http.MethodPost,
+			"/api/v1/me/assistant/conversations/"+conversationID+"/rewind",
+			map[string]any{"run_message_id": messageID}, login.CSRFToken)
+		return resp.StatusCode, readBody(t, resp)
+	}
+	if status, _ := rewind(secondUser.ID.String()); status != http.StatusBadRequest {
+		t.Fatalf("last run status = %d, want 400", status)
+	}
+	if status, _ := rewind(secondAnswer.ID.String()); status != http.StatusBadRequest {
+		t.Fatalf("assistant message status = %d, want 400", status)
+	}
+	if status, body := rewind("not-a-uuid"); status != http.StatusBadRequest {
+		t.Fatalf("bad id status = %d, body = %s", status, body)
+	}
+	if status, body := rewind(firstUser.ID.String()); status != http.StatusNoContent {
+		t.Fatalf("rewind status = %d, body = %s", status, body)
+	}
+	messages, err := ts.db.ListMessages(ctx, convID)
+	if err != nil {
+		t.Fatalf("ListMessages: %v", err)
+	}
+	if len(messages) != 2 {
+		t.Fatalf("messages after rewind = %+v, want 2", messages)
 	}
 }

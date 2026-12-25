@@ -43,6 +43,8 @@ interface ComposerProps {
   /** True when the transcript holds a run still marked running (another tab, or before
    * a reload). Stop must stay reachable even though this tab has no stream to end. */
   hasRunningRun?: boolean;
+  /** True while the conversation search is open; Esc clears that first. */
+  searchOpen?: boolean;
   /** True while the live card shows a command streaming. A model turn can run a command,
    * and the composer must name that phase rather than "waiting for the assistant". */
   commandRunning?: boolean;
@@ -100,6 +102,7 @@ export default function Composer({
   mcpServers = [],
   status = null,
   hasRunningRun = false,
+  searchOpen = false,
   commandRunning = false,
   onSent,
   onWithdrawSent,
@@ -372,6 +375,27 @@ export default function Composer({
     }
   };
 
+  // Esc stops the active run from anywhere in the conversation. Open dialogs and
+  // dropdowns keep Esc for closing themselves; search and the skill menu close first.
+  useEffect(() => {
+    if (!conversationId || (!busy && !hasRunningRun)) return;
+    const onKey = (event: globalThis.KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.isComposing || event.repeat || event.defaultPrevented) return;
+      if (searchOpen || skillMenuOpen || stopping) return;
+      if (
+        document.querySelector(
+          '.ant-modal-wrap, .ant-dropdown:not(.ant-dropdown-hidden), .ant-select-dropdown:not(.ant-select-dropdown-hidden)',
+        )
+      ) {
+        return;
+      }
+      event.preventDefault();
+      void stop();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [busy, conversationId, hasRunningRun, searchOpen, skillMenuOpen, stopping]);
+
   const post = async (
     path: string,
     body: unknown,
@@ -406,6 +430,9 @@ export default function Composer({
     const trackFinish = (event: ConsoleEvent) => {
       if (event.type === 'run_finished' || event.type === 'command_finished' || event.type === 'command_denied') {
         finished = true;
+      }
+      if (event.type === 'run_finished' && event.reason === 'stopped') {
+        setNotice(t.composer.stopped);
       }
       onEvent(event);
     };
@@ -674,9 +701,11 @@ export default function Composer({
         {/* One right-aligned group: Stop sits immediately left of the primary button. */}
         <div className="console-actions">
           {(busy || hasRunningRun) && conversationId ? (
-            <Button loading={stopping} onClick={() => void stop()}>
-              {t.composer.stop}
-            </Button>
+            <Tooltip title={t.composer.stopTooltip}>
+              <Button loading={stopping} onClick={() => void stop()}>
+                {t.composer.stop}
+              </Button>
+            </Tooltip>
           ) : null}
           <Button
             type="primary"

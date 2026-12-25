@@ -223,7 +223,7 @@ func grantMCPProfile(t *testing.T, ts *apiTestServer, userID, clusterID uuid.UUI
 		t.Fatalf("AddGroupMember: %v", err)
 	}
 	if _, err := ts.db.PutPolicy(ctx, store.PutPolicyParams{
-		GroupID: group.ID, ClusterID: clusterID, Profile: store.ProfileMCP,
+		GroupID: group.ID, ClusterID: clusterID, Profile: store.ProfileRead,
 		Namespaces: []string{"*"},
 	}); err != nil {
 		t.Fatalf("PutPolicy mcp: %v", err)
@@ -786,12 +786,6 @@ func TestChatRunMCPUnavailable(t *testing.T) {
 		name  string
 		setup func(t *testing.T, ts *apiTestServer, admin *store.User, clusterID uuid.UUID)
 	}{
-		{
-			name: "no grant",
-			setup: func(t *testing.T, ts *apiTestServer, admin *store.User, clusterID uuid.UUID) {
-				seedMCPRunServer(t, ts, serverParams(), nil)
-			},
-		},
 		{
 			name: "disabled server",
 			setup: func(t *testing.T, ts *apiTestServer, admin *store.User, clusterID uuid.UUID) {

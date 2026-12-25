@@ -433,7 +433,7 @@ func (s *Server) handleUserClusterSkills(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	user := userFrom(r.Context())
-	allowed, err := s.skillsAccessFor(r.Context(), user.ID, clusterID)
+	allowed, err := s.capabilityAccessFor(r.Context(), user, clusterID)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "could not load skills")
 		return

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -68,10 +69,10 @@ type ToolRun struct {
 	FinishReason string
 	// Purpose is the model's one-sentence description of the command, shown as the card
 	// title. A typed command has none.
-	Purpose   string
-	CreatedAt time.Time
-	StartedAt    *time.Time
-	FinishedAt   *time.Time
+	Purpose    string
+	CreatedAt  time.Time
+	StartedAt  *time.Time
+	FinishedAt *time.Time
 }
 
 // NewToolRun describes a tool run to create.
@@ -264,6 +265,138 @@ func (db *DB) AppendMessage(ctx context.Context, p NewMessage) (*AssistantMessag
 		return nil, fmt.Errorf("touch conversation: %w", err)
 	}
 	return message, nil
+}
+
+// ErrNotRunMessage is returned when a rewind target is not a real user message that
+// starts a run. ErrNothingToRewind is returned when no later run exists to remove.
+var (
+	ErrNotRunMessage   = errors.New("message does not start a run")
+	ErrNothingToRewind = errors.New("nothing to rewind")
+)
+
+type messageTextBlock struct {
+	Type string `json:"type"`
+	Text string `json:"text"`
+}
+
+// isUserRunMessage reports whether a stored message is a real user input that starts a
+// run. Tool results also use role "user" but carry tool_result blocks.
+func isUserRunMessage(message AssistantMessage) bool {
+	if message.Role != "user" {
+		return false
+	}
+	var blocks []messageTextBlock
+	if err := json.Unmarshal(message.Content, &blocks); err != nil {
+		return false
+	}
+	for _, block := range blocks {
+		if block.Type == "text" && strings.TrimSpace(block.Text) != "" {
+			return true
+		}
+	}
+	return false
+}
+
+// RewindConversation keeps the conversation through the run that starts with
+// runMessageID (including a typed command's output card) and deletes every later
+// message, tool run, log search, MCP call and allow-similar rule. The caller must ensure no run is active for the conversation.
+func (db *DB) RewindConversation(ctx context.Context, conversationID, runMessageID uuid.UUID) error {
+	tx, err := db.Pool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("begin rewind: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	var exists bool
+	if err := tx.QueryRow(ctx,
+		`SELECT true FROM assistant_conversations WHERE id = $1 FOR UPDATE`,
+		conversationID).Scan(&exists); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrNotFound
+		}
+		return fmt.Errorf("lock conversation: %w", err)
+	}
+
+	rows, err := tx.Query(ctx, `
+		SELECT id, conversation_id, role, content, seq, created_at
+		FROM assistant_messages
+		WHERE conversation_id = $1
+		ORDER BY seq`, conversationID)
+	if err != nil {
+		return fmt.Errorf("list messages: %w", err)
+	}
+	var messages []AssistantMessage
+	for rows.Next() {
+		var message AssistantMessage
+		if err := rows.Scan(&message.ID, &message.ConversationID, &message.Role,
+			&message.Content, &message.Seq, &message.CreatedAt); err != nil {
+			rows.Close()
+			return fmt.Errorf("scan message: %w", err)
+		}
+		messages = append(messages, message)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("list messages: %w", err)
+	}
+
+	target := -1
+	for i := range messages {
+		if messages[i].ID == runMessageID {
+			target = i
+			break
+		}
+	}
+	if target == -1 {
+		return ErrNotFound
+	}
+	if !isUserRunMessage(messages[target]) {
+		return ErrNotRunMessage
+	}
+	next := -1
+	for i := target + 1; i < len(messages); i++ {
+		if isUserRunMessage(messages[i]) {
+			next = i
+			break
+		}
+	}
+	if next == -1 || next == 0 {
+		return ErrNothingToRewind
+	}
+	// Cut at the next user message, not at the target run's last message. A typed
+	// command has a user message but no assistant message after its tool run, so its
+	// card must stay even though the tool row is newer than every kept message.
+	cutoff := messages[next].CreatedAt
+
+	if _, err := tx.Exec(ctx, `
+		DELETE FROM assistant_messages
+		WHERE conversation_id = $1 AND seq >= $2`,
+		conversationID, messages[next].Seq); err != nil {
+		return fmt.Errorf("delete messages: %w", err)
+	}
+	for _, table := range []string{"assistant_tool_runs", "assistant_log_searches", "assistant_mcp_calls"} {
+		if _, err := tx.Exec(ctx,
+			`DELETE FROM `+table+` WHERE conversation_id = $1 AND created_at >= $2`,
+			conversationID, cutoff); err != nil {
+			return fmt.Errorf("delete %s: %w", table, err)
+		}
+	}
+	if _, err := tx.Exec(ctx, `
+		DELETE FROM assistant_conversation_allow_rules
+		WHERE conversation_id = $1 AND created_at >= $2`,
+		conversationID, cutoff); err != nil {
+		return fmt.Errorf("delete allow rules: %w", err)
+	}
+	if _, err := tx.Exec(ctx, `
+		UPDATE assistant_conversations
+		SET last_activity_at = now(), updated_at = now()
+		WHERE id = $1`, conversationID); err != nil {
+		return fmt.Errorf("touch conversation: %w", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("commit rewind: %w", err)
+	}
+	return nil
 }
 
 // DeleteMessage removes one message. A canceled typed command deletes the line that

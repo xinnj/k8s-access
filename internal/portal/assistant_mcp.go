@@ -97,7 +97,7 @@ func (c *runMCPCaller) Close() {
 // mcpToolFor prepares the MCP tools and prompt catalog for one run. It mirrors
 // skillToolFor: no grant or no effective server with tools yields nil.
 func (s *Server) mcpToolFor(ctx context.Context, user *store.User, conversation *store.Conversation) (*assistant.MCPTool, []assistant.MCPContext, error) {
-	allowed, err := s.mcpAccessFor(ctx, user.ID, conversation.ClusterID)
+	allowed, err := s.capabilityAccessFor(ctx, user, conversation.ClusterID)
 	if err != nil || !allowed {
 		return nil, nil, err
 	}
