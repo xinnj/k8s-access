@@ -230,3 +230,21 @@ func TestRelevancePromptAsksForOneWord(t *testing.T) {
 		t.Fatalf("relevance prompt does not ask for one word:\n%s", RelevancePrompt)
 	}
 }
+
+func TestSystemPromptStatesTurnBudget(t *testing.T) {
+	prompt := SystemPrompt(PromptContext{UserDisplayName: "Li", ClusterName: "prod", MaxTurns: 12})
+	if !strings.Contains(prompt, "at most 12 tool turns") {
+		t.Fatalf("prompt does not state the configured turn budget:\n%s", prompt)
+	}
+	def := SystemPrompt(PromptContext{UserDisplayName: "Li", ClusterName: "prod"})
+	if !strings.Contains(def, "at most 20 tool turns") {
+		t.Fatalf("prompt does not state the default turn budget:\n%s", def)
+	}
+	mcp := SystemPrompt(PromptContext{
+		UserDisplayName: "Li", ClusterName: "prod", MaxTurns: MaxTurnsWithMCP,
+		MCP: []MCPContext{{Name: "support", Tools: []string{"ask_agent"}}},
+	})
+	if !strings.Contains(mcp, "30-turn cap") {
+		t.Fatalf("MCP guidance does not use the run's turn budget:\n%s", mcp)
+	}
+}

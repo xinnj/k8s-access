@@ -228,6 +228,12 @@ and `config` for everyone, stay rejected. The system prompt describes the user's
 as Kubernetes capabilities (read/write/exec/list secrets per namespace) rather than by
 profile name.
 
+A chat run is capped at a number of tool turns (20 by default, 30 when MCP tools are
+offered). When the cap is reached before the model answers, the console appends a short
+notice naming the limit instead of stopping silently; the next message continues from
+the same history. Set `assistant.maxTurns` in the chart values (env
+`ASSISTANT_MAX_TURNS`) to override the cap; the system prompt states the same budget.
+
 Warning: a cluster-wide `execute` grant (`*`) can list Secrets in every namespace,
 including the platform's provisioner and impersonator token Secrets in `kube-system`.
 Treat execute on `*` as cluster-admin-equivalent.

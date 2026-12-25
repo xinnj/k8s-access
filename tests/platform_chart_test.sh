@@ -181,6 +181,13 @@ scenario_assistant_sidecar() {
   # the gateway through the same https address user kubeconfigs use.
   assert_contains "portal reaches the gateway over https" "ASSISTANT_GATEWAY_URL=https://platform.example.test/k8s-access/c" "$portal_env"
   assert_not_contains "gateway URL is not plain http" "ASSISTANT_GATEWAY_URL=http://" "$portal_env"
+  assert_not_contains "no turn override by default" "ASSISTANT_MAX_TURNS" "$portal_env"
+
+  # Setting assistant.maxTurns passes the turn budget to the portal.
+  d=$(new_tmp)
+  render --set assistant.maxTurns=42 >"$d/manifest.yaml"
+  portal_env=$(yq 'select(.kind=="Deployment" and .metadata.name=="k8s-access-portal") | .spec.template.spec.containers[] | select(.name=="portal") | .env[] | .name + "=" + (.value // "")' "$d/manifest.yaml" | tr '\n' ' ')
+  assert_contains "assistant.maxTurns reaches the portal" "ASSISTANT_MAX_TURNS=42" "$portal_env"
 }
 
 scenario_manage_sidecar() {

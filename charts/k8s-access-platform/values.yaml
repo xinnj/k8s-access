@@ -81,6 +81,9 @@ localCluster:
 assistant:
   executorDir: /var/run/k8s-access-executor
   executorSocket: /var/run/k8s-access-executor/executor.sock
+  # -- Maximum tool turns for one chat run. 0 uses the portal default (20, or 30 when
+  # MCP tools are offered).
+  maxTurns: 0
   executorResources:
     requests:
       cpu: 25m

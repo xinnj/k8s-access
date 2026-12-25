@@ -113,6 +113,10 @@ spec:
             {{- end }}
             - name: ASSISTANT_EXECUTOR_SOCKET
               value: {{ .Values.assistant.executorSocket | quote }}
+            {{- if .Values.assistant.maxTurns }}
+            - name: ASSISTANT_MAX_TURNS
+              value: {{ .Values.assistant.maxTurns | quote }}
+            {{- end }}
             - name: ASSISTANT_GATEWAY_URL
               {{- /* kubectl never sends a bearer token over plain http, so the sidecar must
                      reach the gateway through the same https address user kubeconfigs use. */}}

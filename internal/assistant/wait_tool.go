@@ -14,7 +14,6 @@ const (
 	maxWaitSeconds      = 60
 	defaultMaxWaits     = 10
 	defaultMaxWaitTotal = 5 * time.Minute
-	maxTurnsWithMCP     = 20
 )
 
 const waitInvalidInput = "invalid wait input: seconds must be between 1 and 60"

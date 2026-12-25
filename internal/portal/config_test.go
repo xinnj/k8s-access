@@ -272,3 +272,35 @@ func TestLoadConfigManageProxy(t *testing.T) {
 		t.Fatal("LoadConfig accepted an invalid HEADLAMP_URL")
 	}
 }
+
+func TestLoadConfigAssistantMaxTurns(t *testing.T) {
+	base := func() map[string]string {
+		return map[string]string{
+			"DATABASE_URL":           "postgres://example",
+			"DEFAULT_ADMIN_PASSWORD": "initial-password-123",
+		}
+	}
+	cfg, err := LoadConfig(env(base()))
+	if err != nil {
+		t.Fatalf("LoadConfig: %v", err)
+	}
+	if cfg.AssistantMaxTurns != 0 {
+		t.Fatalf("AssistantMaxTurns = %d, want 0 (unset uses the assistant default)", cfg.AssistantMaxTurns)
+	}
+	values := base()
+	values["ASSISTANT_MAX_TURNS"] = "7"
+	cfg, err = LoadConfig(env(values))
+	if err != nil {
+		t.Fatalf("LoadConfig: %v", err)
+	}
+	if cfg.AssistantMaxTurns != 7 {
+		t.Fatalf("AssistantMaxTurns = %d, want 7", cfg.AssistantMaxTurns)
+	}
+	for _, bad := range []string{"0", "-3", "abc"} {
+		values := base()
+		values["ASSISTANT_MAX_TURNS"] = bad
+		if _, err := LoadConfig(env(values)); err == nil {
+			t.Errorf("LoadConfig accepted ASSISTANT_MAX_TURNS=%q", bad)
+		}
+	}
+}

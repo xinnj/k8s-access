@@ -267,7 +267,7 @@ func TestWaitCancelledByStop(t *testing.T) {
 
 func TestRunAgentMaxTurnsWithMCP(t *testing.T) {
 	responses := func() []provider.Response {
-		list := make([]provider.Response, 20)
+		list := make([]provider.Response, MaxTurnsWithMCP)
 		for i := range list {
 			list[i] = provider.Response{
 				StopReason: "tool_use",
@@ -287,8 +287,8 @@ func TestRunAgentMaxTurnsWithMCP(t *testing.T) {
 		if err != nil {
 			t.Fatalf("RunAgent: %v", err)
 		}
-		if len(fake.requests) != 20 {
-			t.Fatalf("provider calls = %d, want 20", len(fake.requests))
+		if len(fake.requests) != MaxTurnsWithMCP {
+			t.Fatalf("provider calls = %d, want %d", len(fake.requests), MaxTurnsWithMCP)
 		}
 	})
 
@@ -298,8 +298,8 @@ func TestRunAgentMaxTurnsWithMCP(t *testing.T) {
 		if err != nil {
 			t.Fatalf("RunAgent: %v", err)
 		}
-		if len(fake.requests) != 8 {
-			t.Fatalf("provider calls = %d, want 8", len(fake.requests))
+		if len(fake.requests) != DefaultMaxTurns {
+			t.Fatalf("provider calls = %d, want %d", len(fake.requests), DefaultMaxTurns)
 		}
 	})
 

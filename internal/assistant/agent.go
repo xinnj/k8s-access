@@ -103,6 +103,31 @@ type ToolSink interface {
 	Finish(ctx context.Context, toolRunID string, result ExecResult, output string, interrupted bool, reason string) error
 }
 
+const (
+	// DefaultMaxTurns is the tool-turn cap for one chat run without MCP tools. One turn
+	// is one model response plus its tool calls.
+	DefaultMaxTurns = 20
+	// MaxTurnsWithMCP is the tool-turn cap when MCP tools are offered: polling an
+	// asynchronous MCP tool with wait and a status call needs more turns.
+	MaxTurnsWithMCP = 30
+)
+
+// TurnBudget resolves the turn cap for a run: a positive configured value wins;
+// otherwise the default, raised when MCP tools are offered.
+func TurnBudget(configured int, mcpOffered bool) int {
+	if configured > 0 {
+		return configured
+	}
+	if mcpOffered {
+		return MaxTurnsWithMCP
+	}
+	return DefaultMaxTurns
+}
+
+// turnLimitNotice tells the user the run stopped at the turn cap before the model gave
+// a final answer. The conversation history is kept, so a new message continues from here.
+const turnLimitNotice = "I reached the limit of %d tool turns and stopped before giving a final answer. Send another message if you want me to continue."
+
 // AgentConfig configures one agent run.
 type AgentConfig struct {
 	Provider  provider.Provider
@@ -175,19 +200,14 @@ func RunAgent(ctx context.Context, cfg AgentConfig) ([]provider.Message, error) 
 		tools = append(tools, waitToolDefinition())
 	}
 	tools = append(tools, mcpTools...)
-	maxTurns := cfg.MaxTurns
-	if maxTurns <= 0 {
-		maxTurns = 8
-		if mcpOfferedCount > 0 {
-			maxTurns = maxTurnsWithMCP
-		}
-	}
+	maxTurns := TurnBudget(cfg.MaxTurns, mcpOfferedCount > 0)
 	searches := 0
 	mcpCalls := 0
 	var skillState skillLoadState
 	var waits waitState
 	var questions questionState
 	logSearchUnavailable := false
+	exhaustedTurns := false
 
 	for turn := 0; turn < maxTurns; turn++ {
 		response, err := cfg.Provider.Stream(ctx, provider.Request{
@@ -258,6 +278,11 @@ func RunAgent(ctx context.Context, cfg AgentConfig) ([]provider.Message, error) 
 		toolMessage := provider.Message{Role: "user", Content: results}
 		messages = append(messages, toolMessage)
 		added = append(added, toolMessage)
+		if turn == maxTurns-1 {
+			// The model asked for tools on its last allowed turn, so it never got to
+			// answer. The loop ends below; the notice tells the user why.
+			exhaustedTurns = true
+		}
 	}
 	// A model can call search_logs even when it was not offered (for example after asking
 	// for logs without a log-search grant). If it then returns no prose, the user would see
@@ -271,6 +296,18 @@ func RunAgent(ctx context.Context, cfg AgentConfig) ([]provider.Message, error) 
 		}
 		messages = append(messages, fallbackMessage)
 		added = append(added, fallbackMessage)
+	}
+	// Hitting the cap must not look like a finished answer: say so, and keep the
+	// conversation open so another message can continue from the same history.
+	if exhaustedTurns {
+		notice := fmt.Sprintf(turnLimitNotice, maxTurns)
+		emit(Event{Type: "text_delta", Text: notice})
+		noticeMessage := provider.Message{
+			Role:    "assistant",
+			Content: []provider.Block{{Type: "text", Text: notice}},
+		}
+		messages = append(messages, noticeMessage)
+		added = append(added, noticeMessage)
 	}
 	emit(Event{Type: "run_finished"})
 	return added, nil

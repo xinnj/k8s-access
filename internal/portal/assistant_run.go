@@ -205,7 +205,13 @@ func (s *Server) startChatRun(w http.ResponseWriter, r *http.Request,
 			defer closer.Close()
 		}
 	}
-	systemPrompt := assistant.SystemPrompt(s.promptContext(ctx, user, conversation, logTool, language, skillCatalog, selected, mcpCatalog))
+	// The same turn budget bounds the run and is stated in the prompt so the model can
+	// plan within it: ASSISTANT_MAX_TURNS when set, otherwise the assistant default.
+	mcpOffered := mcpTool != nil && len(mcpTool.Servers) > 0
+	turnBudget := assistant.TurnBudget(s.cfg.AssistantMaxTurns, mcpOffered)
+	prompt := s.promptContext(ctx, user, conversation, logTool, language, skillCatalog, selected, mcpCatalog)
+	prompt.MaxTurns = turnBudget
+	systemPrompt := assistant.SystemPrompt(prompt)
 	messages, err := s.conversationMessages(ctx, conversation.ID)
 	if err != nil {
 		emit(assistant.Event{Type: "error", Reason: "could not load the conversation"})
@@ -270,6 +276,7 @@ func (s *Server) startChatRun(w http.ResponseWriter, r *http.Request,
 		Ask:           &assistant.AskUserTool{Asker: asker, ConversationID: conversation.ID.String()},
 		Policy:        s.commandPolicyFor(ctx, user.ID, conversation.ClusterID),
 		Emit:          emit,
+		MaxTurns:      turnBudget,
 		MaxTokens:     maxTokens,
 		Timeout:       runLimits.Timeout,
 		FollowTimeout: runLimits.FollowTimeout,

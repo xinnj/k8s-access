@@ -55,6 +55,9 @@ type Config struct {
 	AssistantGatewayURL string
 	// AssistantExecutorSocket is the unix socket of the executor sidecar.
 	AssistantExecutorSocket string
+	// AssistantMaxTurns caps the tool turns of one chat run; zero uses the assistant's
+	// default (20, or 30 when MCP tools are offered).
+	AssistantMaxTurns int
 
 	OIDCIssuerURL             string
 	OIDCClientID              string
@@ -174,6 +177,13 @@ func LoadConfig(getenv func(string) string) (Config, error) {
 	cfg.PublicURL = strings.TrimRight(strings.TrimSpace(getenv("PUBLIC_URL")), "/")
 	cfg.AssistantGatewayURL = strings.TrimRight(strings.TrimSpace(getenv("ASSISTANT_GATEWAY_URL")), "/")
 	cfg.AssistantExecutorSocket = strings.TrimSpace(getenv("ASSISTANT_EXECUTOR_SOCKET"))
+	if value := strings.TrimSpace(getenv("ASSISTANT_MAX_TURNS")); value != "" {
+		turns, err := strconv.Atoi(value)
+		if err != nil || turns < 1 {
+			return Config{}, fmt.Errorf("ASSISTANT_MAX_TURNS must be a positive integer: %q", value)
+		}
+		cfg.AssistantMaxTurns = turns
+	}
 	cfg.OIDCPublicURL = cfg.PublicURL
 	cfg.OIDCRedirectURL = strings.TrimSpace(getenv("OIDC_REDIRECT_URL"))
 	cfg.OIDCPostLogoutRedirectURL = strings.TrimSpace(getenv("OIDC_POST_LOGOUT_REDIRECT_URL"))
