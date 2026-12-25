@@ -726,6 +726,8 @@ export const en = {
     aria: 'Confirm command',
     title: 'Approve this command?',
     approve: 'Approve',
+    allowSimilar: 'Allow all similar',
+    allowSimilarHint: 'Also allows similar commands in this conversation',
   },
   questionCard: {
     aria: 'Assistant question',
@@ -775,6 +777,8 @@ export const en = {
       'The assistant wants to call an external MCP tool on this cluster. Approve to run it once, or deny to skip it.',
     deny: 'Deny',
     approve: 'Approve',
+    allowSimilar: 'Allow all similar',
+    allowSimilarHint: 'Also allows similar calls to this tool in this conversation',
   },
   commandCard: {
     bytes: (count: string) => `${count} bytes`,

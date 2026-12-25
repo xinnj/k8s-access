@@ -35,6 +35,9 @@ type ParsedCommand struct {
 	// Follow is true when the command streams (logs -f, get -w). Follow commands are
 	// display-only and use the long timeout, so detection must accept every pflag form.
 	Follow bool
+	// SimilarityKey identifies similar mutations for the allow-similar rule: same tool,
+	// verb, resource and namespace. Empty for read-only commands and uncertain parses.
+	SimilarityKey string
 }
 
 // classificationName is the stored name for a verdict kind; the client draws a live card
@@ -166,7 +169,8 @@ func ParseCommandWithPolicy(command string, policy CommandPolicy) (*ParsedComman
 		}
 		return &ParsedCommand{
 			Tool: tool, Args: args,
-			Verdict: Verdict{Kind: KindMutation, Reason: reason},
+			Verdict:       Verdict{Kind: KindMutation, Reason: reason},
+			SimilarityKey: commandSimilarityKey(tool, args, verbIndex),
 		}, nil
 	}
 
@@ -188,7 +192,16 @@ func ParseCommandWithPolicy(command string, policy CommandPolicy) (*ParsedComman
 			}
 		}
 	}
-	return &ParsedCommand{Tool: tool, Args: args, Verdict: verdict, Follow: detectFollow(args)}, nil
+	return &ParsedCommand{Tool: tool, Args: args, Verdict: verdict, Follow: detectFollow(args), SimilarityKey: similarityKeyFor(verdict, certain, tool, args, verbIndex)}, nil
+}
+
+// similarityKeyFor returns the similarity key only for a certainly parsed mutation; a
+// read-only command or an uncertain parse has no key, so no rule can match it.
+func similarityKeyFor(verdict Verdict, certain bool, tool string, args []string, verbIndex int) string {
+	if !certain || verdict.Kind != KindMutation {
+		return ""
+	}
+	return commandSimilarityKey(tool, args, verbIndex)
 }
 
 // hasInteractiveFlag reports whether -i/--stdin or -t/--tty appears in the verb's
@@ -481,6 +494,19 @@ func flagTakesValue(flag string) bool {
 		"--sort-by", "--template", "--subresource", "--chunk-size", "--wait-for",
 		"--for", "--timeout", "--grace-period", "--limit-bytes", "--pod-running-timeout",
 		"--max-log-requests", "--revision", "--version":
+		return true
+	case "-f", "--filename", "-p", "--patch", "--type", "--replicas", "-k", "--kustomize",
+		"--image", "--from-literal", "--from-file", "--from-env-file", "--overrides",
+		"--cascade", "--resource-version", "--current-replicas", "--field-manager",
+		"--dry-run", "--image-pull-policy", "--restart", "--port", "--target-port",
+		"--protocol", "--node-port", "--to-revision":
+		return true
+	case "--set", "--set-string", "--set-file", "--values", "--description", "--history-max",
+		"--ca-file", "--cert-file", "--key-file", "--keyring", "--post-renderer",
+		"--post-renderer-args", "--api-versions", "--kube-version", "--registry-config",
+		"--repository-cache", "--repository-config",
+		"--request-timeout", "-v", "--v", "--vmodule", "--cache-dir", "--tls-server-name",
+		"--burst-limit", "--qps":
 		return true
 	}
 	return false

@@ -118,6 +118,7 @@ test('a mutation shows a confirmation card with the exact command', async ({ pag
   await expect(card).toBeVisible();
   await expect(card).toContainText('kubectl delete pod web-0');
   await expect(card.getByRole('button', { name: 'Approve' })).toBeVisible();
+  await expect(card.getByRole('button', { name: 'Allow all similar' })).toBeVisible();
   await expect(card.getByRole('button', { name: 'Cancel' })).toBeVisible();
 });
 
@@ -131,6 +132,21 @@ test('approve posts the decision for the run', async ({ page }) => {
   await page.getByRole('alertdialog').getByRole('button', { name: 'Approve' }).click();
   const body = JSON.parse((await decision).postData() || '{}');
   expect(body.decision).toBe('approve');
+});
+
+test('allow all similar posts approve_similar for the run', async ({ page }) => {
+  await signedIn(page);
+  const decision = page.waitForRequest(
+    (request) =>
+      request.method() === 'POST' && request.url().includes('/tool-runs/run1/decision'),
+  );
+  await startMutation(page);
+  await page
+    .getByRole('alertdialog')
+    .getByRole('button', { name: 'Allow all similar' })
+    .click();
+  const body = JSON.parse((await decision).postData() || '{}');
+  expect(body.decision).toBe('approve_similar');
 });
 
 test('cancel posts the decision and returns the command to the composer', async ({ page }) => {

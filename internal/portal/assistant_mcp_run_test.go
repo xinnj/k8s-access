@@ -655,7 +655,7 @@ func TestChatRunMCPConfirmationApproveDenyExpire(t *testing.T) {
 
 		badDecision := ts.doJSON(t, http.MethodPost, mcpDecisionPath(conversationID, callID),
 			map[string]any{"decision": "maybe"}, login.CSRFToken)
-		expectErrorResp(t, badDecision, http.StatusBadRequest, "decision must be approve or deny")
+		expectErrorResp(t, badDecision, http.StatusBadRequest, "decision must be approve, deny or approve_similar")
 
 		unknownCall := ts.doJSON(t, http.MethodPost, mcpDecisionPath(conversationID, uuid.NewString()),
 			map[string]any{"decision": "approve"}, login.CSRFToken)
@@ -1035,14 +1035,14 @@ func TestMCPCallerEvictsSessionAfterFailedCall(t *testing.T) {
 func TestRunMCPConfirmerApprovalReason(t *testing.T) {
 	for _, tc := range []struct {
 		name       string
-		decision   bool
+		decision   confirmationDecision
 		wantReason string
 	}{
-		{name: "approve", decision: true, wantReason: "approved"},
-		{name: "deny", decision: false, wantReason: "denied"},
+		{name: "approve", decision: decisionApprove, wantReason: "approved"},
+		{name: "deny", decision: decisionDeny, wantReason: "denied"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			handle := &runHandle{pending: make(map[string]chan bool)}
+			handle := &runHandle{pending: make(map[string]chan confirmationDecision)}
 			confirmer := &runMCPConfirmer{handle: handle}
 			type confirmResult struct {
 				approved bool
@@ -1063,9 +1063,10 @@ func TestRunMCPConfirmerApprovalReason(t *testing.T) {
 				time.Sleep(5 * time.Millisecond)
 			}
 			result := <-done
-			if result.err != nil || result.approved != tc.decision || result.reason != tc.wantReason {
+			wantApproved := tc.decision != decisionDeny
+			if result.err != nil || result.approved != wantApproved || result.reason != tc.wantReason {
 				t.Fatalf("Confirm = approved %v, reason %q, err %v; want %v and %q",
-					result.approved, result.reason, result.err, tc.decision, tc.wantReason)
+					result.approved, result.reason, result.err, wantApproved, tc.wantReason)
 			}
 		})
 	}

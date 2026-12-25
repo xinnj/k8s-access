@@ -597,3 +597,24 @@ func TestAgentExecWithPolicyDeniedDoesNotRun(t *testing.T) {
 		t.Fatalf("exec calls = %d, want 0", len(executorFake.requests))
 	}
 }
+
+func TestAgentConfirmRequestCarriesSimilarityKey(t *testing.T) {
+	providerFake := &fakeProvider{responses: []provider.Response{
+		{StopReason: "tool_use", Content: []provider.Block{{
+			Type: "tool_call", ToolCallID: "c1", ToolName: "run_command",
+			Input: json.RawMessage(`{"command":"kubectl delete pod web-0 -n default","read_output":false}`),
+		}}},
+		{StopReason: "end_turn", Content: []provider.Block{{Type: "text", Text: "done"}}},
+	}}
+	confirmer := &fakeConfirmer{approved: true}
+	if _, err := RunAgent(context.Background(), AgentConfig{
+		Provider: providerFake, Executor: &fakeExecutor{result: ExecResult{ExitCode: 0}},
+		Confirmer: confirmer, Tools: &fakeSink{}, Emit: func(Event) {},
+		Messages: []provider.Message{{Role: "user", Content: []provider.Block{{Type: "text", Text: "delete pod"}}}},
+	}); err != nil {
+		t.Fatalf("RunAgent: %v", err)
+	}
+	if len(confirmer.calls) != 1 || confirmer.calls[0].SimilarityKey != "cmd:kubectl|delete|pod|default" {
+		t.Fatalf("confirm calls = %+v", confirmer.calls)
+	}
+}

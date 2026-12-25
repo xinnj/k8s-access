@@ -75,6 +75,13 @@ type MCPConfirmer interface {
 	Confirm(ctx context.Context, req MCPConfirmRequest) (approved bool, reason string, err error)
 }
 
+// MCPAllowance is optionally implemented by a confirmer to report calls the conversation
+// already allows. runMCPCall then skips the confirmation event and the Confirmer call
+// and runs the call directly.
+type MCPAllowance interface {
+	Allowed(ctx context.Context, server, tool string) bool
+}
+
 // MCPTool configures the MCP server tools for one agent run.
 type MCPTool struct {
 	ConversationID string
@@ -129,6 +136,12 @@ func runMCPCall(ctx context.Context, cfg AgentConfig, call provider.Block, offer
 	// context would make the store's UPDATE fail and leave the row running.
 	finishCtx := context.WithoutCancel(ctx)
 	autoRun := server.AutoRun || tool.ReadOnly
+	allowed := false
+	if !autoRun && cfg.MCP.Confirmer != nil {
+		if allowance, ok := cfg.MCP.Confirmer.(MCPAllowance); ok {
+			allowed = allowance.Allowed(ctx, server.Name, tool.Name)
+		}
+	}
 	id := ""
 	if autoRun {
 		if sink != nil {
@@ -149,31 +162,33 @@ func runMCPCall(ctx context.Context, cfg AgentConfig, call provider.Block, offer
 				return toolResult(call.ToolCallID, fmt.Sprintf("could not record MCP tool call: %v", err), true)
 			}
 		}
-		emit(Event{
-			Type: "mcp_confirmation_required", ConversationID: cfg.MCP.ConversationID,
-			ToolCallID: call.ToolCallID, MCPCallID: id, Server: server.Name, Tool: tool.Name,
-			Arguments: string(args),
-		})
-		approved, reason, err := cfg.MCP.Confirmer.Confirm(ctx, MCPConfirmRequest{
-			CallID: id, ToolCallID: call.ToolCallID, Server: server.Name, Tool: tool.Name,
-			Arguments: args,
-		})
-		if err != nil {
-			if ctx.Err() != nil {
-				return finishMCPInterrupted(finishCtx, sink, call, id, server, tool, emit)
-			}
-			reason := finishMCPFailed(finishCtx, sink, call, id, server, tool, err.Error(), emit)
-			return toolResult(call.ToolCallID, "confirmation failed: "+reason, true)
-		}
-		if !approved {
-			if sink != nil {
-				_ = sink.Finish(finishCtx, id, "denied", false, "", reason)
-			}
+		if !allowed {
 			emit(Event{
-				Type: "mcp_call_finished", ToolCallID: call.ToolCallID, MCPCallID: id,
-				Server: server.Name, Tool: tool.Name, Status: "denied", Reason: reason,
+				Type: "mcp_confirmation_required", ConversationID: cfg.MCP.ConversationID,
+				ToolCallID: call.ToolCallID, MCPCallID: id, Server: server.Name, Tool: tool.Name,
+				Arguments: string(args),
 			})
-			return toolResult(call.ToolCallID, "user denied", true)
+			approved, reason, err := cfg.MCP.Confirmer.Confirm(ctx, MCPConfirmRequest{
+				CallID: id, ToolCallID: call.ToolCallID, Server: server.Name, Tool: tool.Name,
+				Arguments: args,
+			})
+			if err != nil {
+				if ctx.Err() != nil {
+					return finishMCPInterrupted(finishCtx, sink, call, id, server, tool, emit)
+				}
+				reason := finishMCPFailed(finishCtx, sink, call, id, server, tool, err.Error(), emit)
+				return toolResult(call.ToolCallID, "confirmation failed: "+reason, true)
+			}
+			if !approved {
+				if sink != nil {
+					_ = sink.Finish(finishCtx, id, "denied", false, "", reason)
+				}
+				emit(Event{
+					Type: "mcp_call_finished", ToolCallID: call.ToolCallID, MCPCallID: id,
+					Server: server.Name, Tool: tool.Name, Status: "denied", Reason: reason,
+				})
+				return toolResult(call.ToolCallID, "user denied", true)
+			}
 		}
 		if sink != nil {
 			if err := sink.MarkRunning(ctx, id); err != nil {

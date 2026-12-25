@@ -14,6 +14,30 @@ var (
 	maxUserRuns  = 5
 )
 
+// confirmationDecision is the user's answer to one pending confirmation: deny it,
+// approve it once, or approve it and allow similar actions in this conversation.
+type confirmationDecision int
+
+const (
+	decisionDeny confirmationDecision = iota
+	decisionApprove
+	decisionApproveSimilar
+)
+
+// parseConfirmationDecision maps the decision API's string to the three-way value.
+func parseConfirmationDecision(value string) (confirmationDecision, bool) {
+	switch value {
+	case "approve":
+		return decisionApprove, true
+	case "deny":
+		return decisionDeny, true
+	case "approve_similar":
+		return decisionApproveSimilar, true
+	default:
+		return decisionDeny, false
+	}
+}
+
 // runHandle is one active conversation run.
 type runHandle struct {
 	conversationID uuid.UUID
@@ -25,7 +49,7 @@ type runHandle struct {
 	// Stop ends that follow and leaves the turn alive so the model can answer.
 	stopFollow func()
 	pendingMu  sync.Mutex
-	pending    map[string]chan bool
+	pending    map[string]chan confirmationDecision
 	// questions holds the answer channel of each pending ask_user call, keyed by tool
 	// call id. Only one tool call runs at a time, so a question and a confirmation are
 	// never pending together, but the two use separate maps so their answer types stay
@@ -82,7 +106,7 @@ func (r *runRegistry) start(conversationID, userID uuid.UUID, handle *runHandle)
 	handle.conversationID = conversationID
 	handle.userID = userID
 	if handle.pending == nil {
-		handle.pending = make(map[string]chan bool)
+		handle.pending = make(map[string]chan confirmationDecision)
 	}
 	if handle.questions == nil {
 		handle.questions = make(map[string]chan string)
@@ -107,7 +131,7 @@ func (r *runRegistry) handle(conversationID uuid.UUID) (*runHandle, bool) {
 }
 
 // decide delivers a confirmation decision to a pending tool call.
-func (h *runHandle) decide(toolCallID string, approved bool) bool {
+func (h *runHandle) decide(toolCallID string, decision confirmationDecision) bool {
 	h.pendingMu.Lock()
 	channel, ok := h.pending[toolCallID]
 	h.pendingMu.Unlock()
@@ -115,7 +139,7 @@ func (h *runHandle) decide(toolCallID string, approved bool) bool {
 		return false
 	}
 	select {
-	case channel <- approved:
+	case channel <- decision:
 		return true
 	default:
 		return false
@@ -123,8 +147,8 @@ func (h *runHandle) decide(toolCallID string, approved bool) bool {
 }
 
 // registerPending creates the decision channel for a tool call.
-func (h *runHandle) registerPending(toolCallID string) chan bool {
-	channel := make(chan bool, 1)
+func (h *runHandle) registerPending(toolCallID string) chan confirmationDecision {
+	channel := make(chan confirmationDecision, 1)
 	h.pendingMu.Lock()
 	h.pending[toolCallID] = channel
 	h.pendingMu.Unlock()

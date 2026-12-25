@@ -88,7 +88,7 @@ func (s *Server) handleConsoleMessage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	handle := &runHandle{Stream: assistant.NewStream(1 << 20), pending: map[string]chan bool{}}
+	handle := &runHandle{Stream: assistant.NewStream(1 << 20), pending: map[string]chan confirmationDecision{}}
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
 	handle.stop = cancel
@@ -259,7 +259,7 @@ func (s *Server) runTypedCommand(ctx context.Context, conversation *store.Conver
 		var err error
 		toolRunID, approved, err = confirmer.Confirm(ctx, assistant.ConfirmRequest{
 			Command: content, Argv: argv, Kind: "mutation",
-			Reason: parsed.Verdict.Reason, Mode: mode,
+			Reason: parsed.Verdict.Reason, Mode: mode, SimilarityKey: parsed.SimilarityKey,
 		})
 		if err != nil {
 			emit(assistant.Event{Type: "error", Reason: err.Error()})

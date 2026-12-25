@@ -273,7 +273,23 @@ func (sink *runMCPSink) Finish(ctx context.Context, id, status string, isError b
 // runMCPConfirmer waits on the run's pending confirmation channel for one MCP
 // call. The agent and sink own the row state and events.
 type runMCPConfirmer struct {
-	handle *runHandle
+	s              *Server
+	handle         *runHandle
+	conversationID uuid.UUID
+}
+
+// Allowed reports whether the conversation already allows this MCP server+tool (the
+// assistant.MCPAllowance hook): a lookup failure asks, never auto-approves.
+func (c *runMCPConfirmer) Allowed(ctx context.Context, server, tool string) bool {
+	if c.s == nil || c.conversationID == uuid.Nil {
+		return false
+	}
+	allowed, err := c.s.db.ConversationAllowRuleExists(ctx, c.conversationID, assistant.MCPSimilarityKey(server, tool))
+	if err != nil {
+		c.s.logger.Warn("allow rule lookup failed", "error", err)
+		return false
+	}
+	return allowed
 }
 
 func (c *runMCPConfirmer) Confirm(ctx context.Context, req assistant.MCPConfirmRequest) (bool, string, error) {
@@ -283,11 +299,17 @@ func (c *runMCPConfirmer) Confirm(ctx context.Context, req assistant.MCPConfirmR
 	// No timer: like a command approval, the call waits until the user decides, clicks
 	// Stop, or closes the tab.
 	select {
-	case approved := <-channel:
-		if approved {
-			return true, "approved", nil
+	case decision := <-channel:
+		if decision == decisionDeny {
+			return false, "denied", nil
 		}
-		return false, "denied", nil
+		if decision == decisionApproveSimilar && c.s != nil {
+			if err := c.s.db.AddConversationAllowRule(ctx, c.conversationID,
+				assistant.MCPSimilarityKey(req.Server, req.Tool)); err != nil {
+				c.s.logger.Warn("record allow rule failed", "error", err)
+			}
+		}
+		return true, "approved", nil
 	case <-ctx.Done():
 		return false, "", ctx.Err()
 	}
@@ -309,8 +331,9 @@ func (s *Server) handleAssistantMCPDecision(w http.ResponseWriter, r *http.Reque
 	if !readJSON(w, r, &request) {
 		return
 	}
-	if request.Decision != "approve" && request.Decision != "deny" {
-		writeError(w, http.StatusBadRequest, "decision must be approve or deny")
+	decision, valid := parseConfirmationDecision(request.Decision)
+	if !valid {
+		writeError(w, http.StatusBadRequest, "decision must be approve, deny or approve_similar")
 		return
 	}
 	user := userFrom(r.Context())
@@ -324,7 +347,7 @@ func (s *Server) handleAssistantMCPDecision(w http.ResponseWriter, r *http.Reque
 		writeError(w, http.StatusConflict, "no active run")
 		return
 	}
-	if !handle.decide(call.ToolCallID, request.Decision == "approve") {
+	if !handle.decide(call.ToolCallID, decision) {
 		writeError(w, http.StatusConflict, "no pending confirmation")
 		return
 	}

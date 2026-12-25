@@ -579,26 +579,29 @@ export async function stopConversation(conversationId: string): Promise<void> {
   });
 }
 
-/** Approves or denies a mutation that is waiting for the user's click. */
+/** The user's answer to one pending confirmation. */
+export type ConfirmationDecision = 'approve' | 'deny' | 'approve_similar';
+
+/** Approves, denies or allows-all-similar for a mutation waiting for the user's click. */
 export async function sendToolRunDecision(
   conversationId: string,
   runId: string,
-  approved: boolean,
+  decision: ConfirmationDecision,
 ): Promise<void> {
   await api<void>(
     `/api/v1/me/assistant/conversations/${conversationId}/tool-runs/${runId}/decision`,
     {
       method: 'POST',
-      body: JSON.stringify({ decision: approved ? 'approve' : 'deny' }),
+      body: JSON.stringify({ decision }),
     },
   );
 }
 
-/** Approves or denies an MCP tool call that is waiting for the user's click. */
+/** Approves, denies or allows-all-similar for an MCP tool call waiting for the user.*/
 export async function sendMCPCallDecision(
   conversationId: string,
   callId: string,
-  decision: 'approve' | 'deny',
+  decision: ConfirmationDecision,
 ): Promise<void> {
   await api<void>(
     `/api/v1/me/assistant/conversations/${encodeURIComponent(conversationId)}/mcp-calls/${encodeURIComponent(callId)}/decision`,

@@ -1,0 +1,1 @@
+DROP TABLE assistant_conversation_allow_rules;

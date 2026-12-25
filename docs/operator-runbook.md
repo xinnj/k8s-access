@@ -228,6 +228,11 @@ and `config` for everyone, stay rejected. The system prompt describes the user's
 as Kubernetes capabilities (read/write/exec/list secrets per namespace) rather than by
 profile name.
 
+A confirmation card also offers "Allow all similar", which lets later similar actions
+(commands with the same tool, verb, resource and namespace, or MCP calls to the same
+server and tool) run in that conversation without asking again; the rules belong to the
+conversation and end when it is deleted.
+
 A chat run is capped at a number of tool turns (20 by default, 30 when MCP tools are
 offered). When the cap is reached before the model answers, the console appends a short
 notice naming the limit instead of stopping silently; the next message continues from

@@ -443,6 +443,33 @@ test('streams an MCP confirmation, live call cards, wait line and reloads stored
   await expect(reloaded).toContainText('"status":"healthy"');
 });
 
+test('allow all similar posts approve_similar for the MCP call', async ({ page }) => {
+  await signedIn(page);
+  await openConsole(page);
+  await page.getByRole('textbox', { name: /command or question/i }).fill('check support');
+  await page.getByRole('button', { name: 'Send' }).click();
+  await streamReady(page);
+  await pushEvent(page, {
+    type: 'mcp_confirmation_required',
+    conversation_id: 'conv1',
+    tool_call_id: 'call-mcp-1',
+    mcp_call_id: 'mcp-1',
+    server: 'support',
+    tool: 'ask_agent',
+    arguments: '{"question":"What is the deploy status?"}',
+  });
+  const confirm = page.locator('.console-mcp-confirm');
+  await expect(confirm).toBeVisible();
+  const decision = page.waitForRequest(
+    (request) =>
+      request.method() === 'POST' && request.url().includes('/mcp-calls/mcp-1/decision'),
+  );
+  await confirm.getByRole('button', { name: 'Allow all similar' }).click();
+  const request = await decision;
+  expect(request.postData()).toBe('{"decision":"approve_similar"}');
+  await expect(confirm).toHaveCount(0);
+});
+
 test('denying an MCP call posts deny and shows the denied card', async ({ page }) => {
   await signedIn(page);
   await openConsole(page);

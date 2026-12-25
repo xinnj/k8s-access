@@ -133,7 +133,7 @@ func (s *Server) startChatRun(w http.ResponseWriter, r *http.Request,
 	conversationID := conversation.ID
 	providerImpl = s.withDebugCapture(providerImpl, conversationID, kind, meta)
 
-	handle := &runHandle{Stream: assistant.NewStream(1 << 20), pending: map[string]chan bool{}}
+	handle := &runHandle{Stream: assistant.NewStream(1 << 20), pending: map[string]chan confirmationDecision{}}
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
 	handle.stop = cancel
@@ -200,7 +200,7 @@ func (s *Server) startChatRun(w http.ResponseWriter, r *http.Request,
 	}
 	if mcpTool != nil {
 		mcpTool.Sink = &runMCPSink{s: s, conversationID: conversation.ID, clusterName: conversation.ClusterName}
-		mcpTool.Confirmer = &runMCPConfirmer{handle: handle}
+		mcpTool.Confirmer = &runMCPConfirmer{s: s, handle: handle, conversationID: conversation.ID}
 		if closer, ok := mcpTool.Caller.(interface{ Close() }); ok {
 			defer closer.Close()
 		}
@@ -378,8 +378,9 @@ func (s *Server) handleAssistantDecision(w http.ResponseWriter, r *http.Request)
 	if !readJSON(w, r, &request) {
 		return
 	}
-	if request.Decision != "approve" && request.Decision != "deny" {
-		writeError(w, http.StatusBadRequest, "decision must be approve or deny")
+	decision, valid := parseConfirmationDecision(request.Decision)
+	if !valid {
+		writeError(w, http.StatusBadRequest, "decision must be approve, deny or approve_similar")
 		return
 	}
 	user := userFrom(r.Context())
@@ -393,7 +394,7 @@ func (s *Server) handleAssistantDecision(w http.ResponseWriter, r *http.Request)
 		writeError(w, http.StatusConflict, "no active run")
 		return
 	}
-	if !handle.decide(run.ToolCallID, request.Decision == "approve") {
+	if !handle.decide(run.ToolCallID, decision) {
 		writeError(w, http.StatusConflict, "no pending confirmation")
 		return
 	}
@@ -1165,6 +1166,34 @@ func (c *runConfirmer) who() string {
 }
 
 func (c *runConfirmer) Confirm(ctx context.Context, req assistant.ConfirmRequest) (string, bool, error) {
+	// A rule the user set earlier in this conversation skips the card: the action runs
+	// directly, recorded as a normal mutation run. A lookup failure asks (fail closed).
+	if req.SimilarityKey != "" {
+		allowed, err := c.s.db.ConversationAllowRuleExists(ctx, c.conversationID, req.SimilarityKey)
+		if err != nil {
+			c.s.logger.Warn("allow rule lookup failed", "error", err)
+		} else if allowed {
+			run, err := c.s.db.CreateToolRun(ctx, store.NewToolRun{
+				ConversationID: c.conversationID,
+				ToolCallID:     req.ToolCallID,
+				Command:        req.Command,
+				Classification: "mutation",
+				Mode:           req.Mode,
+				Initiator:      c.who(),
+				Status:         "running",
+			})
+			if err != nil {
+				return "", false, err
+			}
+			toolRunID := run.ID.String()
+			c.emit(assistant.Event{
+				Type: "command_started", ToolRunID: toolRunID, Command: req.Command,
+				Kind: "mutation", Reason: "approved", Classification: "mutation", Initiator: c.who(),
+				ReadOutput: req.Mode == "analysis",
+			})
+			return toolRunID, true, nil
+		}
+	}
 	run, err := c.s.db.CreateToolRun(ctx, store.NewToolRun{
 		ConversationID: c.conversationID,
 		ToolCallID:     req.ToolCallID,
@@ -1188,8 +1217,8 @@ func (c *runConfirmer) Confirm(ctx context.Context, req assistant.ConfirmRequest
 	// No timer: a pending approval waits until the user approves, denies, clicks Stop,
 	// or closes the tab (the run context ends and the row becomes interrupted).
 	select {
-	case approved := <-channel:
-		if !approved {
+	case decision := <-channel:
+		if decision == decisionDeny {
 			// A denial is not a command that started: emit command_denied only, or the
 			// UI leaves a card spinning on a command that will never run.
 			_ = c.s.db.UpdateToolRun(ctx, run.ID, store.ToolRunUpdate{Status: "denied"})
@@ -1197,6 +1226,11 @@ func (c *runConfirmer) Confirm(ctx context.Context, req assistant.ConfirmRequest
 				Type: "command_denied", ToolRunID: toolRunID, Command: req.Command, Reason: "denied",
 			})
 			return toolRunID, false, nil
+		}
+		if decision == decisionApproveSimilar && req.SimilarityKey != "" {
+			if err := c.s.db.AddConversationAllowRule(ctx, c.conversationID, req.SimilarityKey); err != nil {
+				c.s.logger.Warn("record allow rule failed", "error", err)
+			}
 		}
 		_ = c.s.db.UpdateToolRun(ctx, run.ID, store.ToolRunUpdate{Status: "running"})
 		c.emit(assistant.Event{

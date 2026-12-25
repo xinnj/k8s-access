@@ -692,6 +692,8 @@ export const zhCN: Messages = {
     aria: '确认命令',
     title: '批准此命令？',
     approve: '批准',
+    allowSimilar: '允许所有相似操作',
+    allowSimilarHint: '同时允许此对话中的相似命令，不再逐条确认',
   },
   questionCard: {
     aria: '助手提问',
@@ -741,6 +743,8 @@ export const zhCN: Messages = {
     description: '助手想在此集群上调用外部 MCP 工具。批准将运行一次，拒绝则跳过。',
     deny: '拒绝',
     approve: '批准',
+    allowSimilar: '允许所有相似操作',
+    allowSimilarHint: '同时允许此对话中对该工具的相似调用，不再逐条确认',
   },
   commandCard: {
     bytes: (count: string) => `${count} 字节`,

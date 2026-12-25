@@ -22,6 +22,7 @@ import {
   sendToolRunDecision,
   type ClusterMCPServerSummary,
   type ClusterSkillSummary,
+  type ConfirmationDecision,
   type ConsoleCluster,
   type ConsoleConversation,
   type ConsoleMessage,
@@ -750,12 +751,12 @@ export default function ConsolePage({
   );
 
   const decide = useCallback(
-    async (approved: boolean) => {
+    async (decision: ConfirmationDecision) => {
       if (!confirmation) return;
       setDeciding(true);
       try {
-        await sendToolRunDecision(confirmation.conversationId, confirmation.runId, approved);
-        if (!approved && confirmation.command) {
+        await sendToolRunDecision(confirmation.conversationId, confirmation.runId, decision);
+        if (decision === 'deny' && confirmation.command) {
           refillCount.current += 1;
           setComposerRefill({ text: confirmation.command, nonce: refillCount.current });
         }
@@ -770,14 +771,14 @@ export default function ConsolePage({
   );
 
   const decideMCP = useCallback(
-    async (approved: boolean) => {
+    async (decision: ConfirmationDecision) => {
       if (!mcpConfirmation) return;
       setMcpDeciding(true);
       try {
         await sendMCPCallDecision(
           mcpConfirmation.conversationId,
           mcpConfirmation.callId,
-          approved ? 'approve' : 'deny',
+          decision,
         );
         setMcpConfirmation(null);
       } catch (err) {
@@ -1099,7 +1100,7 @@ export default function ConsolePage({
                   command={confirmation.command}
                   reason={confirmation.reason}
                   busy={deciding}
-                  onDecision={(approved) => void decide(approved)}
+                  onDecision={(decision) => void decide(decision)}
                 />
               ) : null}
               {question ? (
@@ -1124,7 +1125,7 @@ export default function ConsolePage({
                   tool={mcpConfirmation.tool}
                   arguments={mcpConfirmation.arguments}
                   busy={mcpDeciding}
-                  onDecision={(approved) => void decideMCP(approved)}
+                  onDecision={(decision) => void decideMCP(decision)}
                 />
               ) : null}
               <Composer

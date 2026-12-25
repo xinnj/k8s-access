@@ -87,6 +87,9 @@ type ConfirmRequest struct {
 	// Mode is "analysis" when the user asked for analysis, so the confirmation row can
 	// be reused for the executed run with the right mode.
 	Mode string
+	// SimilarityKey is the parsed command's similarity key for the allow-similar rule;
+	// empty means no rule applies.
+	SimilarityKey string
 }
 
 // Confirmer asks the user to approve or deny a mutation.
@@ -409,7 +412,7 @@ func runOneCommand(ctx context.Context, cfg AgentConfig, call provider.Block, em
 		toolRunID, approved, err := cfg.Confirmer.Confirm(ctx, ConfirmRequest{
 			Command: input.Command, Argv: append([]string{parsed.Tool}, parsed.Args...),
 			Kind: "mutation", Reason: parsed.Verdict.Reason, ToolCallID: call.ToolCallID,
-			Mode: mode,
+			Mode: mode, SimilarityKey: parsed.SimilarityKey,
 		})
 		if err != nil {
 			return toolResult(call.ToolCallID, fmt.Sprintf("confirmation failed: %v", err), true)
