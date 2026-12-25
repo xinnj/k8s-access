@@ -179,6 +179,26 @@ test('live sidebar: the rail footer fits and Settings submenus open', async ({ p
   await expect(page.getByRole('menuitem', { name: 'Retention' })).toBeVisible();
 });
 
+test('live sidebar: the language lives in the profile popover', async ({ page }) => {
+  test.setTimeout(120_000);
+  await signIn(page);
+
+  // The footer carries no globe button any more.
+  await expect(page.locator('.sider-footer .sider-language')).toHaveCount(0);
+
+  await page.getByRole('button', { name: 'Open profile' }).click();
+  const profile = page.locator('.profile-popover');
+  await expect(profile).toBeVisible();
+  await expect(profile.getByText('Language')).toBeVisible();
+  await profile.getByText('简体中文').click();
+  await expect(page.locator('html')).toHaveAttribute('lang', 'zh-CN');
+
+  // The popover stays open while switching, so the English option is still there.
+  await expect(profile).toBeVisible();
+  await profile.getByText('English').click();
+  await expect(page.locator('html')).toHaveAttribute('lang', 'en');
+});
+
 test('live console: the workspace names the cluster and the AI state', async ({ page }) => {
   await openConsole(page);
   await expect(page.locator('.cluster-strip')).toContainText('Ready');

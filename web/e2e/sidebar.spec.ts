@@ -141,6 +141,26 @@ test('the sidebar has one cluster section, descriptions and a persisted manual c
     .toBe(64);
 });
 
+test('sign out is full width and left-aligned in the expanded footer', async ({ page }) => {
+  await signedIn(page);
+  await page.goto('/#/access');
+
+  const footer = page.locator('.sider-footer');
+  const button = footer.locator('.sign-out');
+  await expect(button).toBeVisible();
+  const footerBox = await footer.boundingBox();
+  const buttonBox = await button.boundingBox();
+  const iconBox = await button.locator('.anticon').boundingBox();
+  expect(footerBox).not.toBeNull();
+  expect(buttonBox).not.toBeNull();
+  expect(iconBox).not.toBeNull();
+
+  // The button fills the footer width.
+  expect(buttonBox!.width).toBeGreaterThan(footerBox!.width - 40);
+  // The icon sits near the left edge, not centered in the button.
+  expect(iconBox!.x - buttonBox!.x).toBeLessThan(30);
+});
+
 test('the rail keeps the Settings submenus reachable', async ({ page }) => {
   await signedIn(page, adminMe);
   await page.goto('/#/cluster/c1/console');

@@ -5,6 +5,7 @@ import {
   Layout,
   Menu,
   Popover,
+  Segmented,
   Spin,
   Tag,
   Tooltip,
@@ -37,8 +38,7 @@ import {
   type Me,
 } from './api';
 import BrandMark from './components/BrandMark';
-import LanguageSwitcher from './components/LanguageSwitcher';
-import { useT } from './i18n';
+import { useLanguage, useT } from './i18n';
 import { currentMessages } from './i18n/catalog';
 import LoginPage from './pages/LoginPage';
 import ChangePasswordPage from './pages/ChangePasswordPage';
@@ -79,6 +79,7 @@ function currentRoute(): string {
 
 export default function App() {
   const t = useT();
+  const { language, setLanguage } = useLanguage();
   const [me, setMe] = useState<Me | null>(null);
   const [loading, setLoading] = useState(true);
   const [collapsed, setCollapsed] = useState(false);
@@ -503,6 +504,19 @@ export default function App() {
                   <span>{t.app.signIn}</span>
                   <span>{me.auth_method === 'oidc' ? t.app.sso : t.app.localPassword}</span>
                 </div>
+                <div className="profile-meta">
+                  <span>{t.app.language}</span>
+                  <Segmented
+                    size="small"
+                    className="profile-language"
+                    value={language}
+                    options={[
+                      { value: 'en', label: t.language.english },
+                      { value: 'zh-CN', label: t.language.chinese },
+                    ]}
+                    onChange={(value) => setLanguage(value as 'en' | 'zh-CN')}
+                  />
+                </div>
                 <div className="profile-groups-label">{t.app.groups}</div>
                 <div className="profile-groups">
                   {(me.groups ?? []).length > 0 ? (
@@ -536,20 +550,17 @@ export default function App() {
               </div>
             </button>
           </Popover>
-          <div className="sider-footer-actions">
-            <Tooltip title={railCollapsed ? t.app.signOut : undefined} placement="right">
-              <Button
-                type="text"
-                icon={<LogoutOutlined />}
-                className="sign-out"
-                aria-label={t.app.signOut}
-                onClick={logout}
-              >
-                {t.app.signOut}
-              </Button>
-            </Tooltip>
-            <LanguageSwitcher className="sider-language" />
-          </div>
+          <Tooltip title={railCollapsed ? t.app.signOut : undefined} placement="right">
+            <Button
+              type="text"
+              icon={<LogoutOutlined />}
+              className="sign-out"
+              aria-label={t.app.signOut}
+              onClick={logout}
+            >
+              {t.app.signOut}
+            </Button>
+          </Tooltip>
         </div>
       </Sider>
       <Layout>

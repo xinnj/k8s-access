@@ -54,8 +54,18 @@ test('the switcher changes language and remembers it', async ({ page }) => {
   await page.goto('/#/access');
   await expect(page.getByRole('heading', { name: 'My kubeconfigs' })).toBeVisible();
 
-  await page.getByRole('button', { name: 'Language' }).click();
-  await page.getByRole('menuitem', { name: '简体中文' }).click();
+  // The sidebar footer no longer carries a globe button.
+  await expect(page.locator('.sider-footer .sider-language')).toHaveCount(0);
+
+  await page.getByRole('button', { name: 'Open profile' }).click();
+  const profile = page.locator('.profile-popover');
+  await expect(profile).toBeVisible();
+  // The option text matches the popover's 12 px rows; the control height is unchanged.
+  await expect(profile.locator('.profile-language .ant-segmented-item-label').first()).toHaveCSS(
+    'font-size',
+    '12px',
+  );
+  await profile.getByText('简体中文').click();
 
   await expect(page.getByRole('heading', { name: '我的 kubeconfig' })).toBeVisible();
   await expect(page.locator('html')).toHaveAttribute('lang', 'zh-CN');
@@ -64,8 +74,8 @@ test('the switcher changes language and remembers it', async ({ page }) => {
   await page.reload();
   await expect(page.getByRole('heading', { name: '我的 kubeconfig' })).toBeVisible();
 
-  await page.getByRole('button', { name: '语言' }).click();
-  await page.getByRole('menuitem', { name: 'English' }).click();
+  await page.getByRole('button', { name: '打开个人资料' }).click();
+  await page.locator('.profile-popover').getByText('English').click();
   await expect(page.getByRole('heading', { name: 'My kubeconfigs' })).toBeVisible();
 });
 
@@ -77,7 +87,13 @@ test.describe('with a Chinese browser', () => {
     await page.goto('/#/access');
     await expect(page.getByRole('heading', { name: '我的 kubeconfig' })).toBeVisible();
     await expect(page.locator('html')).toHaveAttribute('lang', 'zh-CN');
-    await expect(page.getByRole('button', { name: '语言' })).toBeVisible();
+    await expect(page.locator('.sider-footer .sider-language')).toHaveCount(0);
+    await page.getByRole('button', { name: '打开个人资料' }).click();
+    const profile = page.locator('.profile-popover');
+    await expect(profile).toBeVisible();
+    await expect(profile.getByText('语言')).toBeVisible();
+    await expect(profile.getByText('English')).toBeVisible();
+    await expect(profile.getByText('简体中文')).toBeVisible();
   });
 
   test('a chat message carries the UI language', async ({ page }) => {
@@ -199,8 +215,8 @@ test('the Manage tab reloads in the new language', async ({ page }) => {
   await expect(page.locator('iframe[title="Manage prod"]')).toBeVisible();
   const before = loads;
 
-  await page.getByRole('button', { name: 'Language' }).click();
-  await page.getByRole('menuitem', { name: '简体中文' }).click();
+  await page.getByRole('button', { name: 'Open profile' }).click();
+  await page.locator('.profile-popover').getByText('简体中文').click();
 
   await expect(page.locator('iframe[title="管理 prod"]')).toBeVisible();
   await expect.poll(() => loads).toBeGreaterThan(before);
